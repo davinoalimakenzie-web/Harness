@@ -1160,6 +1160,59 @@
   */
   var SN_V = 1;
 
+  /* Versi tautan TANDA TERIMA (kuitansi penerimaan unit).
+     Tanda terima terbit pada status Input — saat unit baru diterima dan
+     belum dikerjakan. Nota garansi baru terbit pada status Done, jadi
+     pelanggan butuh bukti penerimaan yang bisa dibuka lebih awal.
+
+     Isinya sengaja dibuat terpisah dari nota garansi (kunci v = 'R1')
+     supaya:
+       1. Tautan lama (?s= dengan v = 1) tetap terbaca seperti biasa.
+       2. Tanda terima tidak pernah membawa nomor garansi, masa garansi,
+          atau status pembayaran — yang belum ada dan belum boleh keluar.
+       3. Halaman nota bisa membedakan mana tanda terima dan mana nota,
+          lalu menampilkan isi yang sesuai. */
+  var RECEIPT_V = 'R1';
+
+  /* Baca kembali tautan tanda terima. Kunci pendek dipakai supaya tautan
+     tetap ringkas saat dikirim lewat WhatsApp. */
+  function decodeReceipt(o) {
+    function teks_(v) { return typeof v === 'string' ? v : (v == null ? '' : String(v)); }
+    return {
+      isReceipt: true,
+      ref: teks_(o.r),
+      customerName: teks_(o.c),
+      whatsapp: teks_(o.p),
+      device: teks_(o.d),
+      complaint: teks_(o.k),
+      intakeCondition: teks_(o.t),
+      totalCost: Number(o.b) || 0,
+      receivedAt: teks_(o.e),
+      pusatTelp: teks_(o.x) || NOTA_TELP_PUSAT,
+      usahaNama: teks_(o.y) || NOTA_NAMA_USAHA
+    };
+  }
+
+  /* Susun tautan tanda terima dari nota. Tidak butuh nomor garansi, jadi
+     bisa dipakai sejak status Input. Mengembalikan '' bila nota kosong. */
+  function encodeReceipt(order) {
+    if (!order || typeof order !== 'object') return '';
+    var ringkas = {
+      v: RECEIPT_V,
+      r: order.noteNumber ? ('#' + order.noteNumber) : (order.internalRef || ''),
+      c: order.customerName || '',
+      p: order.whatsapp || '',
+      d: order.device || '',
+      k: order.complaint || '',
+      t: order.intakeCondition || '',
+      b: Number(order.totalCost) || 0,
+      e: order.receivedAt || '',
+      x: NOTA_TELP_PUSAT,
+      y: NOTA_NAMA_USAHA
+    };
+    return b64urlEncode(JSON.stringify(ringkas));
+  }
+
   /*
      Base64 tanpa bergantung pada btoa/atob.
 
@@ -1296,7 +1349,13 @@
     var teks = b64urlDecode(payload);
     var o;
     try { o = JSON.parse(teks); } catch (e) { throw bad('Tautan nota tidak terbaca'); }
-    if (!o || typeof o !== 'object' || !o.n) throw bad('Tautan nota tidak lengkap');
+    if (!o || typeof o !== 'object') throw bad('Tautan nota tidak lengkap');
+
+    // Tanda terima (status Input) dibaca dari tautan yang sama, hanya
+    // beda kunci versi. Dipisahkan di sini supaya halaman nota tahu harus
+    // menampilkan kuitansi penerimaan, bukan nota garansi.
+    if (o.v === RECEIPT_V) return decodeReceipt(o);
+    if (!o.n) throw bad('Tautan nota tidak lengkap');
 
     function teks_(v) { return typeof v === 'string' ? v : (v == null ? '' : String(v)); }
     var parts = Array.isArray(o.s)
@@ -2362,7 +2421,17 @@
 
   function listCashflow(f) {
     f = f || {};
-    var rows = load().cashflow.filter(function (r) { return inRange(r.entryDate, f.from, f.to); });
+    var db = load();
+    // Daftar order status "Cancel Diambil" yang transaksinya akan dihilangkan dari cashflow
+    var cancelOrders = (db.orders || []).filter(function (o) { return o.serviceStatus === 'Cancel Diambil'; });
+    var cancelOrderIds = new Set(cancelOrders.map(function (o) { return o.id; }));
+
+    var rows = db.cashflow.filter(function (r) {
+      // Hapus jika tanggal luar range, ATAU jika order-nya status Cancel Diambil
+      if (!inRange(r.entryDate, f.from, f.to)) return false;
+      if (r.orderId && cancelOrderIds[r.orderId]) return false;
+      return true;
+    });
     rows.sort(function (a, b) {
       return a.entryDate < b.entryDate ? 1 : a.entryDate > b.entryDate ? -1
         : (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0);
@@ -2624,7 +2693,17 @@
   function listBankEntries(f) {
     f = f || {};
     var db = load();
-    var rows = db.bank.filter(function (r) { return !r.reversedAt && inRange(r.entryDate, f.from, f.to); });
+    // Daftar order status "Cancel Diambil" yang transaksinya akan dihilangkan dari bank
+    var cancelOrders = (db.orders || []).filter(function (o) { return o.serviceStatus === 'Cancel Diambil'; });
+    var cancelOrderIds = new Set(cancelOrders.map(function (o) { return o.id; }));
+
+    var rows = db.bank.filter(function (r) {
+      // Hapus jika status dibatalkan (Cancel/Diambil) ATAU tanggal luar range
+      if (r.reversedAt) return false;
+      if (!inRange(r.entryDate, f.from, f.to)) return false;
+      if (r.orderId && cancelOrderIds[r.orderId]) return false;
+      return true;
+    });
     rows.sort(function (a, b) {
       return a.entryDate < b.entryDate ? 1 : a.entryDate > b.entryDate ? -1
         : (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0);
@@ -3028,6 +3107,9 @@
     getPublicNoteByToken: getPublicNoteByToken,
     encodePublicNote: encodePublicNote,
     decodePublicNote: decodePublicNote,
+    encodeReceipt: encodeReceipt,
+    decodeReceipt: decodeReceipt,
+    RECEIPT_V: RECEIPT_V,
     publicNote: publicNote,
     noteIssueBlockReason: noteIssueBlockReason,
     refOf: refOf,

@@ -2988,6 +2988,18 @@
           '<em>\u00b7 buat nomor, garansi 60 hari, dan link</em></button>';
       }
 
+      // Link Nota Tanda Terima — hanya untuk status Progress (Input stage)
+      if (o.serviceStatus === 'Progress') {
+        var receiptLink = '';
+        try { receiptLink = (typeof receiptLink === 'function') ? receiptLink(o) : ''; } catch (e) { receiptLink = ''; }
+        if (receiptLink) {
+          html += '<div class="mc-sec" id="qnReceipt">Tanda Terima</div>' +
+            '<div class="mc-acts mc-side">' +
+              '<button class="mc-primary sm" id="dReceiptBtn">📄 Link Nota Tanda Terima</button>' +
+            '</div>';
+        }
+      }
+
       // Ubah Status
       var isDel = !!(o.isDeleted || o.deletedAt || o.serviceStatus === 'Terhapus');
       var canDelete = (o.serviceStatus === 'Done Diambil' && !isDel);
@@ -3543,6 +3555,22 @@
 
     var partBtn = $('#dAddPart');
     if (partBtn) partBtn.addEventListener('click', function () { openPartSheet(); });
+
+    // Tombol Link Nota Tanda Terima (status Progress / Input stage)
+    var receiptBtn = $('#dReceiptBtn');
+    if (receiptBtn) {
+      receiptBtn.addEventListener('click', function () {
+        var o = M.current;
+        if (!o) return;
+        var link = receiptLink(o);
+        if (!link) {
+          toast('Tautan tanda terima belum bisa dibuat. Simpan nota ini dulu lalu coba lagi.');
+          return;
+        }
+        showReceiptSheet(o);
+      });
+    }
+
     var sScr = screen();
     if (sScr) sScr.addEventListener('click', function (e) {
       var d = e.target.closest('[data-delpart]');
@@ -3663,6 +3691,97 @@
       document.body.removeChild(ta);
       if (copied) ok(); else no();
     } catch (e) { no(); }
+  }
+
+  /* ------------------------------------------------------------
+     TANDA TERIMA — bukti penerimaan unit (status Input)
+
+     Nota garansi baru terbit pada status Done. Sebelum itu pelanggan
+     tetap butuh bukti bahwa unitnya sudah diterima, jadi pada status
+     Input dibuat tautan tanda terima mandiri: isinya ikut di dalam
+     tautan, bisa dibuka dari HP mana pun tanpa server, dan tidak
+     membawa garansi maupun pembayaran (memang belum ada).
+     ------------------------------------------------------------ */
+  function receiptLink(o) {
+    if (!o) return '';
+    var muatan = '';
+    try {
+      muatan = (L && typeof L.encodeReceipt === 'function') ? L.encodeReceipt(o) : '';
+    } catch (e) { muatan = ''; }
+    if (!muatan) return '';
+    var dir = '';
+    try { dir = w.location.href.split('#')[0].replace(/[^/]+$/, ''); } catch (e) { dir = ''; }
+    return dir + 'nota?s=' + muatan;
+  }
+
+  // Pratinjau tanda terima. Isinya dijaga sama dengan htmlReceipt() di
+  // nota.html supaya apa yang dilihat teknisi sama dengan yang dilihat
+  // pelanggan dari tautannya.
+  function receiptHtml(o) {
+    return '<div class="mc-note-doc">' +
+      '<div class="mc-note-doc-head">' +
+        '<div><span>Tanda Terima Unit</span><b>' +
+          esc(o.noteNumber ? '#' + o.noteNumber : (o.internalRef || '-')) + '</b></div>' +
+      '</div>' +
+      '<div class="mc-sec">Pelanggan &amp; Unit</div>' +
+        kv('Nama', esc(o.customerName || '')) +
+        kv('Unit', esc(o.device || '')) +
+        (o.whatsapp ? kv('WhatsApp', esc(waSamar(o.whatsapp))) : '') +
+      '<div class="mc-sec">Kendala &amp; Kondisi Unit</div>' +
+        kv('Kendala', esc(o.complaint || 'Belum dicatat')) +
+        kv('Kondisi Kelengkapan', esc(o.intakeCondition || 'Belum dicatat')) +
+      '<div class="mc-sec">Estimasi Biaya</div>' +
+        '<div class="mc-money big"><div><span>Estimasi Total Biaya</span><b>' +
+          rupiah(o.totalCost) + '</b></div></div>' +
+        kv('Tanggal Terima', tglJam(o.receivedAt)) +
+      '</div>';
+  }
+
+  function showReceiptSheet(o) {
+    if (!o) return;
+    var link = receiptLink(o);
+    var body = receiptHtml(o);
+
+    if (link) {
+      body += '<div class="mc-note-link">' +
+        '<span>Link tanda terima &mdash; untuk dikirim ke pelanggan</span>' +
+        '<code>' + esc(link) + '</code>' +
+        '<small>Bisa dibuka dari HP mana pun tanpa server.</small>' +
+      '</div>';
+    } else {
+      body += '<div class="mc-warn">Tautan tanda terima belum bisa dibuat. ' +
+        'Simpan nota ini dulu lalu coba lagi.</div>';
+    }
+
+    sheetOrWarn('Tanda Terima', body, function () {
+      var wrap = document.querySelector('.mc-sheet-foot') ||
+        document.querySelector('.mc-sheet-body') || null;
+      function tombol(teks, fn, mati) {
+        var b = document.createElement('button');
+        b.className = 'mc-primary';
+        b.style.marginTop = '12px';
+        b.textContent = teks;
+        b.disabled = !!mati;
+        b.addEventListener('click', fn);
+        return b;
+      }
+      function taruh(b) { if (wrap) wrap.appendChild(b); }
+
+      if (link) {
+        taruh(tombol('Salin Link Tanda Terima', function () {
+          copyText(link, 'Link tanda terima disalin');
+        }));
+        taruh(tombol('Bagikan WhatsApp', function () {
+          var teks = 'Tanda terima unit ' + (o.customerName || '') +
+            ' (' + (o.device || '') + ').\nEstimasi biaya: ' + rupiah(o.totalCost) +
+            '\n\n' + link;
+          var url = 'https://api.whatsapp.com/send?text=' + encodeURIComponent(teks);
+          if (w.TG && typeof TG.openLink === 'function') TG.openLink(url);
+          else w.open(url, '_blank');
+        }));
+        taruh(tombol('Buka Tanda Terima', function () { w.open(link, '_blank'); }));
+      }
+    });
   }
 
   // Sheet "Lihat Nota": pratinjau persis seperti yang dilihat pelanggan,

@@ -992,11 +992,15 @@
   }
 
   function renderTxAccounts() {
+    // Generate today's date in YYYY-MM-DD format for Riasan client input
+    var today = new Date();
+    var todayStr = today.getFullYear() + '-' +
+      String(today.getMonth() + 1).padStart(2, '0') + '-' +
+      String(today.getDate()).padStart(2, '0');
+
     el.txAccounts.innerHTML =
-      '<button type="button" class="tx-acc" data-kalkmode="servis">📱 Servis HP</button>' +
       '<button type="button" class="tx-acc" data-kalkmode="ronce">📿 Ronce</button>' +
-      '<button type="button" class="tx-acc" data-kalkmode="riasan">💄 Riasan</button>' +
-      '<button type="button" class="tx-acc tx-acc-servis-btn" id="btnInputServisHp" data-txaction="input-servis" title="Input Servis HP">📝 Input Servis HP</button>';
+      '<button type="button" class="tx-acc" data-txaction="riasan-client" data-date="' + todayStr + '" title="Input Klien Riasan Hari Ini (' + todayStr + ')">💄 Riasan</button>';
   }
 
   function isDirect() {
@@ -1664,15 +1668,20 @@
       });
     }
 
-    /* --- Tombol Shortcut Kalkulator & Input Servis HP di halaman input --- */
+    /* --- Tombol Shortcut Kalkulator di halaman input --- */
     el.txAccounts.addEventListener('click', function (e) {
       var act = e.target.closest('[data-txaction]');
-      if (act && act.dataset.txaction === 'input-servis') {
+      if (act && act.dataset.txaction === 'riasan-client') {
         closeTxPage();
-        if (w.MascimUI && w.MascimUI.open) {
-          w.MascimUI.open('form');
-        } else if (w.App && w.App.go) {
-          w.App.go('mascim');
+        var dateStr = act.dataset.date || '';
+        if (w.App && w.App.go) {
+          w.App.go('riasan');
+          // Tunggu sebentar agar riasan termuat, lalu buka modal klien dengan tanggal
+          setTimeout(function () {
+            if (w.RiasApp && w.RiasApp.openClientModalWithDate) {
+              w.RiasApp.openClientModalWithDate(dateStr);
+            }
+          }, 300);
         }
         TG.haptic('select');
         return;

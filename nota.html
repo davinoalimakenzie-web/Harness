@@ -151,13 +151,70 @@
   function waPusat(n) {
     var nomor = String(n.pusatTelp || '').replace(/[^0-9]/g, '');
     if (nomor.charAt(0) === '0') nomor = '62' + nomor.slice(1);
+    var label = n.numberLabel || n.ref || '';
     var teks = 'Halo ' + (n.usahaNama || 'Mas Cim Service HP') +
-      ', saya pelanggan Nota Service #' + n.numberLabel +
+      ', saya pelanggan Nota Service ' + (label ? label : '') +
       (n.device ? ' (' + n.device + ')' : '') + '.';
     return 'https://wa.me/' + nomor + '?text=' + encodeURIComponent(teks);
   }
 
+  /* TANDA TERIMA — bukti penerimaan unit yang dibuka pelanggan pada status
+     Input (unit baru diterima, belum dikerjakan).
+
+     Isinya hanya data penerimaan: nama, unit, keluhan, kondisi, estimasi
+     biaya, dan tanggal terima. Tidak ada garansi, tidak ada metode/status
+     pembayaran — semuanya memang belum ada dan belum boleh keluar. */
+  function htmlReceipt(n) {
+    var h = '<div class="mc-note-doc">';
+    h += '<div class="mc-note-doc-head">' +
+      '<div><span>Tanda Terima Unit</span><b>' + esc(n.ref || '-') + '</b></div>' +
+      '</div>';
+
+    h += '<div class="mc-sec">Pelanggan &amp; Unit</div>' +
+      kv('Nama', n.customerName || '-') +
+      kv('Unit', n.device || '-') +
+      (n.whatsapp ? kv('WhatsApp', waSamar(n.whatsapp)) : '');
+
+    h += '<div class="mc-sec">Kendala &amp; Kondisi Unit</div>' +
+      kv('Kendala', n.complaint || 'Belum dicatat') +
+      kv('Kondisi Kelengkapan', n.intakeCondition || 'Belum dicatat');
+
+    h += '<div class="mc-sec">Estimasi Biaya</div>' +
+      '<div class="mc-money big"><div><span>Estimasi Total Biaya</span><b>' + rupiah(n.totalCost) + '</b></div></div>' +
+      kv('Tanggal Terima', n.receivedAt ? tgl(n.receivedAt) : '-');
+
+    if (n.pusatTelp) {
+      h += '<div class="mc-sec">Kontak</div>' +
+        kv('Pengirim tanda terima', (n.usahaNama || 'Mas Cim Service HP')) +
+        kv('Nomor pusat', n.pusatTelp);
+    }
+
+    h += '</div>';
+    return h;
+  }
+
+  function tampilReceipt(n) {
+    var h = '<div class="mc-pad">' + htmlReceipt(n) + '</div>';
+    h += '<div class="mc-public-actions">' +
+      (n.pusatTelp
+        ? '<a class="mc-primary mc-publik-wa" href="' + waPusat(n) + '" '
+          + 'target="_blank" rel="noopener">Hubungi via WhatsApp</a>'
+        : '') +
+      '<button class="mc-primary" id="pPrint">Cetak / PDF</button>' +
+    '</div>';
+    h += '<p class="mc-public-foot">Tanda terima ini bersifat baca saja dan ' +
+      'menjadi bukti unit diterima Mas Cim Service HP. ' +
+      'Estimasi biaya dapat berubah setelah unit dikerjakan.</p>';
+    body().innerHTML = h;
+    var b = document.getElementById('pPrint');
+    if (b) b.addEventListener('click', function () { window.print(); });
+  }
+
   function tampil(n) {
+    // Tanda terima (status Input) punya halaman sendiri: tidak ada garansi
+    // maupun pembayaran yang bisa ditampilkan, jadi jangan dipaksa memakai
+    // layout nota.
+    if (n.isReceipt) { tampilReceipt(n); return; }
     if (n.revoked) {
       gagal('Link nota ini sudah dicabut oleh Mas Cim Service HP, jadi isinya tidak lagi ditampilkan.');
       return;

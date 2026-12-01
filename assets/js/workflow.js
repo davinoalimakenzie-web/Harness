@@ -365,6 +365,47 @@
       }
     }
 
+    // Update Kedisiplinan Accordion UI
+    var autoInfo = $('#wfAutoTierDesc');
+    if (autoInfo) {
+      var tier = payrollData.disciplineTier || 'auto';
+      var countTerlambat = s.countTerlambat || 0;
+      var countHadir = s.countHadir || 0;
+      var desc = '';
+      
+      if (tier === 'auto') {
+        if (!s.tunjanganSyarat) {
+          desc = 'Belum memenuhi syarat minimal 27 hari kerja (' + countHadir + '/27).';
+        } else if (countTerlambat === 0) {
+          desc = '✓ Full tanpa terlambat (Rp 15.000/hr) - otomatis terpilih karena 0 keterlambatan.';
+        } else {
+          desc = '✓ Full dengan keterlambatan (Rp 10.000/hr) - otomatis terpilih karena ada keterlambatan.';
+        }
+      } else if (tier === 'full_clean') {
+        desc = 'Full tanpa terlambat (Rp 15.000/hr) - dipilih manual.';
+      } else if (tier === 'min_clean') {
+        desc = 'Minimal tanpa terlambat (Rp 10.000/hr) - dipilih manual.';
+      } else if (tier === 'full_late') {
+        desc = 'Full dengan keterlambatan (Rp 10.000/hr) - dipilih manual.';
+      } else if (tier === 'min_late') {
+        desc = 'Minimal dengan keterlambatan (Rp 5.000/hr) - dipilih manual.';
+      } else if (tier === 'none') {
+        desc = 'Tidak mengambil tunjangan.';
+      }
+      autoInfo.textContent = desc;
+    }
+
+    // Update active tier button
+    var tierBtns = document.querySelectorAll('.wf-tier-btn[data-tier]');
+    var currentTier = payrollData.disciplineTier || 'auto';
+    tierBtns.forEach(function (btn) {
+      if (btn.dataset.tier === currentTier) {
+        btn.classList.add('active');
+      } else {
+        btn.classList.remove('active');
+      }
+    });
+
     if (elDendaTerlambat) elDendaTerlambat.textContent = '- ' + rupiah(s.dendaTerlambat);
     if (elDendaSub) elDendaSub.textContent = s.countTerlambat + ' hari terlambat x Rp 15.000';
 
@@ -741,7 +782,7 @@
       });
     }
 
-    // Tier Disiplin Select
+    // Tier Disiplin Select (old dropdown - keep for backward compat but hide)
     var selTier = $('#wfSelDisciplineTier');
     if (selTier) {
       selTier.value = payrollData.disciplineTier || 'auto';
@@ -751,6 +792,32 @@
         renderPayrollSlip(calculateSummary());
       });
     }
+
+    // Kedisiplinan Accordion Toggle
+    var btnAccordion = $('#wfBtnDisiplinAccordion');
+    var accordionContent = $('#wfDisiplinOptions');
+    if (btnAccordion && accordionContent) {
+      btnAccordion.addEventListener('click', function () {
+        var isExpanded = btnAccordion.getAttribute('aria-expanded') === 'true';
+        btnAccordion.setAttribute('aria-expanded', String(!isExpanded));
+        accordionContent.style.display = isExpanded ? 'none' : 'block';
+        btnAccordion.querySelector('span').textContent = isExpanded ? '▸ Tunjukkan Opsi Tunjangan' : '▾ Sembunyikan Opsi Tunjangan';
+      });
+    }
+
+    // Kedisiplinan Tier Buttons
+    var tierBtns = document.querySelectorAll('.wf-tier-btn[data-tier]');
+    tierBtns.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var tier = this.dataset.tier;
+        payrollData.disciplineTier = tier;
+        saveMonthData();
+        renderPayrollSlip(calculateSummary());
+        // Update active state
+        tierBtns.forEach(function (b) { b.classList.remove('active'); });
+        this.classList.add('active');
+      });
+    });
 
     // Tombol Sinkronkan Servis Mas Cim
     var btnSyncMascim = $('#wfBtnSyncMascim');
