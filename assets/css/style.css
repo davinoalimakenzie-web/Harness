@@ -5318,6 +5318,42 @@ body.mc-bb-rotated-css #mc {
 .wf-mini-input.wide {
   width: 105px;
 }
+.wf-maps-3row {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.wf-maps-col {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.wf-maps-res-col {
+  align-items: flex-end;
+  flex-shrink: 0;
+}
+.wf-maps-lbl {
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+  line-height: 1;
+}
+.wf-maps-inp {
+  width: 60px;
+  text-align: center;
+  padding: 4px 5px;
+  font-weight: 600;
+}
+.wf-maps-res-inp {
+  width: 92px;
+  text-align: right;
+  padding: 4px 7px;
+  font-weight: 700;
+  cursor: default;
+}
 .wf-mini-select {
   width: 100%;
   padding: 5px 8px;

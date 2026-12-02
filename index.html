@@ -8,7 +8,7 @@
      Mini App membacanya tiap dibuka untuk tahu ke mana menarik data. -->
 <title>Cashflow Alima</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<link rel="stylesheet" href="assets/css/style.css?v=20261117g">
+<link rel="stylesheet" href="assets/css/style.css?v=20261202a">
 </head>
 <body>
 
@@ -471,16 +471,25 @@
             <div class="wf-slip-val text-success" id="wfSlipGajiHarian">Rp 0</div>
           </div>
 
-          <!-- Bonus Maps (Ganti tulisan jadi Maps dan jadikan 1 baris) -->
-          <div class="wf-slip-line wf-income-row">
+          <!-- Bonus Maps (3 kotak sejajar: Before - After - Nominal Hasil) -->
+          <div class="wf-slip-line wf-income-row wf-maps-line">
             <div class="wf-slip-line-left wf-slip-line-1line">
               <b>Maps</b>
-              <div class="wf-inline-input-wrap">
-                <input type="number" id="wfInBonusMaps" min="0" placeholder="0" class="wf-mini-input" style="width: 55px;">
-                <span class="muted xs">maps</span>
+              <div class="wf-maps-3row">
+                <div class="wf-maps-col">
+                  <span class="wf-maps-lbl">Before</span>
+                  <input type="number" id="wfInMapsBefore" min="0" placeholder="1160" class="wf-mini-input wf-maps-inp" title="Maps bulan sebelumnya">
+                </div>
+                <div class="wf-maps-col">
+                  <span class="wf-maps-lbl">After</span>
+                  <input type="number" id="wfInMapsAfter" min="0" placeholder="0" class="wf-mini-input wf-maps-inp" title="Maps update terakhir bulan ini">
+                </div>
               </div>
             </div>
-            <div class="wf-slip-val text-success" id="wfSlipBonusMaps">Rp 0</div>
+            <div class="wf-maps-col wf-maps-res-col">
+              <span class="wf-maps-lbl">Hasil</span>
+              <input type="text" id="wfSlipBonusMaps" readonly value="Rp 0" class="wf-mini-input wf-maps-res-inp" title="Hasil (After - Before) x Rp 1.000" aria-label="Nominal Hasil Maps">
+            </div>
           </div>
 
           <!-- Bonus Unit / Selesai Diambil (Ganti tulisan jadi Unit dan jadikan 1 baris) -->
@@ -1365,7 +1374,7 @@
 <script src="assets/js/scan.js?v=20261014l"></script>
 <script src="assets/js/voice.js?v=20261126a"></script>
 <script src="assets/js/notes.js?v=20261126a"></script>
-<script src="assets/js/workflow.js?v=20261126a"></script>
+<script src="assets/js/workflow.js?v=20261202a"></script>
 <script src="assets/js/transactions.js?v=20261117c"></script>
 <script src="assets/js/ronce.js?v=20261117e"></script>
 <script src="assets/js/ronce-sync.js?v=20261019c"></script>
@@ -1374,9 +1383,9 @@
 <script src="assets/js/supabase.js?v=20261029b"></script>
 <script src="assets/js/fb-poster.js?v=20261105b"></script>
 <script src="assets/js/fb-poster-sync.js?v=20261105b"></script>
-<script src="assets/js/mascim-local.js?v=20261106b"></script>
-<script src="assets/js/mascim.js?v=20261106c"></script>
-<script src="assets/js/sync.js?v=20261015a"></script>
+<script src="assets/js/mascim-local.js?v=20261202a"></script>
+<script src="assets/js/mascim.js?v=20261202a"></script>
+<script src="assets/js/sync.js?v=20261202a"></script>
 <script src="assets/js/nava-trader-core.js?v=20261015a"></script>
 <script src="assets/js/nava-trader-bandar.js?v=20261014l"></script>
 <script src="assets/js/nava-trader-fund.js?v=20261014l"></script>

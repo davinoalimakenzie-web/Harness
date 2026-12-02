@@ -1491,6 +1491,13 @@
     // detail. Mesinya juga mengunci nilai ini, jadi mustahil nota dibuat
     // langsung jadi Done / Cancel lewat form.
 
+    // Link Nota Tanda Terima — HANYA pada status Input (form Tambah Servis baru)
+    if (!editing) {
+      html += '<div class="mc-receipt-bar" style="margin:12px 0 8px">' +
+        '<button type="button" class="mc-primary" id="fReceiptBtn" style="width:100%">📄 Link Nota Tanda Terima</button>' +
+      '</div>';
+    }
+
     // Dua tombol aksi berdampingan sejajar (Simpan & Buka Detail dan Exit).
     // Dibuat rapi dan minimalis dalam satu baris.
     html += '<div class="mc-submit mc-submit-row">' +
@@ -2360,6 +2367,33 @@
     // Tombol diklik -> berubah kuning dulu, baru submit(). Submit() sendiri
     // memanggil render() yang menghapus elemen ini, jadi tanpa jeda singkat
     // kuningnya tidak pernah sempat terlihat sama sekali.
+    var fReceiptBtn = $('#fReceiptBtn');
+    if (fReceiptBtn) {
+      fReceiptBtn.addEventListener('click', function () {
+        var d = readDraft();
+        var nama = String(d.customer_name || '').trim();
+        var dev = String(d.device || '').trim();
+        if (!nama || !dev) {
+          alertErr('Isi Nama Pelanggan dan Device terlebih dahulu untuk membuat Link Nota Tanda Terima.');
+          var focusEl = !nama ? $('#fName') : $('#fBrand');
+          if (focusEl && focusEl.focus) focusEl.focus();
+          return;
+        }
+        var refCode = d._receiptRef || (M.draft._receiptRef = 'TT-' + Date.now().toString(36).slice(-5).toUpperCase());
+        var totalNum = d.total_cost === '' ? 0 : (parseInt(String(d.total_cost).replace(/\D/g, ''), 10) || 0);
+        showReceiptSheet({
+          internalRef: refCode,
+          customerName: nama,
+          whatsapp: String(d.whatsapp || '').trim(),
+          device: dev,
+          complaint: String(d.complaint || '').trim(),
+          intakeCondition: String(d.intake_condition || '').trim(),
+          totalCost: totalNum,
+          receivedAt: new Date().toISOString()
+        });
+      });
+    }
+
     var so = $('#fSaveOpen');
     var saving = false;
     if (so) {
@@ -2988,21 +3022,17 @@
           '<em>\u00b7 buat nomor, garansi 60 hari, dan link</em></button>';
       }
 
-      // Link Nota Tanda Terima — hanya untuk status Progress (Input stage)
+      // Link Nota Tanda Terima — HANYA pada status Input (Progress).
+      // Di status Done / Done Diambil / Cancel / Return tombol ini tidak ada.
       if (o.serviceStatus === 'Progress') {
-        var receiptLink = '';
-        try { receiptLink = (typeof receiptLink === 'function') ? receiptLink(o) : ''; } catch (e) { receiptLink = ''; }
-        if (receiptLink) {
-          html += '<div class="mc-sec" id="qnReceipt">Tanda Terima</div>' +
-            '<div class="mc-acts mc-side">' +
-              '<button class="mc-primary sm" id="dReceiptBtn">📄 Link Nota Tanda Terima</button>' +
-            '</div>';
-        }
+        html += '<div class="mc-receipt-bar" style="margin:10px 0 6px">' +
+          '<button type="button" class="mc-ghost-btn" id="dReceiptBtn" style="width:100%">📄 Link Nota Tanda Terima</button>' +
+        '</div>';
       }
 
       // Ubah Status
       var isDel = !!(o.isDeleted || o.deletedAt || o.serviceStatus === 'Terhapus');
-      var canDelete = (o.serviceStatus === 'Done Diambil' && !isDel);
+      var canDelete = ((o.serviceStatus === 'Done Diambil' || o.serviceStatus === 'Cancel Diambil') && !isDel);
       var canRestore = isDel;
 
       html += '<div class="mc-sec" id="qnStatus">Ubah Status</div>';
@@ -3268,6 +3298,15 @@
     }
     var s = screen();
     var o = M.current;
+
+    // Tombol Link Nota Tanda Terima (hanya muncul saat status Input/Progress).
+    var dReceiptBtn = $('#dReceiptBtn');
+    if (dReceiptBtn) {
+      dReceiptBtn.addEventListener('click', function () {
+        if (!o) return;
+        showReceiptSheet(o);
+      });
+    }
 
     // Tombol "Ubah Status" sekarang dropdown inline (bukan sheet). Hanya
     // pilihan status yang valid sesuai status saat ini yang ditawarkan.
@@ -3555,21 +3594,6 @@
 
     var partBtn = $('#dAddPart');
     if (partBtn) partBtn.addEventListener('click', function () { openPartSheet(); });
-
-    // Tombol Link Nota Tanda Terima (status Progress / Input stage)
-    var receiptBtn = $('#dReceiptBtn');
-    if (receiptBtn) {
-      receiptBtn.addEventListener('click', function () {
-        var o = M.current;
-        if (!o) return;
-        var link = receiptLink(o);
-        if (!link) {
-          toast('Tautan tanda terima belum bisa dibuat. Simpan nota ini dulu lalu coba lagi.');
-          return;
-        }
-        showReceiptSheet(o);
-      });
-    }
 
     var sScr = screen();
     if (sScr) sScr.addEventListener('click', function (e) {
@@ -5125,6 +5149,15 @@
     }
   }
 
+  function refresh() {
+    if (!isOpen()) return;
+    if (M.view === 'list') loadList();
+    else if (M.view === 'money') loadMoney();
+    else if (M.view === 'detail' && M.id) loadDetail(M.id);
+    else if (M.view === 'home') reload();
+    else render();
+  }
+
   function isOpen() {
     var m = document.getElementById('mc');
     return m && !m.classList.contains('hidden');
@@ -5377,6 +5410,7 @@
       close: close,
       back: back,
       reload: reload,
+      refresh: refresh,
       isOpen: isOpen,
       render: render,
       _state: M,

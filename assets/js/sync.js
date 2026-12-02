@@ -406,7 +406,8 @@
               if (typeof w.MascimLocal.reloadCache === 'function') {
                 w.MascimLocal.reloadCache(mergedM);
               }
-              if (w.MascimUI && typeof w.MascimUI.render === 'function') w.MascimUI.render();
+              if (w.MascimUI && typeof w.MascimUI.refresh === 'function') w.MascimUI.refresh();
+              else if (w.MascimUI && typeof w.MascimUI.render === 'function') w.MascimUI.render();
             }
             if (JSON.stringify(remote.mascim) !== JSON.stringify(mergedM)) {
               hasRemoteChanges = true;
@@ -423,7 +424,28 @@
               w.NavaBank.importJSON(mergedB);
               try { if (w.TxUI && typeof w.TxUI.render === 'function') w.TxUI.render(); } catch (eR) {}
             }
+            if (typeof w.NavaBank.syncAutoWajib === 'function' && store && store.state && Array.isArray(store.state.txs)) {
+              w.NavaBank.syncAutoWajib(store.state.txs.filter(function (t) { return !t.deleted_at; }));
+            }
+            if (JSON.stringify(remote.bank) !== JSON.stringify(w.NavaBank.exportJSON())) {
+              hasRemoteChanges = true;
+            }
           } catch (eB) {}
+        }
+
+        // Pastikan nota uji coba lama & jejak arus kas/Dana Bank yang mungkin
+        // baru tertarik dari cloud ikut dibersihkan dan didorong balik.
+        if (w.MascimLocal && typeof w.MascimLocal.purgeLegacyOrders === 'function') {
+          try {
+            if (w.MascimLocal.purgeLegacyOrders()) {
+              hasRemoteChanges = true;
+              try { if (w.TxUI && typeof w.TxUI.render === 'function') w.TxUI.render(); } catch (eR2) {}
+              try {
+                if (w.MascimUI && typeof w.MascimUI.refresh === 'function') w.MascimUI.refresh();
+                else if (w.MascimUI && typeof w.MascimUI.render === 'function') w.MascimUI.render();
+              } catch (eM2) {}
+            }
+          } catch (ePurge) {}
         }
 
         status.online = true;

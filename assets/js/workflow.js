@@ -17,6 +17,9 @@
   var curMonth = ''; // YYYY-MM
   var selectedDate = ''; // YYYY-MM-DD
   var payrollData = {
+    mapsBefore: 1160,
+    mapsAfter: '',
+    mapsBeforeManual: false,
     bonusMapsCount: 0,
     bonusUnitRp: 0,
     bonusBon: 0,
@@ -24,6 +27,38 @@
     disciplineTier: 'auto', // auto | full_clean | min_clean | full_late | min_late | none
     days: {} // 'YYYY-MM-DD': { status: 'masuk'|'terlambat'|'libur'|'none', time: '09:00', lateMin: 0 }
   };
+
+  function getPrevMonth(ym) {
+    var p = String(ym || '').split('-');
+    var y = parseInt(p[0], 10);
+    var m = parseInt(p[1], 10);
+    if (!y || !m) return '';
+    m -= 1;
+    if (m < 1) { m = 12; y -= 1; }
+    return y + '-' + String(m).padStart(2, '0');
+  }
+
+  function getDefaultMapsBefore(ym) {
+    var prev = getPrevMonth(ym);
+    if (prev) {
+      try {
+        var rawPrev = localStorage.getItem(STORAGE_PREFIX + prev);
+        if (rawPrev) {
+          var pData = JSON.parse(rawPrev);
+          var prevAfter = parseInt(pData && pData.mapsAfter, 10);
+          if (!isNaN(prevAfter) && prevAfter > 0) return prevAfter;
+        }
+      } catch (e) {}
+    }
+    return 1160;
+  }
+
+  function syncMapsCountFromBeforeAfter() {
+    var bf = Math.max(0, parseInt(payrollData.mapsBefore, 10) || 0);
+    var afRaw = payrollData.mapsAfter;
+    var af = (afRaw === '' || afRaw == null) ? 0 : Math.max(0, parseInt(afRaw, 10) || 0);
+    payrollData.bonusMapsCount = af > bf ? (af - bf) : 0;
+  }
 
   function rupiah(n) {
     n = Math.round(Number(n) || 0);
@@ -54,11 +89,15 @@
       selectedDate = ym + '-01';
     }
 
+    var defaultBefore = getDefaultMapsBefore(ym);
     var raw = localStorage.getItem(STORAGE_PREFIX + ym);
     if (raw) {
       try {
         var parsed = JSON.parse(raw);
         payrollData = Object.assign({
+          mapsBefore: defaultBefore,
+          mapsAfter: '',
+          mapsBeforeManual: false,
           bonusMapsCount: 0,
           bonusUnitCount: 0,
           bonusUnitRp: 0,
@@ -67,11 +106,21 @@
           disciplineTier: 'auto',
           days: {}
         }, parsed);
+        var needSave = false;
+        if (!payrollData.mapsBeforeManual && (parsed.mapsBefore == null || parsed.mapsBefore === '' || parsed.mapsBefore !== defaultBefore)) {
+          payrollData.mapsBefore = defaultBefore;
+          needSave = true;
+        }
+        syncMapsCountFromBeforeAfter();
+        if (needSave) saveMonthData();
       } catch (e) {
         console.warn('Gagal membaca payrollData:', e);
       }
     } else {
       payrollData = {
+        mapsBefore: defaultBefore,
+        mapsAfter: '',
+        mapsBeforeManual: false,
         bonusMapsCount: 0,
         bonusUnitCount: 0,
         bonusUnitRp: 0,
@@ -80,6 +129,7 @@
         disciplineTier: 'auto',
         days: {}
       };
+      syncMapsCountFromBeforeAfter();
       saveMonthData();
     }
   }
@@ -137,7 +187,8 @@
     // 1. Gaji Pokok Harian: Rp 135.000 / hari hadir
     var gajiHarian = countHadir * 135000;
 
-    // 2. Bonus Maps: Rp 1.000 / maps
+    // 2. Bonus Maps: (After - Before) x Rp 1.000
+    syncMapsCountFromBeforeAfter();
     var bonusMaps = Math.max(0, parseInt(payrollData.bonusMapsCount, 10) || 0) * 1000;
 
     // 3. Bonus Unit / Done Diambil (basis Rp 1.000/unit, >= 350 unit -> x Rp 2.000 / unit)
@@ -344,7 +395,10 @@
     if (elGajiHarian) elGajiHarian.textContent = rupiah(s.gajiHarian);
     if (elHarianSub) elHarianSub.textContent = s.countHadir + ' hari x Rp 135.000';
 
-    if (elBonusMaps) elBonusMaps.textContent = rupiah(s.bonusMaps);
+    if (elBonusMaps) {
+      if ('value' in elBonusMaps) elBonusMaps.value = rupiah(s.bonusMaps);
+      else elBonusMaps.textContent = rupiah(s.bonusMaps);
+    }
     if (elBonusUnit) elBonusUnit.textContent = rupiah(s.bonusUnit);
     if (elBonusUnitSub) {
       if (s.isUnitTierReached) {
@@ -714,8 +768,10 @@
           loadMonthData(this.value);
           renderAll();
           // Update nilai input form sesuai data bulan terpilih
-          var inMaps = $('#wfInBonusMaps');
-          if (inMaps) inMaps.value = payrollData.bonusMapsCount || 0;
+          var inMapsBefore = $('#wfInMapsBefore');
+          if (inMapsBefore) inMapsBefore.value = payrollData.mapsBefore != null ? payrollData.mapsBefore : 1160;
+          var inMapsAfter = $('#wfInMapsAfter');
+          if (inMapsAfter) inMapsAfter.value = (payrollData.mapsAfter !== '' && payrollData.mapsAfter != null) ? payrollData.mapsAfter : '';
           var inCount = $('#wfInBonusUnitCount');
           if (inCount) inCount.value = payrollData.bonusUnitCount || 0;
           var inBon = $('#wfInBon');
@@ -737,12 +793,24 @@
       });
     }
 
-    // Bonus Maps Input
-    var inMaps = $('#wfInBonusMaps');
-    if (inMaps) {
-      inMaps.value = payrollData.bonusMapsCount || 0;
-      inMaps.addEventListener('input', function () {
-        payrollData.bonusMapsCount = Math.max(0, parseInt(this.value, 10) || 0);
+    // Bonus Maps Inputs (Before - After -> otomatis (After - Before) x 1.000)
+    var inMapsBefore = $('#wfInMapsBefore');
+    var inMapsAfter = $('#wfInMapsAfter');
+    if (inMapsBefore) {
+      inMapsBefore.value = payrollData.mapsBefore != null ? payrollData.mapsBefore : 1160;
+      inMapsBefore.addEventListener('input', function () {
+        payrollData.mapsBefore = Math.max(0, parseInt(this.value, 10) || 0);
+        payrollData.mapsBeforeManual = true;
+        syncMapsCountFromBeforeAfter();
+        saveMonthData();
+        renderPayrollSlip(calculateSummary());
+      });
+    }
+    if (inMapsAfter) {
+      inMapsAfter.value = (payrollData.mapsAfter !== '' && payrollData.mapsAfter != null) ? payrollData.mapsAfter : '';
+      inMapsAfter.addEventListener('input', function () {
+        payrollData.mapsAfter = this.value === '' ? '' : Math.max(0, parseInt(this.value, 10) || 0);
+        syncMapsCountFromBeforeAfter();
         saveMonthData();
         renderPayrollSlip(calculateSummary());
       });

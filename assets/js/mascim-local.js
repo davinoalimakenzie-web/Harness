@@ -265,72 +265,250 @@
   var cache = null;
 
   /*
-     Nama-nama nota uji coba lama yang harus dibersihkan permanen.
-     Pembersihan hanya berjalan SEKALI (ditandai settings.legacyPurgedAt),
-     sehingga nota riil pengguna dengan nama yang sama di kemudian hari
-     tidak akan pernah ikut terhapus.
+     Nama-nama, nomor WA, dan kode ref nota uji coba lama yang harus dibersihkan
+     permanen beserta seluruh jejak arus kas / Dana Bank / Cashflow Alima.
+     Pembersihan tetap berjalan aman di load(), reloadCache(), maupun setelah
+     Sync.pull() agar data uji coba lama tidak pernah muncul kembali dari cloud
+     snapshot, sekaligus tidak menyentuh nota pelanggan riil setelah 2026-12-03.
   */
-  var LEGACY_TEST_NAMES = ['andi wijaya', 'siti aminah'];
+  var LEGACY_TEST_NAMES = ['andi wijaya', 'siti aminah', 'budi santoso'];
+  var LEGACY_TEST_PHONES = ['085611223344', '081298765432', '081234567890'];
+  var LEGACY_TEST_REFS = ['TRK-CC74GF', 'TRK-AQYWBW', 'TRK-GMWTAA'];
+  var LEGACY_TEST_IDS = ['so-mvxbzzs5-nntsnz', 'so-mvxbzzsf-ax2t29', 'so-mvxbzzsf-w4mgdw'];
+  var LEGACY_CUTOFF_DATE = '2026-12-03';
 
-  function purgeLegacyOrders() {
+  function isLegacyTestOrder(o) {
+    if (!o || typeof o !== 'object') return false;
+    var oid = String(o.id || '').trim();
+    if (oid && LEGACY_TEST_IDS.indexOf(oid) >= 0) return true;
+    var ref = String(o.internalRef || '').trim().toUpperCase();
+    if (ref && LEGACY_TEST_REFS.indexOf(ref) >= 0) return true;
+    var name = String(o.customerName || '').trim().toLowerCase();
+    if (LEGACY_TEST_NAMES.indexOf(name) < 0) return false;
+    var wa = String(o.whatsapp || '').trim().replace(/[\s-]/g, '');
+    if (wa && LEGACY_TEST_PHONES.indexOf(wa) >= 0) return true;
+    var created = String(o.createdAt || o.receivedAt || '');
+    return !created || created < LEGACY_CUTOFF_DATE;
+  }
+
+  function collectLegacyRefs(orders, deletedOrders) {
+    var refs = {};
+    LEGACY_TEST_REFS.forEach(function (r) { refs[r.toUpperCase()] = true; });
+    [orders || [], deletedOrders || []].forEach(function (arr) {
+      arr.forEach(function (o) {
+        if (!isLegacyTestOrder(o)) return;
+        if (o.internalRef) refs[String(o.internalRef).trim().toUpperCase()] = true;
+        if (o.noteNumber) refs[String(o.noteNumber).trim().toUpperCase()] = true;
+        if (o.noteNumberRaw) refs[pad4(o.noteNumberRaw).toUpperCase()] = true;
+      });
+    });
+    return Object.keys(refs);
+  }
+
+  function matchesLegacyTrace(text, dateStr, refs) {
+    var raw = String(text || '');
+    if (!raw) return false;
+    var upper = raw.toUpperCase();
+    for (var i = 0; i < refs.length; i++) {
+      if (refs[i] && upper.indexOf(refs[i]) >= 0) return true;
+    }
+    var dt = String(dateStr || '');
+    if (!dt || dt < LEGACY_CUTOFF_DATE) {
+      var lower = raw.toLowerCase();
+      for (var j = 0; j < LEGACY_TEST_NAMES.length; j++) {
+        if (lower.indexOf(LEGACY_TEST_NAMES[j]) >= 0) return true;
+      }
+    }
+    return false;
+  }
+
+  function purgeLegacyOrders(shouldSave) {
+    if (!cache) return false;
     var changed = false;
     if (!cache.settings) cache.settings = {};
-    if (cache.settings.legacyPurgedAt) return false;
-
-    var isLegacy = function (name) {
-      return LEGACY_TEST_NAMES.indexOf(String(name || '').trim().toLowerCase()) >= 0;
-    };
+    if (!Array.isArray(cache.deletedOrderIds)) cache.deletedOrderIds = [];
 
     var idSet = {};
+    LEGACY_TEST_IDS.forEach(function (id) { idSet[id] = true; });
     (cache.orders || []).forEach(function (o) {
-      if (o && isLegacy(o.customerName)) idSet[o.id] = true;
+      if (isLegacyTestOrder(o) && o.id) idSet[o.id] = true;
     });
     (cache.deletedOrders || []).forEach(function (o) {
-      if (o && isLegacy(o.customerName)) idSet[o.id] = true;
+      if (isLegacyTestOrder(o) && o.id) idSet[o.id] = true;
     });
 
+    var refs = collectLegacyRefs(cache.orders, cache.deletedOrders);
     var ids = Object.keys(idSet);
-    if (ids.length) {
-      // Cabut transaksi jasa terkait di Cashflow Alima
-      try {
-        if (w.Store && w.Store.Tx && typeof w.Store.Tx.all === 'function') {
-          w.Store.Tx.all().slice().forEach(function (t) {
-            if (!t || !t.idem_key) return;
-            var oid = String(t.idem_key).replace('mascim-jasa:', '');
-            if (idSet[oid] && typeof w.Store.Tx.remove === 'function') {
-              try { w.Store.Tx.remove(t.id); } catch (eTx) {}
+
+    // Kumpulkan ID entri Dana Bank terkait sebelum array cache.bank disaring
+    var bankIdSet = {};
+    (cache.bank || []).forEach(function (b) {
+      if (!b) return;
+      if (idSet[b.orderId] || matchesLegacyTrace(b.description, b.entryDate || b.createdAt, refs)) {
+        if (b.id) bankIdSet[b.id] = true;
+      }
+    });
+
+    // 1. Cabut transaksi jasa terkait di Cashflow Alima (beserta 10% Kas Wajib via syncAutoWajib)
+    var purgedTxIds = {};
+    try {
+      if (w.Store && w.Store.Tx && typeof w.Store.Tx.all === 'function' && typeof w.Store.Tx.remove === 'function') {
+        w.Store.Tx.all().slice().forEach(function (t) {
+          if (!t) return;
+          var key = String(t.idem_key || '');
+          var oid = '';
+          if (key.indexOf('mascim-jasa:') === 0) oid = key.slice('mascim-jasa:'.length);
+          else if (key.indexOf('mascim:') === 0) oid = key.slice('mascim:'.length);
+          var isMatch = (oid && idSet[oid]) ||
+            (key.indexOf('mascim') === 0 && matchesLegacyTrace(t.note, t.transaction_date || t.created_at, refs));
+          if (isMatch) {
+            if (t.id) purgedTxIds[t.id] = true;
+            if (!t.deleted_at) {
+              try {
+                w.Store.Tx.remove(t.id);
+                changed = true;
+              } catch (eTx) {}
             }
-          });
-        }
-      } catch (eTxAll) {}
+          }
+        });
+      }
+    } catch (eTxAll) {}
 
-      // Cabut mutasi Dana Bank terkait
-      try {
-        if (w.NavaBank && typeof w.NavaBank.remove === 'function') {
-          (cache.bank || []).slice().forEach(function (b) {
-            if (b && idSet[b.orderId]) {
-              try { w.NavaBank.remove(b.id); } catch (eBank) {}
-            }
-          });
-        }
-      } catch (eBankAll) {}
+    // 2. Cabut mutasi Dana Bank terkait di NavaBank (nava.bank.v1)
+    try {
+      if (w.NavaBank && typeof w.NavaBank.entries === 'function' && typeof w.NavaBank.remove === 'function') {
+        w.NavaBank.entries().slice().forEach(function (b) {
+          if (!b || !b.id) return;
+          if (bankIdSet[b.id] || (b.txId && purgedTxIds[b.txId]) || matchesLegacyTrace(b.description, b.date, refs)) {
+            try {
+              if (w.NavaBank.remove(b.id)) changed = true;
+            } catch (eBank) {}
+          }
+        });
+      }
+    } catch (eBankAll) {}
 
-      cache.orders = (cache.orders || []).filter(function (o) { return !idSet[o.id]; });
-      cache.deletedOrders = (cache.deletedOrders || []).filter(function (o) { return !idSet[o.id]; });
-      cache.parts = (cache.parts || []).filter(function (p) { return !idSet[p.orderId]; });
-      cache.payments = (cache.payments || []).filter(function (p) { return !idSet[p.orderId]; });
-      cache.bank = (cache.bank || []).filter(function (b) { return !idSet[b.orderId]; });
-      cache.cashflow = (cache.cashflow || []).filter(function (c) { return !idSet[c.orderId]; });
-      cache.deletedOrderIds = (cache.deletedOrderIds || []).filter(function (id) { return !idSet[id]; });
+    // 3. Bersihkan seluruh tabel lokal Mas Cim
+    var prevOrders = (cache.orders || []).length;
+    var prevDelOrders = (cache.deletedOrders || []).length;
+    var prevParts = (cache.parts || []).length;
+    var prevPays = (cache.payments || []).length;
+    var prevBank = (cache.bank || []).length;
+    var prevCf = (cache.cashflow || []).length;
 
-      try {
-        if (w.TxUI && typeof w.TxUI.render === 'function') w.TxUI.render();
-      } catch (eR) {}
+    cache.orders = (cache.orders || []).filter(function (o) { return !o || !idSet[o.id]; });
+    cache.deletedOrders = (cache.deletedOrders || []).filter(function (o) { return !o || !idSet[o.id]; });
+    cache.parts = (cache.parts || []).filter(function (p) { return !p || !idSet[p.orderId]; });
+    cache.payments = (cache.payments || []).filter(function (p) { return !p || !idSet[p.orderId]; });
+    cache.bank = (cache.bank || []).filter(function (b) {
+      if (!b) return false;
+      if (idSet[b.orderId] || bankIdSet[b.id]) return false;
+      return !matchesLegacyTrace(b.description, b.entryDate || b.createdAt, refs);
+    });
+    cache.cashflow = (cache.cashflow || []).filter(function (c) {
+      if (!c) return false;
+      if (idSet[c.orderId]) return false;
+      return !matchesLegacyTrace(c.description, c.entryDate || c.createdAt, refs);
+    });
 
+    if (cache.orders.length !== prevOrders || cache.deletedOrders.length !== prevDelOrders ||
+        cache.parts.length !== prevParts || cache.payments.length !== prevPays ||
+        cache.bank.length !== prevBank || cache.cashflow.length !== prevCf) {
       changed = true;
     }
 
-    cache.settings.legacyPurgedAt = nowIso();
+    // 4. Catat ID nota ke deletedOrderIds agar Sync.mergeMascim tidak membangkitkan
+    //    kembali nota tersebut dari Supabase vault.
+    ids.forEach(function (id) {
+      if (cache.deletedOrderIds.indexOf(id) === -1) {
+        cache.deletedOrderIds.push(id);
+        changed = true;
+      }
+    });
+
+    if (changed) {
+      cache.settings.legacyPurgedAt = nowIso();
+      cache.settings.seeded = true;
+      if (shouldSave) save();
+      try {
+        if (w.TxUI && typeof w.TxUI.render === 'function') w.TxUI.render();
+      } catch (eR) {}
+    } else if (!cache.settings.legacyPurgedAt) {
+      cache.settings.legacyPurgedAt = nowIso();
+      changed = true;
+    }
+
+    return changed;
+  }
+
+  /*
+     Fungsi permanen: menghapus order dan SEMUA data terkait secara total.
+     - Menghapus dari cache.orders, cache.deletedOrders, cache.parts, cache.payments,
+       cache.bank, cache.cashflow.
+     - Mencabut transaksi terkait di w.Store.Tx (cashflow alima) dan w.NavaBank (dana bank).
+     - Mencatat ID ke deletedOrderIds agar sinkronisasi cloud tidak mengembalikannya.
+   */
+  function permanentDeleteOrders(ids) {
+    if (!ids || !Array.isArray(ids) || ids.length === 0) return false;
+    var db = load();
+    var idSet = {};
+    var validIds = [];
+    ids.forEach(function (id) {
+      if (id && !idSet[id]) {
+        idSet[id] = true;
+        validIds.push(id);
+      }
+    });
+    if (!validIds.length) return false;
+
+    if (!Array.isArray(db.deletedOrderIds)) db.deletedOrderIds = [];
+
+    // Kumpulkan ID bank terkait sebelum db.bank difilter
+    var bankIds = {};
+    (db.bank || []).forEach(function (b) {
+      if (b && idSet[b.orderId] && b.id) bankIds[b.id] = true;
+    });
+
+    // 1. Cabut dari w.Store.Tx (cashflow alima + otomatis sinkron Kas Wajib 10%)
+    try {
+      if (w.Store && w.Store.Tx && typeof w.Store.Tx.all === 'function' && typeof w.Store.Tx.remove === 'function') {
+        w.Store.Tx.all().slice().forEach(function (t) {
+          if (!t || !t.idem_key || t.deleted_at) return;
+          var oid = String(t.idem_key).replace(/^mascim-jasa:/, '').replace(/^mascim:/, '');
+          if (idSet[oid]) {
+            try { w.Store.Tx.remove(t.id); } catch (e) {}
+          }
+        });
+      }
+    } catch (e) {}
+
+    // 2. Cabut dari w.NavaBank (mutasi dana bank)
+    try {
+      if (w.NavaBank && typeof w.NavaBank.remove === 'function') {
+        Object.keys(bankIds).forEach(function (bid) {
+          try { w.NavaBank.remove(bid); } catch (e) {}
+        });
+      }
+    } catch (e) {}
+
+    // 3. Cabut dari orders, deletedOrders, parts, payments, bank, cashflow
+    db.orders = (db.orders || []).filter(function (o) { return !o || !idSet[o.id]; });
+    db.deletedOrders = (db.deletedOrders || []).filter(function (o) { return !o || !idSet[o.id]; });
+    db.parts = (db.parts || []).filter(function (p) { return !p || !idSet[p.orderId]; });
+    db.payments = (db.payments || []).filter(function (p) { return !p || !idSet[p.orderId]; });
+    db.bank = (db.bank || []).filter(function (b) { return !b || !idSet[b.orderId]; });
+    db.cashflow = (db.cashflow || []).filter(function (c) { return !c || !idSet[c.orderId]; });
+
+    // 4. Catat di deletedOrderIds untuk mencegah resurrection saat cloud sync
+    validIds.forEach(function (id) {
+      if (db.deletedOrderIds.indexOf(id) === -1) db.deletedOrderIds.push(id);
+    });
+
+    cache = db;
+    save();
+    try {
+      if (w.TxUI && typeof w.TxUI.render === 'function') w.TxUI.render();
+    } catch (eR) {}
     return true;
   }
 
@@ -1822,22 +2000,24 @@
 
   function setServiceStatus(id, status) {
     if (SERVICE_STATUSES.indexOf(status) < 0) throw bad('Status servis tidak dikenal');
-    var o = load().orders.filter(function (x) { return x.id === id; })[0];
+    var db = load();
+    var o = db.orders.filter(function (x) { return x.id === id; })[0];
     if (!o) throw notFound('Nota tidak ditemukan');
     if (o.deletedAt) throw notFound('Nota sudah dihapus');
     // Hanya izinkan perpindahan status yang ada di tabel transisi, supaya
     // nota tidak bisa melompat (misal Progress langsung jadi "Done Diambil").
     // Memilih status yang sama bukan lompatan: itu diulang (idempoten),
     // jadi diperbolehkan tanpa efek samping.
-    if (status !== o.serviceStatus) {
-      if (status === 'Return' && o.serviceStatus !== 'Done Diambil') {
+    var prevStatus = o.serviceStatus;
+    if (status !== prevStatus) {
+      if (status === 'Return' && prevStatus !== 'Done Diambil') {
         throw bad('Status Return hanya dapat dipilih jika servis berstatus Done Diambil.');
       }
-      var allowed = nextStatuses(o.serviceStatus);
+      var allowed = nextStatuses(prevStatus);
       if (allowed.indexOf(status) < 0) {
         throw bad(allowed.length
-          ? 'Dari status "' + o.serviceStatus + '" hanya bisa ke: ' + allowed.join(' atau ') + '.'
-          : 'Status "' + o.serviceStatus + '" sudah final dan tidak bisa diubah lagi.');
+          ? 'Dari status "' + prevStatus + '" hanya bisa ke: ' + allowed.join(' atau ') + '.'
+          : 'Status "' + prevStatus + '" sudah final dan tidak bisa diubah lagi.');
       }
     }
     // Status final (Done/Done Diambil/Cancel/Cancel Diambil) mengesahkan
@@ -1856,7 +2036,7 @@
     var settled = 0;
     if (status === 'Done Diambil') {
       settled = settleBankOnTaken(id);
-    } else if (o.serviceStatus === 'Done Diambil' && status === 'Done') {
+    } else if (prevStatus === 'Done Diambil' && status === 'Done') {
       // Antisipasi kesalahan: jika nota dikembalikan ke Done dari Done Diambil,
       // batalkan pelunasan otomatis Dana Bank supaya modal kembali tertahan.
       var autoSettled = db.bank.filter(function (b) {
@@ -1907,10 +2087,10 @@
     opts = opts || {};
     var db = load();
     var o = getOrder(id); // pastikan ada
-    if (o.serviceStatus !== 'Done Diambil') {
+    if (o.serviceStatus !== 'Done Diambil' && o.serviceStatus !== 'Cancel Diambil') {
       return {
         allowed: false,
-        reason: 'Hapus garapan hanya dapat dilakukan pada status Done Diambil.',
+        reason: 'Hapus garapan hanya dapat dilakukan pada status Done Diambil atau Cancel Diambil.',
         payments: 0,
         bankEntries: 0,
         isFinalStatus: false
@@ -1936,8 +2116,9 @@
     var db = load();
     var o = db.orders.filter(function (x) { return x.id === id; })[0];
     if (!o) throw notFound('Nota tidak ditemukan');
-    if (o.serviceStatus !== 'Done Diambil') {
-      throw bad('Hapus garapan hanya diizinkan pada status Done Diambil.');
+    // Izinkan hapus jika status Done Diambil ATAU Cancel Diambil
+    if (o.serviceStatus !== 'Done Diambil' && o.serviceStatus !== 'Cancel Diambil') {
+      throw bad('Hapus garapan hanya diizinkan pada status Done Diambil atau Cancel Diambil.');
     }
 
     // Cabut nota garansi dulu supaya tautan pelanggan tidak hidup lagi saat terhapus
@@ -2121,17 +2302,22 @@
 
     var now = nowIso();
     var id = p.id || uid('sp');
+    // TERAPAN BARU: status "Cancel Diambil" tidak menciptakan arus kas baru
+    var isCancelDiambil = (order.serviceStatus === 'Cancel Diambil');
     db.parts.push({
       id: id, orderId: orderId, partName: name, capitalCost: cost,
       fundingSource: fund, createdAt: now
     });
-    // Modal part otomatis jadi pengeluaran cashflow.
-    addCashflowEntry({
-      orderId: orderId, entryType: 'Modal Sparepart',
-      description: name + ' — nota ' + refOf(order),
-      moneyIn: 0, moneyOut: cost, entryDate: now
-    });
-    if (fund === 'Dana Bank' && cost > 0) {
+    // Hanya buat entry cashflow bila status BUKAN Cancel Diambil
+    if (!isCancelDiambil) {
+      // Modal part otomatis jadi pengeluaran cashflow.
+      addCashflowEntry({
+        orderId: orderId, entryType: 'Modal Sparepart',
+        description: name + ' — nota ' + refOf(order),
+        moneyIn: 0, moneyOut: cost, entryDate: now
+      });
+    }
+    if (fund === 'Dana Bank' && cost > 0 && !isCancelDiambil) {
       addBankEntry({
         orderId: orderId, description: 'Beli ' + name + ' — nota ' + refOf(order),
         moneyIn: 0, moneyOut: cost, entryDate: now
@@ -2422,12 +2608,16 @@
   function listCashflow(f) {
     f = f || {};
     var db = load();
-    // Daftar order status "Cancel Diambil" yang transaksinya akan dihilangkan dari cashflow
-    var cancelOrders = (db.orders || []).filter(function (o) { return o.serviceStatus === 'Cancel Diambil'; });
-    var cancelOrderIds = new Set(cancelOrders.map(function (o) { return o.id; }));
+    // Daftar order status "Cancel Diambil" atau terhapus yang transaksinya dihilangkan dari cashflow
+    var cancelOrderIds = {};
+    (db.orders || []).forEach(function (o) {
+      if (o && (o.serviceStatus === 'Cancel Diambil' || o.deletedAt || o.serviceStatus === 'Terhapus')) {
+        cancelOrderIds[o.id] = true;
+      }
+    });
 
     var rows = db.cashflow.filter(function (r) {
-      // Hapus jika tanggal luar range, ATAU jika order-nya status Cancel Diambil
+      // Hapus jika tanggal luar range, ATAU jika order-nya status Cancel Diambil / terhapus
       if (!inRange(r.entryDate, f.from, f.to)) return false;
       if (r.orderId && cancelOrderIds[r.orderId]) return false;
       return true;
@@ -2496,9 +2686,16 @@
       }
     });
 
-    // Hitung QRIS / TF pada rentang f
+    // Hitung QRIS / TF pada rentang f (kecualikan nota Cancel Diambil / terhapus)
     var qrisTfSum = 0;
+    var activeNonCancelIds = {};
+    (db.orders || []).forEach(function (o) {
+      if (o && !o.deletedAt && o.serviceStatus !== 'Terhapus' && o.serviceStatus !== 'Cancel Diambil') {
+        activeNonCancelIds[o.id] = true;
+      }
+    });
     (db.payments || []).forEach(function (p) {
+      if (!p || !activeNonCancelIds[p.orderId]) return;
       if (!inRange(p.paidAt, f.from, f.to)) return;
       var pm = (p.paymentMethod || '').toUpperCase();
       var amt = p.amount || 0;
@@ -2623,9 +2820,20 @@
         existingMap[key] = true;
       });
 
+      var cancelOrDeletedOrderIds = {};
+      (db.orders || []).forEach(function (o) {
+        if (o && (o.deletedAt || o.serviceStatus === 'Cancel Diambil' || o.serviceStatus === 'Terhapus')) {
+          cancelOrDeletedOrderIds[o.id] = true;
+        }
+      });
+      (db.deletedOrderIds || []).forEach(function (did) {
+        if (did) cancelOrDeletedOrderIds[did] = true;
+      });
+
       var changed = false;
       db.bank.forEach(function (b) {
         if (!b || b.reversedAt) return;
+        if (b.orderId && cancelOrDeletedOrderIds[b.orderId]) return;
         var mi = Math.max(0, Math.round(Number(b.moneyIn) || 0));
         var mo = Math.max(0, Math.round(Number(b.moneyOut) || 0));
         if (mi === 0 && mo === 0) return;
@@ -2693,9 +2901,13 @@
   function listBankEntries(f) {
     f = f || {};
     var db = load();
-    // Daftar order status "Cancel Diambil" yang transaksinya akan dihilangkan dari bank
-    var cancelOrders = (db.orders || []).filter(function (o) { return o.serviceStatus === 'Cancel Diambil'; });
-    var cancelOrderIds = new Set(cancelOrders.map(function (o) { return o.id; }));
+    // Daftar order status "Cancel Diambil" atau terhapus yang transaksinya dihilangkan dari bank
+    var cancelOrderIds = {};
+    (db.orders || []).forEach(function (o) {
+      if (o && (o.serviceStatus === 'Cancel Diambil' || o.deletedAt || o.serviceStatus === 'Terhapus')) {
+        cancelOrderIds[o.id] = true;
+      }
+    });
 
     var rows = db.bank.filter(function (r) {
       // Hapus jika status dibatalkan (Cancel/Diambil) ATAU tanggal luar range
@@ -3135,6 +3347,8 @@
     seed: seed,
     reset: function () { cache = null; try { w.localStorage.removeItem(KEY); } catch (e) {} cache = blank(); },
     reloadCache: reloadCache,
+    purgeLegacyOrders: function () { load(); return purgeLegacyOrders(true); },
+    permanentDeleteOrders: permanentDeleteOrders,
     _db: load
   };
 
