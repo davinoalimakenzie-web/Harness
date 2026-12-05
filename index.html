@@ -8,7 +8,7 @@
      Mini App membacanya tiap dibuka untuk tahu ke mana menarik data. -->
 <title>Cashflow Alima</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<link rel="stylesheet" href="assets/css/style.css?v=20261202a">
+<link rel="stylesheet" href="assets/css/style.css?v=20261205a">
 </head>
 <body>
 
@@ -404,19 +404,23 @@
   <section id="view-workflow" class="view fx-workflow">
     <!-- Sub-Nav Switcher Workflow -->
     <div class="wf-tabs-bar">
-      <button type="button" class="wf-tab-btn active" data-wftab="payroll">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M19 3h-1V1h-2v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11zM7 10h5v5H7z"/></svg>
-        <span>Absensi &amp; Gaji</span>
+      <button type="button" class="wf-tab-btn active" data-wftab="absensi">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M19 3h-1V1h-2v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11zM7 10h5v5H7z"/></svg>
+        <span>Absensi</span>
       </button>
-      <button type="button" class="wf-tab-btn" data-wftab="notes">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a.996.996 0 0 0 0-1.41l-2.34-2.34a.996.996 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
-        <span>Catatan &amp; Pengingat</span>
+      <button type="button" class="wf-tab-btn" data-wftab="payroll">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M21 7H3a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h18a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2zm0 10H3V9h18v8zm-3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zM5 4h14v2H5V4z"/></svg>
+        <span>Payroll</span>
+      </button>
+      <button type="button" class="wf-tab-btn" data-wftab="noted">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a.996.996 0 0 0 0-1.41l-2.34-2.34a.996.996 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
+        <span>Noted</span>
         <span class="wf-tab-badge hidden" id="wfNotesBadge">0</span>
       </button>
     </div>
 
     <!-- PANE 1: ABSENSI & PAYROLL GAJI -->
-    <div id="wfPane-payroll" class="wf-pane active">
+    <div id="wfPane-absensi" class="wf-pane active">
       <!-- Periode & Tombol Kirim Link Absensi Header Card -->
       <div class="card wf-header-card">
         <div class="wf-header-row">
@@ -452,6 +456,44 @@
         </div>
       </div>
 
+      <!-- Quick Action Bar & Tabel Absensi Harian -->
+      <div class="card wf-table-card">
+        <div class="wf-table-header">
+          <div class="wf-table-header-left">
+            <strong>📅 Presensi Absensi Harian</strong>
+            <div class="muted xs" id="wfSelectedDateLabel">Target: <b id="wfActiveDateTxt">Hari ini</b></div>
+          </div>
+          <div class="wf-quick-actions wf-action-buttons">
+            <button type="button" class="btn wf-btn-action wf-action-masuk" id="wfBtnQuickMasuk" title="Catat Masuk Tepat Waktu (09:00)">
+              <span>✓ Masuk</span>
+            </button>
+            <button type="button" class="btn wf-btn-action wf-action-late" id="wfBtnQuickLate" title="Catat Telat / Keterlambatan">
+              <span>⏱ Telat</span>
+            </button>
+            <button type="button" class="btn wf-btn-action wf-action-off" id="wfBtnQuickOff" title="Catat Libur">
+              <span>✕ Libur</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="wf-table-wrap">
+          <table class="wf-table">
+            <thead>
+              <tr>
+                <th style="width:72px">Tanggal</th>
+                <th>Status Kehadiran</th>
+                <th style="width:110px">Jam Masuk</th>
+              </tr>
+            </thead>
+            <tbody id="wfAttTableBody">
+              <!-- Rendered dynamically by workflow.js -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <!-- PANE payroll: Kartu Slip Kompensasi & Gaji Bersih -->
+    <div id="wfPane-payroll" class="wf-pane">
       <!-- Kartu Slip Kompensasi & Gaji Bersih -->
       <div class="card wf-slip-card">
         <div class="wf-slip-head">
@@ -459,6 +501,7 @@
             <h3 class="wf-slip-title">💰 Rincian Kompensasi (Payroll)</h3>
             <span class="wf-slip-subtitle">Skema Intika Gadget Kudus (Per September 2026)</span>
           </div>
+          <span class="wf-slip-period" id="wfSlipPeriodBadge"></span>
         </div>
 
         <div class="wf-slip-body">
@@ -471,24 +514,22 @@
             <div class="wf-slip-val text-success" id="wfSlipGajiHarian">Rp 0</div>
           </div>
 
-          <!-- Bonus Maps (3 kotak sejajar: Before - After - Nominal Hasil) -->
+          <!-- Bonus Maps (sejajar & compact: Maps | Before | After | Hasil) -->
           <div class="wf-slip-line wf-income-row wf-maps-line">
-            <div class="wf-slip-line-left wf-slip-line-1line">
-              <b>Maps</b>
-              <div class="wf-maps-3row">
-                <div class="wf-maps-col">
-                  <span class="wf-maps-lbl">Before</span>
-                  <input type="number" id="wfInMapsBefore" min="0" placeholder="1160" class="wf-mini-input wf-maps-inp" title="Maps bulan sebelumnya">
-                </div>
-                <div class="wf-maps-col">
-                  <span class="wf-maps-lbl">After</span>
-                  <input type="number" id="wfInMapsAfter" min="0" placeholder="0" class="wf-mini-input wf-maps-inp" title="Maps update terakhir bulan ini">
-                </div>
+            <b class="wf-maps-title">Maps</b>
+            <div class="wf-maps-3col">
+              <div class="wf-maps-col">
+                <span class="wf-maps-lbl">Before</span>
+                <input type="number" id="wfInMapsBefore" min="0" placeholder="1160" class="wf-mini-input wf-maps-inp" title="Maps bulan sebelumnya">
               </div>
-            </div>
-            <div class="wf-maps-col wf-maps-res-col">
-              <span class="wf-maps-lbl">Hasil</span>
-              <input type="text" id="wfSlipBonusMaps" readonly value="Rp 0" class="wf-mini-input wf-maps-res-inp" title="Hasil (After - Before) x Rp 1.000" aria-label="Nominal Hasil Maps">
+              <div class="wf-maps-col">
+                <span class="wf-maps-lbl">After</span>
+                <input type="number" id="wfInMapsAfter" min="0" placeholder="0" class="wf-mini-input wf-maps-inp" title="Maps update terakhir bulan ini">
+              </div>
+              <div class="wf-maps-col wf-maps-res-col">
+                <span class="wf-maps-lbl">Hasil</span>
+                <input type="text" id="wfSlipBonusMaps" readonly value="Rp 0" class="wf-mini-input wf-maps-res-inp" title="Hasil (After - Before) x Rp 1.000" aria-label="Nominal Hasil Maps">
+              </div>
             </div>
           </div>
 
@@ -533,12 +574,9 @@
                     <span class="wf-tier-rate">Rp 5.000/hr</span>
                   </button>
                 </div>
-                <div class="wf-auto-info" id="wfDisiplinAutoInfo" style="margin-top: 8px; padding: 8px; background: var(--mc-bg2, #f3f4f6); border-radius: 6px; font-size: 11px;">
+                <div class="wf-auto-info" id="wfDisiplinAutoInfo">
                   <b>Deteksi Otomatis:</b> <span id="wfAutoTierDesc">Belum memenuhi syarat minimal 27 hari kerja.</span>
                 </div>
-                <button type="button" class="wf-tier-btn wf-tier-none" data-tier="none" style="margin-top: 8px; width: 100%; grid-column: span 2;">
-                  <span>Tidak Mengambil Tunjangan</span>
-                </button>
               </div>
             </div>
             <div class="wf-slip-val text-success" id="wfSlipDisiplinVal">Rp 0</div>
@@ -598,41 +636,6 @@
         </div>
       </div>
 
-      <!-- Quick Action Bar & Tabel Absensi Harian -->
-      <div class="card wf-table-card">
-        <div class="wf-table-header">
-          <div class="wf-table-header-left">
-            <strong>📅 Presensi Absensi Harian</strong>
-            <div class="muted xs" id="wfSelectedDateLabel">Target: <b id="wfActiveDateTxt">Hari ini</b></div>
-          </div>
-          <div class="wf-quick-actions wf-action-buttons">
-            <button type="button" class="btn wf-btn-action wf-action-masuk" id="wfBtnQuickMasuk" title="Catat Masuk Tepat Waktu (09:00)">
-              <span>✓ Masuk</span>
-            </button>
-            <button type="button" class="btn wf-btn-action wf-action-late" id="wfBtnQuickLate" title="Catat Telat / Keterlambatan">
-              <span>⏱ Telat</span>
-            </button>
-            <button type="button" class="btn wf-btn-action wf-action-off" id="wfBtnQuickOff" title="Catat Libur">
-              <span>✕ Libur</span>
-            </button>
-          </div>
-        </div>
-
-        <div class="wf-table-wrap">
-          <table class="wf-table">
-            <thead>
-              <tr>
-                <th style="width:72px">Tanggal</th>
-                <th>Status Kehadiran</th>
-                <th style="width:110px">Jam Masuk</th>
-              </tr>
-            </thead>
-            <tbody id="wfAttTableBody">
-              <!-- Rendered dynamically by workflow.js -->
-            </tbody>
-          </table>
-        </div>
-      </div>
     </div>
 
     <!-- PANE 2: CATATAN & PENGINGAT (DENGAN SKALA PRIORITAS) -->
@@ -1374,7 +1377,7 @@
 <script src="assets/js/scan.js?v=20261014l"></script>
 <script src="assets/js/voice.js?v=20261126a"></script>
 <script src="assets/js/notes.js?v=20261126a"></script>
-<script src="assets/js/workflow.js?v=20261202a"></script>
+<script src="assets/js/workflow.js?v=20261205a"></script>
 <script src="assets/js/transactions.js?v=20261117c"></script>
 <script src="assets/js/ronce.js?v=20261117e"></script>
 <script src="assets/js/ronce-sync.js?v=20261019c"></script>
@@ -1394,6 +1397,6 @@
 <script src="assets/js/nava-trader-quote.js?v=20261019e"></script>
 <script src="assets/js/nava-trader.js?v=20261015a"></script>
 <script src="assets/js/backup.js?v=20261014l"></script>
-<script src="assets/js/app.js?v=20261105b"></script>
+<script src="assets/js/app.js?v=20261205a"></script>
 </body>
 </html>

@@ -96,10 +96,10 @@
         w.document.body.classList.toggle('wf-standalone-mode', isWorkflow);
       }
       if (v === 'workflow') {
-        if (w.WorkflowUI && w.WorkflowUI.setTab) w.WorkflowUI.setTab('payroll');
+        if (w.WorkflowUI && w.WorkflowUI.setTab) w.WorkflowUI.setTab('absensi');
         if (w.WorkflowUI && w.WorkflowUI.render) w.WorkflowUI.render();
       } else if (v === 'notes') {
-        if (w.WorkflowUI && w.WorkflowUI.setTab) w.WorkflowUI.setTab('notes');
+        if (w.WorkflowUI && w.WorkflowUI.setTab) w.WorkflowUI.setTab('noted');
         if (w.NotesUI && w.NotesUI.render) w.NotesUI.render();
       }
       if (v === 'more') {

@@ -5073,7 +5073,8 @@ body.mc-bb-rotated-css #mc {
 }
 .wf-tabs-bar {
   display: flex;
-  gap: 8px;
+  align-items: stretch;
+  gap: 6px;
   padding: 8px 8px 10px;
   background: var(--bg);
   position: sticky;
@@ -5082,20 +5083,26 @@ body.mc-bb-rotated-css #mc {
   border-bottom: 1px solid var(--line);
 }
 .wf-tab-btn {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 9px 12px;
+  gap: 5px;
+  padding: 9px 6px;
   background: var(--bg-elev);
   border: 1px solid var(--line);
   border-radius: 12px;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
   cursor: pointer;
   transition: all .15s ease;
+}
+.wf-tab-btn svg {
+  flex-shrink: 0;
 }
 .wf-tab-btn.active {
   background: #0284c7;
@@ -5116,6 +5123,9 @@ body.mc-bb-rotated-css #mc {
 }
 .wf-pane.active {
   display: block;
+}
+#wfPane-notes {
+  padding: 8px 8px 16px;
 }
 
 /* Absensi & Payroll Header Card */
@@ -5175,10 +5185,11 @@ body.mc-bb-rotated-css #mc {
   color: #16a34a;
 }
 .wf-income-row .wf-slip-line-left > b,
+.wf-income-row .wf-maps-title,
 .wf-income-row .wf-slip-val {
   color: #16a34a !important;
 }
-.wf-income-row .wf-mini-input {
+#view-workflow .wf-income-row .wf-mini-input {
   color: #16a34a;
   border-color: rgba(22, 163, 74, 0.4);
 }
@@ -5189,7 +5200,7 @@ body.mc-bb-rotated-css #mc {
 .wf-expense-row .wf-slip-val {
   color: #dc2626 !important;
 }
-.wf-expense-row .wf-mini-input {
+#view-workflow .wf-expense-row .wf-mini-input {
   color: #dc2626;
   border-color: rgba(220, 38, 38, 0.4);
 }
@@ -5228,10 +5239,12 @@ body.mc-bb-rotated-css #mc {
 
 /* Kartu Slip Kompensasi & Payroll */
 .wf-slip-card {
-  margin: 0 8px 12px;
+  margin: 8px 8px 12px;
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: 14px;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 .wf-slip-head {
   display: flex;
@@ -5250,7 +5263,24 @@ body.mc-bb-rotated-css #mc {
 }
 .wf-slip-subtitle {
   font-size: 11px;
-  color: var(--text-muted);
+  color: var(--text-muted, var(--text-2));
+}
+.wf-slip-period {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(2, 132, 199, 0.14);
+  border: 1px solid rgba(2, 132, 199, 0.32);
+  color: #0284c7;
+  white-space: nowrap;
+}
+.wf-slip-period:empty {
+  display: none;
+}
+.wf-slip-body {
+  width: 100%;
+  min-width: 0;
 }
 .wf-copy-slip-btn {
   font-weight: 700;
@@ -5264,9 +5294,15 @@ body.mc-bb-rotated-css #mc {
   padding: 7px 0;
   border-bottom: 1px dashed var(--line);
   gap: 8px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
 .wf-slip-line:last-of-type {
   border-bottom: none;
+}
+#wfSlipDisiplinRow {
+  align-items: flex-start;
 }
 .wf-slip-line-left {
   flex: 1 1 auto;
@@ -5296,7 +5332,7 @@ body.mc-bb-rotated-css #mc {
 .wf-slip-note {
   display: block;
   font-size: 11.5px;
-  color: var(--text-muted);
+  color: var(--text-muted, var(--text-2));
   margin-top: 2px;
 }
 .wf-inline-input-wrap {
@@ -5305,8 +5341,9 @@ body.mc-bb-rotated-css #mc {
   gap: 6px;
   margin-top: 4px;
 }
-.wf-mini-input {
+#view-workflow .wf-mini-input {
   width: 70px;
+  height: 32px;
   padding: 4px 8px;
   border-radius: 8px;
   border: 1px solid var(--line);
@@ -5314,45 +5351,133 @@ body.mc-bb-rotated-css #mc {
   color: var(--text);
   font: inherit;
   font-size: 13px;
+  line-height: 1.2;
+  box-sizing: border-box;
 }
-.wf-mini-input.wide {
+#view-workflow .wf-mini-input.wide {
   width: 105px;
+  max-width: 100%;
 }
-.wf-maps-3row {
-  display: inline-flex;
+.wf-maps-line {
   align-items: flex-end;
-  gap: 5px;
-  flex-shrink: 0;
+  gap: 8px;
+}
+.wf-maps-title {
+  flex: 0 0 auto;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.wf-maps-3col {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.35fr);
+  align-items: end;
+  gap: 6px;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 100%;
 }
 .wf-maps-col {
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-}
-.wf-maps-res-col {
-  align-items: flex-end;
-  flex-shrink: 0;
+  gap: 3px;
 }
 .wf-maps-lbl {
   font-size: 9.5px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.03em;
-  color: var(--text-muted);
+  color: var(--text-muted, var(--text-2));
   line-height: 1;
 }
-.wf-maps-inp {
-  width: 60px;
+#view-workflow .wf-maps-inp {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  height: 32px;
+  box-sizing: border-box;
   text-align: center;
   padding: 4px 5px;
+  font-size: 13px;
   font-weight: 600;
 }
-.wf-maps-res-inp {
-  width: 92px;
+#view-workflow .wf-maps-res-inp {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  height: 32px;
+  box-sizing: border-box;
   text-align: right;
-  padding: 4px 7px;
+  padding: 4px 6px;
+  font-size: 12.5px;
   font-weight: 700;
   cursor: default;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: rgba(22, 163, 74, 0.08);
+}
+.wf-accordion-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(22, 163, 74, 0.35);
+  background: rgba(22, 163, 74, 0.10);
+  color: #16a34a;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  max-width: 100%;
+}
+.wf-accordion-toggle:active {
+  transform: scale(0.97);
+}
+.wf-tier-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--bg-2, var(--tap));
+  color: var(--text);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+.wf-tier-btn.active {
+  background: rgba(22, 163, 74, 0.16);
+  border-color: #16a34a;
+  color: #16a34a;
+}
+.wf-tier-name {
+  font-weight: 700;
+  line-height: 1.2;
+}
+.wf-tier-rate {
+  font-size: 10.5px;
+  color: var(--text-muted, var(--text-2));
+  font-weight: 600;
+}
+.wf-tier-btn.active .wf-tier-rate {
+  color: #16a34a;
+}
+.wf-auto-info {
+  margin-top: 8px;
+  padding: 8px 10px;
+  background: var(--bg-2, var(--tap));
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 11px;
+  color: var(--text-2);
+  line-height: 1.35;
 }
 .wf-mini-select {
   width: 100%;

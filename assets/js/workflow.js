@@ -24,7 +24,7 @@
     bonusUnitRp: 0,
     bonusBon: 0,
     bonusAngsuran: 0,
-    disciplineTier: 'auto', // auto | full_clean | min_clean | full_late | min_late | none
+    disciplineTier: 'auto', // auto | full_clean | min_clean | full_late | min_late
     days: {} // 'YYYY-MM-DD': { status: 'masuk'|'terlambat'|'libur'|'none', time: '09:00', lateMin: 0 }
   };
 
@@ -109,6 +109,11 @@
         var needSave = false;
         if (!payrollData.mapsBeforeManual && (parsed.mapsBefore == null || parsed.mapsBefore === '' || parsed.mapsBefore !== defaultBefore)) {
           payrollData.mapsBefore = defaultBefore;
+          needSave = true;
+        }
+        var validTiers = { auto: 1, full_clean: 1, min_clean: 1, full_late: 1, min_late: 1 };
+        if (!validTiers[payrollData.disciplineTier]) {
+          payrollData.disciplineTier = 'auto';
           needSave = true;
         }
         syncMapsCountFromBeforeAfter();
@@ -205,15 +210,7 @@
 
     if (tunjanganSyarat) {
       var tier = payrollData.disciplineTier || 'auto';
-      if (tier === 'auto') {
-        if (countTerlambat === 0) {
-          rateDisiplinPerHari = 15000;
-          tierDesc = 'Full tanpa terlambat (Rp 15.000/hari)';
-        } else {
-          rateDisiplinPerHari = 10000;
-          tierDesc = 'Full dengan keterlambatan (Rp 10.000/hari)';
-        }
-      } else if (tier === 'full_clean') {
+      if (tier === 'full_clean') {
         rateDisiplinPerHari = 15000;
         tierDesc = 'Full tanpa terlambat (Rp 15.000/hari)';
       } else if (tier === 'min_clean') {
@@ -226,8 +223,13 @@
         rateDisiplinPerHari = 5000;
         tierDesc = 'Minimal dengan keterlambatan (Rp 5.000/hari)';
       } else {
-        rateDisiplinPerHari = 0;
-        tierDesc = 'Tidak mengambil tunjangan';
+        if (countTerlambat === 0) {
+          rateDisiplinPerHari = 15000;
+          tierDesc = 'Full tanpa terlambat (Rp 15.000/hari)';
+        } else {
+          rateDisiplinPerHari = 10000;
+          tierDesc = 'Full dengan keterlambatan (Rp 10.000/hari)';
+        }
       }
     }
 
@@ -273,6 +275,7 @@
 
   /* ---------------- Render UI ---------------- */
   function renderAll() {
+    if (!curMonth) return;
     var sum = calculateSummary();
     renderHeaderInfo();
     renderStats(sum);
@@ -377,6 +380,14 @@
   }
 
   function renderPayrollSlip(s) {
+    var elPeriodBadge = $('#wfSlipPeriodBadge');
+    if (elPeriodBadge && curMonth) {
+      var pParts = curMonth.split('-');
+      var moNamesShort = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+      var pMo = moNamesShort[parseInt(pParts[1], 10) - 1] || '';
+      elPeriodBadge.textContent = pMo ? (pMo + ' ' + pParts[0]) : curMonth;
+    }
+
     var elGajiHarian = $('#wfSlipGajiHarian');
     var elHarianSub = $('#wfSlipHarianSub');
     var elBonusMaps = $('#wfSlipBonusMaps');
@@ -427,15 +438,7 @@
       var countHadir = s.countHadir || 0;
       var desc = '';
       
-      if (tier === 'auto') {
-        if (!s.tunjanganSyarat) {
-          desc = 'Belum memenuhi syarat minimal 27 hari kerja (' + countHadir + '/27).';
-        } else if (countTerlambat === 0) {
-          desc = '✓ Full tanpa terlambat (Rp 15.000/hr) - otomatis terpilih karena 0 keterlambatan.';
-        } else {
-          desc = '✓ Full dengan keterlambatan (Rp 10.000/hr) - otomatis terpilih karena ada keterlambatan.';
-        }
-      } else if (tier === 'full_clean') {
+      if (tier === 'full_clean') {
         desc = 'Full tanpa terlambat (Rp 15.000/hr) - dipilih manual.';
       } else if (tier === 'min_clean') {
         desc = 'Minimal tanpa terlambat (Rp 10.000/hr) - dipilih manual.';
@@ -443,8 +446,12 @@
         desc = 'Full dengan keterlambatan (Rp 10.000/hr) - dipilih manual.';
       } else if (tier === 'min_late') {
         desc = 'Minimal dengan keterlambatan (Rp 5.000/hr) - dipilih manual.';
-      } else if (tier === 'none') {
-        desc = 'Tidak mengambil tunjangan.';
+      } else if (!s.tunjanganSyarat) {
+        desc = 'Belum memenuhi syarat minimal 27 hari kerja (' + countHadir + '/27).';
+      } else if (countTerlambat === 0) {
+        desc = '✓ Full tanpa terlambat (Rp 15.000/hr) - otomatis terpilih karena 0 keterlambatan.';
+      } else {
+        desc = '✓ Full dengan keterlambatan (Rp 10.000/hr) - otomatis terpilih karena ada keterlambatan.';
       }
       autoInfo.textContent = desc;
     }
@@ -878,12 +885,9 @@
     tierBtns.forEach(function (btn) {
       btn.addEventListener('click', function () {
         var tier = this.dataset.tier;
-        payrollData.disciplineTier = tier;
+        payrollData.disciplineTier = (payrollData.disciplineTier === tier) ? 'auto' : tier;
         saveMonthData();
         renderPayrollSlip(calculateSummary());
-        // Update active state
-        tierBtns.forEach(function (b) { b.classList.remove('active'); });
-        this.classList.add('active');
       });
     });
 
@@ -1105,14 +1109,21 @@
   }
 
   function setWorkflowTab(tabId) {
+    if (tabId === 'notes') tabId = 'noted';
+    if (tabId !== 'absensi' && tabId !== 'payroll' && tabId !== 'noted') tabId = 'absensi';
     $$('.wf-tab-btn').forEach(function (b) {
       b.classList.toggle('active', b.dataset.wftab === tabId);
     });
+    var paneAbsensi = $('#wfPane-absensi');
     var panePayroll = $('#wfPane-payroll');
     var paneNotes = $('#wfPane-notes');
+    if (paneAbsensi) paneAbsensi.classList.toggle('active', tabId === 'absensi');
     if (panePayroll) panePayroll.classList.toggle('active', tabId === 'payroll');
-    if (paneNotes) paneNotes.classList.toggle('active', tabId === 'notes');
-    if (tabId === 'notes' && w.NotesUI && w.NotesUI.render) {
+    if (paneNotes) paneNotes.classList.toggle('active', tabId === 'noted');
+    if (tabId === 'payroll' && curMonth) {
+      renderPayrollSlip(calculateSummary());
+    }
+    if (tabId === 'noted' && w.NotesUI && w.NotesUI.render) {
       w.NotesUI.render();
     }
   }
