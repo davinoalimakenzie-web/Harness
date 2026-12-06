@@ -1,0 +1,6 @@
+{
+  // Folder build/statis Mini App yang di-host di tgcloud.ai
+  "static": {
+    "source": "public"
+  }
+}

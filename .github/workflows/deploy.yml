@@ -38,7 +38,7 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Push to tgcloud (if TGCLOUD_TOKEN is configured)
+      - name: Push public/ to tgcloud (if TGCLOUD_TOKEN is configured)
         env:
           TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
         run: |
@@ -46,5 +46,5 @@ jobs:
             echo "TGCLOUD_TOKEN belum diatur di GitHub Secrets. Melewati tgcloud push."
             exit 0
           fi
-          echo "$TGCLOUD_TOKEN" | npx -y tgcloud login --non-interactive || true
-          npx -y tgcloud push
+          npx -y --package=@tgcloud/cli tgcloud fetch
+          npx -y --package=@tgcloud/cli tgcloud push public
