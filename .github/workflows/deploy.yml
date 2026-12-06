@@ -1,0 +1,50 @@
+name: Deploy to gh-pages & Telegram Cloud (tgcloud)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  deploy-gh-pages:
+    name: Deploy public/ to gh-pages
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Deploy public/ to gh-pages branch
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_branch: gh-pages
+          publish_dir: ./public
+          force_orphan: false
+
+  deploy-tgcloud:
+    name: Deploy to Telegram Cloud (tgcloud)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Push to tgcloud (if TGCLOUD_TOKEN is configured)
+        env:
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+        run: |
+          if [ -z "$TGCLOUD_TOKEN" ]; then
+            echo "TGCLOUD_TOKEN belum diatur di GitHub Secrets. Melewati tgcloud push."
+            exit 0
+          fi
+          echo "$TGCLOUD_TOKEN" | npx -y tgcloud login --non-interactive || true
+          npx -y tgcloud push
