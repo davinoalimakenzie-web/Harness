@@ -47,8 +47,9 @@
   /* ---------- Transport: Telegram Serverless (endpoint) ---------- */
   function serverlessAktif() {
     try {
-      return !!(w.Telegram && w.Telegram.WebApp && w.Telegram.WebApp.Serverless &&
-                typeof w.Telegram.WebApp.Serverless.call === 'function');
+      var wa = w.Telegram && w.Telegram.WebApp;
+      return !!(wa && wa.initData && wa.Serverless &&
+                typeof wa.Serverless.call === 'function');
     } catch (e) { return false; }
   }
 

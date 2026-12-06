@@ -132,7 +132,7 @@
       <span style="width:38px"></span>
     </div>
 
-    <div class="tx-amount-wrap">
+    <div class="tx-amount-wrap" id="txAmountWrap" role="button" tabindex="0" aria-label="Isi nominal dengan numpad">
       <div class="tx-amount" id="txAmountDisplay">0</div>
       <div class="tx-amount-sub" id="txAmountHint">Ketik nominal di bawah</div>
     </div>
@@ -185,7 +185,7 @@
 
       <div class="fld">
         <label for="txNote">Keterangan</label>
-        <input type="text" id="txNote" maxlength="200" placeholder="Contoh: belanja bulanan">
+        <input type="text" id="txNote" maxlength="200" enterkeyhint="done" placeholder="Contoh: belanja bulanan">
       </div>
 
       <!-- Tombol & Card Pool Transaksi Sementara (Bisa beda jenis transaksi & disimpan bersamaan) -->
@@ -627,11 +627,27 @@
           </div>
 
           <!-- TOTAL GAJI BERSIH -->
-          <div class="wf-slip-total-wrap">
+          <div class="wf-slip-total-wrap" id="wfSlipTotalWrap">
             <div class="wf-slip-total-lbl">
               <span>THP</span>
+              <span class="wf-thp-status-note" id="wfThpStatusNote">Otomatis · bisa diedit sebelum dikunci</span>
             </div>
-            <div class="wf-slip-total-val" id="wfSlipTotalGaji">Rp 0</div>
+            <div class="wf-thp-right">
+              <div class="wf-thp-input-wrap" id="wfThpInputWrap">
+                <span class="wf-thp-rp">Rp</span>
+                <input type="text" inputmode="numeric" id="wfInThp" class="wf-thp-input" value="0" aria-label="Nominal THP" title="Edit nominal THP sebelum dikunci">
+              </div>
+              <button type="button" class="wf-thp-lock-btn" id="wfBtnLockThp" aria-label="Kunci THP ke Cashflow Alima dan Dana Bank 10%" title="Kunci THP &amp; masukkan ke Cashflow Alima (Gaji Intika) + Kas Wajib 10%">
+                <svg class="wf-lock-svg unlocked" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                  <path d="M7 11V7a5 5 0 0 1 9.9-1"></path>
+                </svg>
+                <svg class="wf-lock-svg locked" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                </svg>
+              </button>
+            </div>
           </div>
         </div>
       </div>

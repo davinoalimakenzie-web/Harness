@@ -25,6 +25,11 @@
     bonusBon: 0,
     bonusAngsuran: 0,
     disciplineTier: 'auto', // auto | full_clean | min_clean | full_late | min_late
+    thpManual: null,
+    thpLocked: false,
+    thpLockedAmount: 0,
+    thpLockedTxId: null,
+    thpLockedAt: null,
     days: {} // 'YYYY-MM-DD': { status: 'masuk'|'terlambat'|'libur'|'none', time: '09:00', lateMin: 0 }
   };
 
@@ -75,9 +80,26 @@
     return parseInt(p[0], 10) * 60 + parseInt(p[1], 10);
   }
 
+  function nowWIB() {
+    var d = new Date(Date.now() + 7 * 3600000);
+    var yr = d.getUTCFullYear();
+    var mo = d.getUTCMonth() + 1;
+    var dy = d.getUTCDate();
+    var hr = d.getUTCHours();
+    var mn = d.getUTCMinutes();
+    return {
+      year: yr,
+      month: mo,
+      day: dy,
+      hours: hr,
+      minutes: mn,
+      dateStr: yr + '-' + String(mo).padStart(2, '0') + '-' + String(dy).padStart(2, '0'),
+      timeStr: String(hr).padStart(2, '0') + ':' + String(mn).padStart(2, '0')
+    };
+  }
+
   function todayStr() {
-    var now = new Date();
-    return now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+    return nowWIB().dateStr;
   }
 
   function loadMonthData(ym) {
@@ -104,6 +126,11 @@
           bonusBon: 0,
           bonusAngsuran: 0,
           disciplineTier: 'auto',
+          thpManual: null,
+          thpLocked: false,
+          thpLockedAmount: 0,
+          thpLockedTxId: null,
+          thpLockedAt: null,
           days: {}
         }, parsed);
         var needSave = false;
@@ -132,6 +159,11 @@
         bonusBon: 0,
         bonusAngsuran: 0,
         disciplineTier: 'auto',
+        thpManual: null,
+        thpLocked: false,
+        thpLockedAmount: 0,
+        thpLockedTxId: null,
+        thpLockedAt: null,
         days: {}
       };
       syncMapsCountFromBeforeAfter();
@@ -481,6 +513,52 @@
     if (elAngsuran) elAngsuran.textContent = '- ' + rupiah(s.potonganAngsuran);
 
     if (elTotalGaji) elTotalGaji.textContent = rupiah(s.totalGajiBersih);
+    syncThpUi(s);
+  }
+
+  function getEffectiveThp(s) {
+    if (payrollData.thpLocked && payrollData.thpLockedAmount != null) {
+      return Math.max(0, Math.round(Number(payrollData.thpLockedAmount) || 0));
+    }
+    if (payrollData.thpManual !== null && payrollData.thpManual !== undefined && payrollData.thpManual !== '') {
+      return Math.max(0, Math.round(Number(payrollData.thpManual) || 0));
+    }
+    return Math.max(0, Math.round((s && s.totalGajiBersih) || 0));
+  }
+
+  function syncThpUi(s) {
+    var wrap = $('#wfSlipTotalWrap');
+    var inThp = $('#wfInThp');
+    var btnLock = $('#wfBtnLockThp');
+    var noteEl = $('#wfThpStatusNote');
+    var isLocked = !!payrollData.thpLocked;
+    var hasManual = (payrollData.thpManual !== null && payrollData.thpManual !== undefined && payrollData.thpManual !== '');
+    var val = getEffectiveThp(s);
+
+    if (wrap) wrap.classList.toggle('locked', isLocked);
+    if (btnLock) {
+      btnLock.classList.toggle('is-locked', isLocked);
+      btnLock.setAttribute('aria-pressed', isLocked ? 'true' : 'false');
+      btnLock.title = isLocked
+        ? 'THP sudah dikunci (ketuk untuk membuka kunci)'
+        : 'Kunci THP & masukkan ke Cashflow Alima (Gaji Intika) + Kas Wajib 10%';
+    }
+    if (inThp) {
+      inThp.disabled = isLocked;
+      inThp.readOnly = isLocked;
+      if (document.activeElement !== inThp) {
+        inThp.value = val.toLocaleString('id-ID');
+      }
+    }
+    if (noteEl) {
+      if (isLocked) {
+        noteEl.textContent = '🔒 Terkunci · masuk Gaji Intika & Dana Bank 10%';
+      } else if (hasManual) {
+        noteEl.textContent = 'Manual · hitungan sistem ' + rupiah(s.totalGajiBersih);
+      } else {
+        noteEl.textContent = 'Otomatis · bisa diedit sebelum dikunci';
+      }
+    }
   }
 
   /* ---------------- Sinkronisasi Unit Mas Cim ---------------- */
@@ -567,7 +645,7 @@
       '(-) Angsuran : ' + rupiah(s.potonganAngsuran) + '\n' +
       '-----------------------------------------\n' +
       '💵 *THP:*\n' +
-      '*' + rupiah(s.totalGajiBersih) + '*\n' +
+      '*' + rupiah(getEffectiveThp(s)) + '*\n' +
       '-----------------------------------------\n' +
       '🔗 *Buka Link Absensi:*\n' +
       APP_URL;
@@ -677,8 +755,7 @@
   function openLateSheet(dt, defTime) {
     closeLateSheet();
 
-    var now = new Date();
-    var nowTime = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+    var nowTime = nowWIB().timeStr;
 
     var quick = [];
     [15, 30, 45, 60].forEach(function (m) {
@@ -761,9 +838,8 @@
     if (_inited) return;
     _inited = true;
 
-    // Bulan default: bulan ini
-    var now = new Date();
-    var defaultYm = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
+    // Bulan default: bulan ini (WIB)
+    var defaultYm = todayStr().slice(0, 7);
     loadMonthData(defaultYm);
 
     // Bulan input
@@ -899,6 +975,125 @@
       });
     }
 
+    // Input THP manual (bisa diedit sebelum dikunci) & Tombol Icon Kunci THP
+    var inThp = $('#wfInThp');
+    if (inThp) {
+      inThp.addEventListener('focus', function () {
+        if (payrollData.thpLocked) return;
+        var val = getEffectiveThp(calculateSummary());
+        this.value = val > 0 ? String(val) : '';
+        try { this.select(); } catch (e) {}
+      });
+      inThp.addEventListener('input', function () {
+        if (payrollData.thpLocked) return;
+        var digits = String(this.value || '').replace(/\D/g, '');
+        if (this.value !== digits) this.value = digits;
+        if (digits === '') {
+          payrollData.thpManual = null;
+        } else {
+          payrollData.thpManual = parseInt(digits, 10) || 0;
+        }
+        saveMonthData();
+        syncThpUi(calculateSummary());
+      });
+      inThp.addEventListener('blur', function () {
+        if (payrollData.thpLocked) return;
+        var val = getEffectiveThp(calculateSummary());
+        this.value = val.toLocaleString('id-ID');
+        syncThpUi(calculateSummary());
+      });
+    }
+
+    var btnLockThp = $('#wfBtnLockThp');
+    if (btnLockThp) {
+      btnLockThp.addEventListener('click', function () {
+        if (payrollData.thpLocked) {
+          var lockedAmt = payrollData.thpLockedAmount || 0;
+          TG.confirm(
+            'THP bulan ini sudah dikunci (' + rupiah(lockedAmt) + ').\n\nBuka kunci agar nominal THP bisa diedit lagi? (Input Gaji Intika & Kas Wajib 10% terkait di Cashflow Alima akan ikut dihapus)',
+            function (ok) {
+              if (!ok) return;
+              if (payrollData.thpLockedTxId && w.Store && w.Store.Tx && typeof w.Store.Tx.remove === 'function') {
+                w.Store.Tx.remove(payrollData.thpLockedTxId);
+              }
+              payrollData.thpLocked = false;
+              payrollData.thpLockedAmount = 0;
+              payrollData.thpLockedTxId = null;
+              payrollData.thpLockedAt = null;
+              saveMonthData();
+              renderPayrollSlip(calculateSummary());
+              if (w.TxUI && typeof w.TxUI.render === 'function') w.TxUI.render();
+              if (w.Sync && typeof w.Sync.push === 'function') w.Sync.push().then(function () {});
+              TG.haptic('select');
+              w.App.toast('🔓 Kunci THP dibuka, silakan edit nominal THP.');
+            }
+          );
+          return;
+        }
+
+        var sumNow = calculateSummary();
+        var thpVal = getEffectiveThp(sumNow);
+        if (thpVal <= 0) {
+          TG.alert('Nominal THP harus lebih dari Rp 0 sebelum dikunci.');
+          TG.haptic('warning');
+          return;
+        }
+        if (!w.Store || !w.Store.Tx || typeof w.Store.Tx.create !== 'function') {
+          TG.alert('Modul Cashflow Alima belum siap.');
+          return;
+        }
+
+        var S = w.Store;
+        var aliGrp = (S.Groups && typeof S.Groups.all === 'function')
+          ? S.Groups.all().filter(function (g) { return g.id === 'in-income-ali'; })[0]
+          : null;
+        var groupName = aliGrp ? aliGrp.group : 'Income Ali';
+
+        var today = todayStr();
+        var txDate = today;
+        if (curMonth && curMonth < today.slice(0, 7)) {
+          var mp = curMonth.split('-');
+          var lastDay = getDaysInMonth(parseInt(mp[0], 10), parseInt(mp[1], 10));
+          txDate = curMonth + '-' + String(lastDay).padStart(2, '0');
+        }
+
+        var pParts = String(curMonth || today.slice(0, 7)).split('-');
+        var moNames = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+        var periodLabel = (moNames[parseInt(pParts[1], 10) - 1] || pParts[1]) + ' ' + pParts[0];
+
+        var res = S.Tx.create({
+          type: 'in',
+          group: groupName,
+          sub: 'Gaji Intika',
+          amount: thpVal,
+          date: txDate,
+          note: 'THP Gaji Intika (' + periodLabel + ')'
+        }, 'payroll-thp-' + curMonth + '-' + Date.now());
+
+        if (!res || !res.ok || !res.tx) {
+          TG.alert('Gagal menyimpan THP ke Cashflow Alima.');
+          return;
+        }
+
+        try {
+          if (w.NavaBank && typeof w.NavaBank.syncAutoWajib === 'function') {
+            w.NavaBank.syncAutoWajib(S.Tx.active());
+          }
+        } catch (eBank) {}
+
+        payrollData.thpLocked = true;
+        payrollData.thpLockedAmount = thpVal;
+        payrollData.thpLockedTxId = res.tx.id;
+        payrollData.thpLockedAt = new Date().toISOString();
+        saveMonthData();
+        renderPayrollSlip(calculateSummary());
+        if (w.TxUI && typeof w.TxUI.render === 'function') w.TxUI.render();
+        if (w.Sync && typeof w.Sync.push === 'function') w.Sync.push().then(function () {});
+        TG.haptic('success');
+        w.App.toast('🔒 THP ' + rupiah(thpVal) + ' dikunci! Masuk ke Cashflow Alima (' + groupName + ' · Gaji Intika) & Kas Wajib 10%.', 3600);
+      });
+    }
+
     // Tiga Tombol Utama Input Absen di Header Tabel
     // 1. Tombol Masuk
     var btnQuickMasuk = $('#wfBtnQuickMasuk');
@@ -915,8 +1110,7 @@
     if (btnQuickLate) {
       btnQuickLate.addEventListener('click', function () {
         var dt = selectedDate || todayStr();
-        var now = new Date();
-        var nowTime = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+        var nowTime = nowWIB().timeStr;
         var defTime = parseTimeMinutes(nowTime) > 540 ? nowTime : '09:15';
         openLateSheet(dt, defTime);
       });
@@ -995,17 +1189,22 @@
 
   /* ---------------- Pengingat Notifikasi Absensi Tiap Jam 9 (Ulang Tiap 5 Menit) ---------------- */
   var _remindModal = null;
-  function showAttendanceActionPopup(dateStr) {
+  function showAttendanceActionPopup(dateStr, opts) {
     if (_remindModal && _remindModal.parentNode) return; // sudah terbuka
     var dt = dateStr || todayStr();
+    var isManual = !!(opts && opts.manual);
+    var titleTxt = isManual ? 'Absen Hari Ini' : 'Waktunya Absensi!';
+    var descTxt = isManual
+      ? 'Pilih status absensi untuk tanggal (' + dt + ') agar kompensasi tercatat akurat.'
+      : 'Sudah jam 09:00 WIB. Silakan pilih status absensi hari ini (' + dt + ') agar kompensasi tercatat akurat.';
 
     var overlay = document.createElement('div');
     overlay.className = 'wf-remind-modal-overlay';
     overlay.innerHTML =
       '<div class="wf-remind-modal-box" role="dialog" aria-modal="true">' +
-        '<div class="wf-remind-icon">⏰</div>' +
-        '<h3 class="wf-remind-title">Waktunya Absensi!</h3>' +
-        '<div class="wf-remind-desc">Sudah jam 09:00 WIB. Silakan pilih status absensi hari ini (' + dt + ') agar kompensasi tercatat akurat.</div>' +
+        '<div class="wf-remind-icon">' + (isManual ? '📅' : '⏰') + '</div>' +
+        '<h3 class="wf-remind-title">' + titleTxt + '</h3>' +
+        '<div class="wf-remind-desc">' + descTxt + '</div>' +
         '<div class="wf-remind-btn-group">' +
           '<button type="button" class="wf-remind-btn wf-remind-masuk" id="wfModalBtnMasuk">✓ Masuk Tepat Waktu (09:00)</button>' +
           '<button type="button" class="wf-remind-btn wf-remind-telat" id="wfModalBtnTelat">⏱ Terlambat / Jam Tertentu</button>' +
@@ -1025,8 +1224,7 @@
 
     overlay.querySelector('#wfModalBtnTelat').addEventListener('click', function () {
       closeAttendanceModal();
-      var now = new Date();
-      var nowTime = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+      var nowTime = nowWIB().timeStr;
       var defTime = parseTimeMinutes(nowTime) > 540 ? nowTime : '09:15';
       openLateSheet(dt, defTime);
     });
@@ -1049,63 +1247,74 @@
     _remindModal = null;
   }
 
-  function initAttendanceReminder() {
-    // Minta izin Web Notification jika didukung
-    try {
-      if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
-        Notification.requestPermission();
-      }
-    } catch (e) {}
-
-    // Periksa status absensi & jadwal pengingat jam 9 tiap 5 menit
-    function checkReminderSchedule() {
-      var now = new Date();
-      var h = now.getHours();
-      var tToday = todayStr();
-
-      // Cek apakah tanggal hari ini sudah diisi absen
-      var currentItem = payrollData.days ? payrollData.days[tToday] : null;
-      var hasAttended = (currentItem && currentItem.status && currentItem.status !== 'none');
-      if (hasAttended) return; // Sudah absen, tidak perlu diingatkan lagi
-
-      // Jika waktu lokal jam >= 9:00 pagi
-      if (h >= 9) {
-        var lastNotifKey = 'calm_wf_last_remind_time';
-        var lastTime = parseInt(localStorage.getItem(lastNotifKey) || '0', 10);
-        var nowMs = Date.now();
-        var INTERVAL_5_MIN = 5 * 60 * 1000;
-
-        // Ulangi tiap 5 menit
-        if (nowMs - lastTime >= INTERVAL_5_MIN) {
-          localStorage.setItem(lastNotifKey, String(nowMs));
-
-          // 1. Kirim System/Phone Web Notification jika didukung
-          try {
-            if ('Notification' in window && Notification.permission === 'granted') {
-              var notif = new Notification('⏰ Pengingat Absensi (09:00 WIB)', {
-                body: 'Ketuk di sini untuk memilih Masuk, Telat, atau Libur hari ini.',
-                icon: 'assets/icons/icon-192.png',
-                tag: 'absensi-reminder-' + tToday
-              });
-              notif.onclick = function () {
-                window.focus();
-                if (w.App && w.App.go) w.App.go('workflow');
-                showAttendanceActionPopup(tToday);
-                notif.close();
-              };
-            }
-          } catch (eNotif) {}
-
-          // 2. Tampilkan dialog interaktif 3 tombol (Masuk - Telat - Libur) langsung di layar
-          showAttendanceActionPopup(tToday);
-          TG.haptic('warn');
+  function isDateAttended(dt) {
+    if (!dt) return false;
+    var ym = dt.slice(0, 7);
+    var dayEntry = null;
+    if (curMonth === ym && payrollData && payrollData.days) {
+      dayEntry = payrollData.days[dt];
+    } else {
+      try {
+        var raw = localStorage.getItem(STORAGE_PREFIX + ym);
+        if (raw) {
+          var parsed = JSON.parse(raw);
+          dayEntry = parsed && parsed.days ? parsed.days[dt] : null;
         }
-      }
+      } catch (e) {}
+    }
+    return !!(dayEntry && dayEntry.status && dayEntry.status !== 'none');
+  }
+
+  function initAttendanceReminder() {
+    var REMIND_DATE_KEY = 'calm_wf_reminded_wib_date';
+
+    // Periksa jadwal pengingat: hanya mulai jam 09:00 WIB & maksimal 1x per hari jika belum absen
+    function checkReminderSchedule() {
+      var wib = nowWIB();
+      var tToday = wib.dateStr;
+
+      // Sebelum jam 09:00 WIB -> JANGAN munculkan alarm/notifikasi apa pun
+      if (wib.hours < 9) return;
+
+      // Cek apakah tanggal hari ini sudah diisi absen (lintas bulan aktif)
+      if (isDateAttended(tToday)) return;
+
+      // Jangan keluar sendiri berulang-ulang jika hari ini sudah diingatkan / ditutup
+      if (localStorage.getItem(REMIND_DATE_KEY) === tToday) return;
+
+      // Jangan munculkan saat tab tersembunyi di background
+      if (typeof document !== 'undefined' && document.hidden) return;
+
+      // Tandai hari ini sudah diingatkan agar tidak muncul berulang kali sendiri
+      localStorage.setItem(REMIND_DATE_KEY, tToday);
+
+      try {
+        if (typeof window !== 'undefined' && 'Notification' in window) {
+          if (Notification.permission === 'default') {
+            Notification.requestPermission();
+          } else if (Notification.permission === 'granted') {
+            var notif = new Notification('⏰ Pengingat Absensi (09:00 WIB)', {
+              body: 'Ketuk di sini untuk memilih Masuk, Telat, atau Libur hari ini.',
+              icon: 'assets/icons/icon-192.png',
+              tag: 'absensi-reminder-' + tToday
+            });
+            notif.onclick = function () {
+              window.focus();
+              if (w.App && w.App.go) w.App.go('workflow');
+              showAttendanceActionPopup(tToday);
+              notif.close();
+            };
+          }
+        }
+      } catch (eNotif) {}
+
+      showAttendanceActionPopup(tToday);
+      TG.haptic('warn');
     }
 
-    // Jalankan pengecekan awal & polling interval tiap 30 detik (menjamin batas 5 menit tepat terdeteksi)
-    setTimeout(checkReminderSchedule, 1500);
-    setInterval(checkReminderSchedule, 30000);
+    // Cek sekali setelah app siap, lalu pantau tiap menit untuk pergantian ke jam 09:00 WIB
+    setTimeout(checkReminderSchedule, 2000);
+    setInterval(checkReminderSchedule, 60000);
   }
 
   function setWorkflowTab(tabId) {
@@ -1134,7 +1343,8 @@
     setTab: setWorkflowTab,
     calculateSummary: calculateSummary,
     sendLink: sendAttendanceLink,
-    applyAttendance: applyAttendance
+    applyAttendance: applyAttendance,
+    openAttendancePopup: showAttendanceActionPopup
   };
 
 })(window);

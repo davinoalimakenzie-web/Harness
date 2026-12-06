@@ -353,15 +353,15 @@
 
   function txRow(t) {
     var ini = t.type === 'in';
-    var acc = accOf(t);
+    var ket = (t.note || '').trim();
     return '<button class="item tx-row" data-open="' + esc(t.id) + '">' +
       '<span class="tx-icon ' + (ini ? 'in' : 'out') + '">' + esc(iconOfTx(t)) + '</span>' +
       '<span class="item-body">' +
         '<span class="item-title">' + esc(labelOf(t)) + '</span>' +
         '<span class="item-sub">' +
-          (t.sub ? '<span class="tag">' + esc(t.group) + '</span>' : '') +
+          ((t.sub || ket) ? '<span class="tag">' + esc(t.group) + '</span>' : '') +
           '<span>' + esc(S.dayLabel(t.transaction_date)) + '</span>' +
-          (acc ? '<span>' + esc(acc.icon + ' ' + acc.name) + '</span>' : '') +
+          (ket ? '<span>📝 ' + esc(ket) + '</span>' : '') +
         '</span>' +
       '</span>' +
       '<span class="item-amt ' + (ini ? 'amt-in' : 'amt-out') + '">' + signedMoney(t) + '</span>' +
@@ -417,74 +417,169 @@
      KOMPOSISI PENGELUARAN (Dipindah ke Tab Dashboard)
      ========================================================= */
   var openCats = {};
+  var openCatGroups = {};
   var openFlowAcc = { in: false, out: false };
 
-  function renderCatRow(c, max) {
-    var catKey = (c.group || '') + '|' + (c.sub || '') + '|' + c.type;
-    var label = c.sub ? c.group + ' · ' + c.sub : c.group;
-    var isOpen = !!openCats[catKey];
-    var items = c.items || [];
+  function fmtPct(part, whole) {
+    if (!whole || whole <= 0) return '0%';
+    var pct = (part / whole) * 100;
+    return (Math.round(pct * 10) / 10).toFixed(1).replace(/\.0$/, '') + '%';
+  }
 
-    var itemsHtml = '';
-    if (isOpen) {
-      if (!items.length) {
-        itemsHtml = '<div class="cat-items"><div class="empty" style="padding:10px;font-size:12px;">Tidak ada transaksi detail.</div></div>';
-      } else {
-        var byDay = {};
-        items.forEach(function (t) {
-          var d = t.transaction_date || t.date || '';
-          (byDay[d] = byDay[d] || []).push(t);
+  function groupByParent(flatList, catType) {
+    var map = {};
+    flatList.forEach(function (c) {
+      var gName = c.group || 'Lainnya';
+      if (!map[gName]) {
+        var gObj = Groups.of(catType, gName);
+        map[gName] = {
+          group: gName,
+          icon: gObj ? (gObj.icon || '•') : (catType === 'in' ? '💰' : '💸'),
+          type: catType,
+          total: 0,
+          count: 0,
+          subs: [],
+          items: []
+        };
+      }
+      map[gName].total += c.total;
+      map[gName].count += (c.items ? c.items.length : (c.count || 0));
+      if (c.items && c.items.length) {
+        map[gName].items = map[gName].items.concat(c.items);
+      }
+      if (c.sub) {
+        map[gName].subs.push(c);
+      } else if (c.items && c.items.length) {
+        map[gName].subs.push({
+          group: gName,
+          sub: '',
+          type: catType,
+          total: c.total,
+          count: c.items.length,
+          items: c.items
         });
-        var dates = Object.keys(byDay).sort().reverse();
-        var daysContent = dates.map(function (d) {
-          var dayTxs = byDay[d];
-          var daySum = dayTxs.reduce(function (a, t) { return a + (Number(t.amount) || 0); }, 0);
-          var rows = dayTxs.map(function (t) {
-            var ini = t.type === 'in';
-            var acc = accOf(t);
-            var ket = t.note ? t.note : (t.sub || t.group || '-');
-            var tagLabel = t.sub ? t.sub : t.group;
-            return '<button type="button" class="item tx-row" data-open="' + esc(t.id) + '" style="margin-bottom:4px;border-radius:10px;text-align:left;width:100%;">' +
-              '<span class="tx-icon ' + (ini ? 'in' : 'out') + '">' + esc(iconOfTx(t)) + '</span>' +
-              '<span class="item-body">' +
-                '<span class="item-title" style="font-size:13px;font-weight:600;">' + esc(ket) + '</span>' +
-                '<span class="item-sub">' +
-                  (t.note && t.sub ? '<span class="tag" style="font-size:10px;padding:1px 5px;">' + esc(tagLabel) + '</span>' : '') +
-                  '<span>' + esc(S.dayLabel(t.transaction_date)) + '</span>' +
-                  (acc ? '<span>' + esc(acc.icon + ' ' + acc.name) + '</span>' : '') +
-                '</span>' +
-              '</span>' +
-              '<span class="item-amt ' + (ini ? 'amt-in' : 'amt-out') + '">' + signedMoney(t) + '</span>' +
-            '</button>';
-          }).join('');
+      }
+    });
+    var arr = Object.keys(map).map(function (k) {
+      var g = map[k];
+      g.subs.sort(function (a, b) { return b.total - a.total; });
+      return g;
+    });
+    arr.sort(function (a, b) { return b.total - a.total; });
+    return arr;
+  }
 
-          return '<div class="cat-day-section" style="margin-bottom:8px;">' +
-            '<div class="cat-day-head" style="font-size:11.5px;font-weight:700;color:var(--text-2);padding:4px 8px;display:flex;justify-content:space-between;border-bottom:1px solid rgba(255,255,255,0.06);margin-bottom:4px;">' +
-              '<span>📅 ' + esc(S.dayLabel(d)) + '</span>' +
-              '<span style="color:' + (c.type === 'in' ? 'var(--success)' : 'var(--danger)') + ';">' + (c.type === 'in' ? '+' : '−') + money(daySum) + '</span>' +
-            '</div>' +
-            '<div class="cat-day-rows">' + rows + '</div>' +
-          '</div>';
-        }).join('');
+  function renderTxItemsByDay(items, catType) {
+    if (!items || !items.length) {
+      return '<div class="cat-items"><div class="empty" style="padding:10px;font-size:12px;">Tidak ada transaksi detail.</div></div>';
+    }
+    var byDay = {};
+    items.forEach(function (t) {
+      var d = t.transaction_date || t.date || '';
+      (byDay[d] = byDay[d] || []).push(t);
+    });
+    var dates = Object.keys(byDay).sort().reverse();
+    var daysContent = dates.map(function (d) {
+      var dayTxs = byDay[d];
+      var daySum = dayTxs.reduce(function (a, t) { return a + (Number(t.amount) || 0); }, 0);
+      var rows = dayTxs.map(function (t) {
+        var ini = t.type === 'in';
+        var ket = t.note ? t.note : (t.sub || t.group || '-');
+        var tagLabel = t.sub ? t.sub : t.group;
+        return '<button type="button" class="item tx-row" data-open="' + esc(t.id) + '" style="margin-bottom:4px;border-radius:10px;text-align:left;width:100%;">' +
+          '<span class="tx-icon ' + (ini ? 'in' : 'out') + '">' + esc(iconOfTx(t)) + '</span>' +
+          '<span class="item-body">' +
+            '<span class="item-title" style="font-size:13px;font-weight:600;">' + esc(ket) + '</span>' +
+            '<span class="item-sub">' +
+              (t.note && t.sub ? '<span class="tag" style="font-size:10px;padding:1px 5px;">' + esc(tagLabel) + '</span>' : '') +
+              '<span>' + esc(S.dayLabel(t.transaction_date)) + '</span>' +
+            '</span>' +
+          '</span>' +
+          '<span class="item-amt ' + (ini ? 'amt-in' : 'amt-out') + '">' + signedMoney(t) + '</span>' +
+        '</button>';
+      }).join('');
 
-        itemsHtml = '<div class="cat-items" style="margin-top:8px;padding:8px;background:rgba(0,0,0,0.18);border:1px solid var(--line);border-radius:12px;">' +
-          daysContent +
+      return '<div class="cat-day-section" style="margin-bottom:8px;">' +
+        '<div class="cat-day-head" style="font-size:11.5px;font-weight:700;color:var(--text-2);padding:4px 8px;display:flex;justify-content:space-between;border-bottom:1px solid rgba(255,255,255,0.06);margin-bottom:4px;">' +
+          '<span>📅 ' + esc(S.dayLabel(d)) + '</span>' +
+          '<span style="color:' + (catType === 'in' ? 'var(--success)' : 'var(--danger)') + ';">' + (catType === 'in' ? '+' : '−') + money(daySum) + '</span>' +
+        '</div>' +
+        '<div class="cat-day-rows">' + rows + '</div>' +
+      '</div>';
+    }).join('');
+
+    return '<div class="cat-items" style="margin-top:8px;padding:8px;background:rgba(0,0,0,0.18);border:1px solid var(--line);border-radius:12px;">' +
+      daysContent +
+    '</div>';
+  }
+
+  function renderSubRow(subItem, parentTotal) {
+    var subKey = (subItem.group || '') + '|' + (subItem.sub || '') + '|' + subItem.type;
+    var subLabel = subItem.sub ? subItem.sub : 'Umum / Tanpa Subkategori';
+    var isSubOpen = !!openCats[subKey];
+    var items = subItem.items || [];
+    var subPct = parentTotal > 0 ? (subItem.total / parentTotal * 100) : 0;
+    var subPctLabel = fmtPct(subItem.total, parentTotal);
+    var itemsHtml = isSubOpen ? renderTxItemsByDay(items, subItem.type) : '';
+
+    return '<div class="cat-sub-row' + (isSubOpen ? ' open' : '') + '">' +
+      '<button type="button" class="cat-sub-head" data-sub-toggle="' + esc(subKey) + '" aria-expanded="' + (isSubOpen ? 'true' : 'false') + '">' +
+        '<div class="cr-top">' +
+          '<b style="display:flex;align-items:center;gap:6px;min-width:0;">' +
+            '<span class="cat-chevron" style="display:inline-block;font-size:9px;color:var(--text-2);transition:transform .2s ease;' + (isSubOpen ? 'transform:rotate(90deg);color:var(--accent);' : '') + '">▶</span>' +
+            '<span class="cat-name-txt">' + esc(subLabel) + '</span>' +
+            '<span class="tag" style="font-size:10px;padding:1px 5px;font-weight:500;">' + items.length + ' input</span>' +
+          '</b>' +
+          '<span class="cr-right">' +
+            '<span class="cr-pct sub">' + subPctLabel + '</span>' +
+            '<span class="cr-amt ' + subItem.type + '">' + (subItem.type === 'in' ? '+' : '−') + money(subItem.total) + '</span>' +
+          '</span>' +
+        '</div>' +
+        '<div class="cr-track sub"><i class="' + subItem.type + '" style="width:' +
+        Math.min(100, subPct).toFixed(1) + '%"></i></div>' +
+      '</button>' +
+      itemsHtml +
+    '</div>';
+  }
+
+  function renderCatGroupRow(g, flowTotal) {
+    var groupKey = g.type + '|' + g.group;
+    var isGroupOpen = !!openCatGroups[groupKey];
+    var groupPct = flowTotal > 0 ? (g.total / flowTotal * 100) : 0;
+    var groupPctLabel = fmtPct(g.total, flowTotal);
+    var hasNamedSubs = g.subs.some(function (s) { return !!s.sub; });
+
+    var childrenHtml = '';
+    if (isGroupOpen) {
+      if (hasNamedSubs) {
+        childrenHtml = '<div class="cat-subs-wrap">' +
+          '<div class="cat-subs-caption">Sub Kategori (% dari ' + esc(g.group) + ')</div>' +
+          g.subs.map(function (s) { return renderSubRow(s, g.total); }).join('') +
+        '</div>';
+      } else {
+        childrenHtml = '<div class="cat-subs-wrap direct">' +
+          renderTxItemsByDay(g.items, g.type) +
         '</div>';
       }
     }
 
-    return '<div class="cat-row' + (isOpen ? ' open' : '') + '" style="cursor:pointer;" data-cat-toggle="' + esc(catKey) + '">' +
-      '<div class="cr-top">' +
-        '<b style="display:flex;align-items:center;gap:6px;">' +
-          '<span class="cat-chevron" style="display:inline-block;font-size:9px;color:var(--text-2);transition:transform .2s ease;' + (isOpen ? 'transform:rotate(90deg);color:var(--accent);' : '') + '">▶</span>' +
-          esc(label) +
-          '<span class="tag" style="font-size:10px;padding:1px 5px;font-weight:500;">' + items.length + ' input</span>' +
-        '</b>' +
-        '<span class="cr-amt ' + c.type + '">' + (c.type === 'in' ? '+' : '−') + money(c.total) + '</span>' +
-      '</div>' +
-      '<div class="cr-track"><i class="' + c.type + '" style="width:' +
-      (c.total / max * 100).toFixed(1) + '%"></i></div>' +
-      itemsHtml +
+    return '<div class="cat-row' + (isGroupOpen ? ' open' : '') + '">' +
+      '<button type="button" class="cat-acc-head" data-cat-group-toggle="' + esc(groupKey) + '" aria-expanded="' + (isGroupOpen ? 'true' : 'false') + '">' +
+        '<div class="cr-top">' +
+          '<b style="display:flex;align-items:center;gap:6px;min-width:0;">' +
+            '<span class="cat-chevron" style="display:inline-block;font-size:9px;color:var(--text-2);transition:transform .2s ease;' + (isGroupOpen ? 'transform:rotate(90deg);color:var(--accent);' : '') + '">▶</span>' +
+            '<span class="cat-name-txt">' + esc((g.icon ? g.icon + ' ' : '') + g.group) + '</span>' +
+            '<span class="tag" style="font-size:10px;padding:1px 5px;font-weight:500;">' + g.count + ' input</span>' +
+          '</b>' +
+          '<span class="cr-right">' +
+            '<span class="cr-pct">' + groupPctLabel + '</span>' +
+            '<span class="cr-amt ' + g.type + '">' + (g.type === 'in' ? '+' : '−') + money(g.total) + '</span>' +
+          '</span>' +
+        '</div>' +
+        '<div class="cr-track"><i class="' + g.type + '" style="width:' +
+        Math.min(100, groupPct).toFixed(1) + '%"></i></div>' +
+      '</button>' +
+      childrenHtml +
     '</div>';
   }
 
@@ -493,14 +588,15 @@
     if (!dEl || !cEl) return;
 
     var outs = s.categories.filter(function (c) { return c.type === 'out'; });
+    var outGroups = groupByParent(outs, 'out');
     var totalOut = outs.reduce(function (a, c) { return a + c.total; }, 0);
-    if (!outs.length || !totalOut) {
+    if (!outGroups.length || !totalOut) {
       dEl.innerHTML = '<div class="donut-empty">Belum ada<br>pengeluaran</div>';
     } else {
       var R = 46, C = 2 * Math.PI * R;
       var acc2 = 0;
-      var segs = outs.map(function (c, i) {
-        var frac = c.total / totalOut;
+      var segs = outGroups.map(function (g, i) {
+        var frac = g.total / totalOut;
         var dash = (frac * C).toFixed(2) + ' ' + C.toFixed(2);
         var off = (-acc2 * C).toFixed(2);
         acc2 += frac;
@@ -514,26 +610,21 @@
         '<text x="60" y="58" class="donut-center-txt" text-anchor="middle">Total</text>' +
         '<text x="60" y="74" text-anchor="middle" style="font-size:12px;font-weight:700;fill:var(--text)">' +
         esc(money(totalOut)) + '</text></svg>' +
-        '<div class="donut-legend">' + outs.slice(0, 6).map(function (c, i) {
-          var label = c.sub ? c.sub : c.group;
+        '<div class="donut-legend">' + outGroups.slice(0, 6).map(function (g, i) {
           return '<div class="dl-row"><span class="dl-dot" style="background:' +
             PALETTE[i % PALETTE.length] + '"></span>' +
-            '<span class="dl-name">' + esc(label) + '</span>' +
-            '<span class="dl-val">' + Math.round(c.total / totalOut * 100) + '%</span></div>';
+            '<span class="dl-name">' + esc(g.group) + '</span>' +
+            '<span class="dl-val">' + fmtPct(g.total, totalOut) + '</span></div>';
         }).join('') + '</div>';
     }
 
-    // Pisahkan kategori Pemasukan dan Pengeluaran
+    // Pisahkan kategori Pemasukan dan Pengeluaran (dikelompokkan per Kategori utama)
     var ins = s.categories.filter(function (c) { return c.type === 'in'; });
-    ins.sort(function (a, b) { return b.total - a.total; });
-    outs.sort(function (a, b) { return b.total - a.total; });
+    var inGroups = groupByParent(ins, 'in');
 
     var totalIn = ins.reduce(function (a, c) { return a + c.total; }, 0);
     var countInTxs = ins.reduce(function (a, c) { return a + (c.items ? c.items.length : 0); }, 0);
     var countOutTxs = outs.reduce(function (a, c) { return a + (c.items ? c.items.length : 0); }, 0);
-
-    var maxIn = ins.reduce(function (m, c) { return Math.max(m, c.total); }, 0) || 1;
-    var maxOut = outs.reduce(function (m, c) { return Math.max(m, c.total); }, 0) || 1;
 
     // Render 2 Tombol Sejajar (Pemasukan & Pengeluaran) + Accordion Dropdown (Default Hidden)
     var html =
@@ -544,7 +635,7 @@
             '<span class="flow-acc-chevron">▼</span>' +
           '</div>' +
           '<div class="flow-acc-val in">+' + money(totalIn) + '</div>' +
-          '<div class="flow-acc-sub">' + ins.length + ' kategori · ' + countInTxs + ' input</div>' +
+          '<div class="flow-acc-sub">' + inGroups.length + ' kategori · ' + countInTxs + ' input</div>' +
         '</button>' +
         '<button type="button" class="flow-acc-btn out ' + (openFlowAcc.out ? 'open' : '') + '" data-flow-toggle="out" aria-expanded="' + (openFlowAcc.out ? 'true' : 'false') + '">' +
           '<div class="flow-acc-top">' +
@@ -552,26 +643,26 @@
             '<span class="flow-acc-chevron">▼</span>' +
           '</div>' +
           '<div class="flow-acc-val out">−' + money(totalOut) + '</div>' +
-          '<div class="flow-acc-sub">' + outs.length + ' kategori · ' + countOutTxs + ' input</div>' +
+          '<div class="flow-acc-sub">' + outGroups.length + ' kategori · ' + countOutTxs + ' input</div>' +
         '</button>' +
       '</div>' +
 
-      // Panel Rincian Pemasukan (Accordion Dropdown - Default Hidden)
+      // Panel Rincian Pemasukan (Accordion Kategori -> Sub Kategori)
       '<div class="flow-acc-panel in ' + (openFlowAcc.in ? '' : 'hidden') + '" id="flowPanelIn">' +
         '<div class="flow-acc-head">' +
-          '<span>Rincian Pemasukan (' + ins.length + ' Kategori)</span>' +
+          '<span>Rincian Pemasukan (' + inGroups.length + ' Kategori)</span>' +
           '<span style="color:var(--success); font-weight:700;">+' + money(totalIn) + '</span>' +
         '</div>' +
-        (ins.length ? ins.map(function (c) { return renderCatRow(c, maxIn); }).join('') : '<div class="empty" style="padding:12px 6px; font-size:12px;">Tidak ada pemasukan pada periode ini.</div>') +
+        (inGroups.length ? inGroups.map(function (g) { return renderCatGroupRow(g, totalIn); }).join('') : '<div class="empty" style="padding:12px 6px; font-size:12px;">Tidak ada pemasukan pada periode ini.</div>') +
       '</div>' +
 
-      // Panel Rincian Pengeluaran (Accordion Dropdown - Default Hidden)
+      // Panel Rincian Pengeluaran (Accordion Kategori -> Sub Kategori)
       '<div class="flow-acc-panel out ' + (openFlowAcc.out ? '' : 'hidden') + '" id="flowPanelOut">' +
         '<div class="flow-acc-head">' +
-          '<span>Rincian Pengeluaran (' + outs.length + ' Kategori)</span>' +
+          '<span>Rincian Pengeluaran (' + outGroups.length + ' Kategori)</span>' +
           '<span style="color:var(--danger); font-weight:700;">−' + money(totalOut) + '</span>' +
         '</div>' +
-        (outs.length ? outs.map(function (c) { return renderCatRow(c, maxOut); }).join('') : '<div class="empty" style="padding:12px 6px; font-size:12px;">Tidak ada pengeluaran pada periode ini.</div>') +
+        (outGroups.length ? outGroups.map(function (g) { return renderCatGroupRow(g, totalOut); }).join('') : '<div class="empty" style="padding:12px 6px; font-size:12px;">Tidak ada pengeluaran pada periode ini.</div>') +
       '</div>';
 
     cEl.innerHTML = html;
@@ -908,6 +999,27 @@
     }).join('');
   }
 
+  var numpadVisible = true;
+
+  function showNumpad() {
+    numpadVisible = true;
+    if (el.note && document.activeElement === el.note) {
+      try { el.note.blur(); } catch (e) {}
+    }
+    var kp = $('#txKeypad');
+    if (kp) kp.classList.remove('hidden');
+    if (el.txPage) el.txPage.classList.remove('kbd-mode');
+    paintAmount();
+  }
+
+  function hideNumpad() {
+    numpadVisible = false;
+    var kp = $('#txKeypad');
+    if (kp) kp.classList.add('hidden');
+    if (el.txPage) el.txPage.classList.add('kbd-mode');
+    paintAmount();
+  }
+
   function paintAmount() {
     var hasOp = /[+\-*/×÷−%]/.test(amountStr);
     var v = amountValue();
@@ -918,6 +1030,13 @@
     if (kp) {
       kp.classList.toggle('out', type === 'out');
       kp.classList.toggle('in', type === 'in');
+    }
+
+    if (!numpadVisible) {
+      el.disp.textContent = hasOp ? formatExpr(amountStr) : (v > 0 ? money(v) : '0');
+      el.hint.textContent = 'Ketuk nominal di atas untuk buka numpad';
+      el.hint.classList.remove('warn');
+      return;
     }
 
     if (hasOp) {
@@ -992,7 +1111,7 @@
   }
 
   function renderTxAccounts() {
-    // Generate today's date in YYYY-MM-DD format for Riasan client input
+    // Generate today's date in YYYY-MM-DD format for Riasan & Bantu Absen
     var today = new Date();
     var todayStr = today.getFullYear() + '-' +
       String(today.getMonth() + 1).padStart(2, '0') + '-' +
@@ -1000,7 +1119,8 @@
 
     el.txAccounts.innerHTML =
       '<button type="button" class="tx-acc" data-kalkmode="ronce">📿 Ronce</button>' +
-      '<button type="button" class="tx-acc" data-txaction="riasan-client" data-date="' + todayStr + '" title="Input Klien Riasan Hari Ini (' + todayStr + ')">💄 Riasan</button>';
+      '<button type="button" class="tx-acc" data-txaction="riasan-client" data-date="' + todayStr + '" title="Input Klien Riasan Hari Ini (' + todayStr + ')">💄 Riasan</button>' +
+      '<button type="button" class="tx-acc" data-txaction="bantu-absen" data-date="' + todayStr + '" title="Absen Hari Ini (' + todayStr + ')">📅 Absen</button>';
   }
 
   function isDirect() {
@@ -1142,7 +1262,7 @@
     renderTxAccounts();
     renderGroupSelect();
     renderSubSelect();
-    paintAmount();
+    showNumpad();
     clearErr();
     resetScan();
   }
@@ -1668,7 +1788,7 @@
       });
     }
 
-    /* --- Tombol Shortcut Kalkulator di halaman input --- */
+    /* --- Tombol Shortcut Kalkulator & Bantu Absen di halaman input --- */
     el.txAccounts.addEventListener('click', function (e) {
       var act = e.target.closest('[data-txaction]');
       if (act && act.dataset.txaction === 'riasan-client') {
@@ -1686,6 +1806,18 @@
         TG.haptic('select');
         return;
       }
+      if (act && act.dataset.txaction === 'bantu-absen') {
+        closeTxPage();
+        var absDate = act.dataset.date || '';
+        if (w.App && w.App.go) {
+          w.App.go('workflow');
+        }
+        if (w.WorkflowUI && w.WorkflowUI.openAttendancePopup) {
+          w.WorkflowUI.openAttendancePopup(absDate, { manual: true });
+        }
+        TG.haptic('select');
+        return;
+      }
       var b = e.target.closest('[data-kalkmode]');
       if (!b) return;
       var mode = b.dataset.kalkmode;
@@ -1698,6 +1830,48 @@
       }
       TG.haptic('select');
     });
+
+    /* --- Auto-switch Keyboard OS <-> Numpad saat isi Keterangan vs Nominal --- */
+    var amountWrap = $('#txAmountWrap');
+    if (amountWrap) {
+      amountWrap.addEventListener('pointerdown', function (e) {
+        if (el.note && document.activeElement === el.note) {
+          e.preventDefault();
+        }
+        showNumpad();
+      });
+      amountWrap.addEventListener('click', function () {
+        showNumpad();
+        TG.haptic('select');
+      });
+      amountWrap.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          showNumpad();
+        }
+      });
+    }
+    if (el.note) {
+      el.note.addEventListener('pointerdown', function () {
+        hideNumpad();
+      });
+      el.note.addEventListener('focus', function () {
+        hideNumpad();
+      });
+      el.note.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          showNumpad();
+        }
+      });
+      el.note.addEventListener('blur', function () {
+        setTimeout(function () {
+          if (el.txPage && !el.txPage.classList.contains('hidden') && document.activeElement !== el.note) {
+            showNumpad();
+          }
+        }, 160);
+      });
+    }
 
     /* --- Tanggal --- */
     var dateBtn = $('#txDateBtn');
@@ -1793,19 +1967,28 @@
         }
         var flowToggle = e.target.closest('[data-flow-toggle]');
         if (flowToggle) {
-          var type = flowToggle.dataset.flowToggle;
-          openFlowAcc[type] = !openFlowAcc[type];
+          var fType = flowToggle.dataset.flowToggle;
+          openFlowAcc[fType] = !openFlowAcc[fType];
           var s = Tx.summary({ from: recapYM + '-01', to: recapYM + '-31' });
           renderKomposisi(s);
           if (TG && typeof TG.haptic === 'function') TG.haptic('selection');
           return;
         }
-        var catToggle = e.target.closest('[data-cat-toggle]');
-        if (catToggle) {
-          var k = catToggle.dataset.catToggle;
-          openCats[k] = !openCats[k];
-          var s = Tx.summary({ from: recapYM + '-01', to: recapYM + '-31' });
-          renderKomposisi(s);
+        var subToggle = e.target.closest('[data-sub-toggle]');
+        if (subToggle) {
+          var sk = subToggle.dataset.subToggle;
+          openCats[sk] = !openCats[sk];
+          var sSub = Tx.summary({ from: recapYM + '-01', to: recapYM + '-31' });
+          renderKomposisi(sSub);
+          if (TG && typeof TG.haptic === 'function') TG.haptic('selection');
+          return;
+        }
+        var catGroupToggle = e.target.closest('[data-cat-group-toggle]');
+        if (catGroupToggle) {
+          var gk = catGroupToggle.dataset.catGroupToggle;
+          openCatGroups[gk] = !openCatGroups[gk];
+          var sGrp = Tx.summary({ from: recapYM + '-01', to: recapYM + '-31' });
+          renderKomposisi(sGrp);
           if (TG && typeof TG.haptic === 'function') TG.haptic('selection');
         }
       });

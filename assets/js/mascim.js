@@ -412,23 +412,26 @@
     try {
       if (window.Telegram && window.Telegram.WebApp) {
         var twa = window.Telegram.WebApp;
+        var hasVer = function (v) {
+          return typeof twa.isVersionAtLeast === 'function' && twa.isVersionAtLeast(v);
+        };
         if (twa.expand) twa.expand();
-        if (twa.requestFullscreen) {
+        if (twa.requestFullscreen && hasVer('8.0')) {
           try { twa.requestFullscreen(); } catch (eRfs) {}
         }
-        if (twa.unlockOrientation) {
+        if (twa.unlockOrientation && hasVer('8.0')) {
           try { twa.unlockOrientation(); } catch (eUo) {}
         }
-        if (twa.setHeaderColor) {
+        if (twa.setHeaderColor && hasVer('6.1')) {
           try { twa.setHeaderColor('#080c1d'); } catch (eShc) {}
         }
-        if (twa.setBackgroundColor) {
+        if (twa.setBackgroundColor && hasVer('6.1')) {
           try { twa.setBackgroundColor('#080c1d'); } catch (eSbc) {}
         }
-        if (twa.setBottomBarColor) {
+        if (twa.setBottomBarColor && hasVer('7.10')) {
           try { twa.setBottomBarColor('#080c1d'); } catch (eSbbc) {}
         }
-        if (twa.disableVerticalSwipes) {
+        if (twa.disableVerticalSwipes && hasVer('7.7')) {
           try { twa.disableVerticalSwipes(); } catch (eDvs) {}
         }
       }
@@ -465,9 +468,11 @@
 
     // Tampilkan tombol Back bawaan Telegram agar navigasi alami berjalan
     try {
-      if (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.BackButton) {
-        window.Telegram.WebApp.BackButton.show();
-        window.Telegram.WebApp.BackButton.onClick(back);
+      var twaBb = window.Telegram && window.Telegram.WebApp;
+      if (twaBb && twaBb.BackButton &&
+          typeof twaBb.isVersionAtLeast === 'function' && twaBb.isVersionAtLeast('6.1')) {
+        twaBb.BackButton.show();
+        twaBb.BackButton.onClick(back);
       }
     } catch (eB) {}
 
@@ -488,9 +493,11 @@
     M.bbRotated = false;
 
     try {
-      if (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.BackButton) {
-        window.Telegram.WebApp.BackButton.hide();
-        window.Telegram.WebApp.BackButton.offClick(back);
+      var twaBbExit = window.Telegram && window.Telegram.WebApp;
+      if (twaBbExit && twaBbExit.BackButton &&
+          typeof twaBbExit.isVersionAtLeast === 'function' && twaBbExit.isVersionAtLeast('6.1')) {
+        twaBbExit.BackButton.hide();
+        twaBbExit.BackButton.offClick(back);
       }
     } catch (eB) {}
 
@@ -498,17 +505,20 @@
     try {
       if (window.Telegram && window.Telegram.WebApp) {
         var twa = window.Telegram.WebApp;
-        if (twa.enableVerticalSwipes) twa.enableVerticalSwipes();
-        if (twa.exitFullscreen) {
+        var hasVer = function (v) {
+          return typeof twa.isVersionAtLeast === 'function' && twa.isVersionAtLeast(v);
+        };
+        if (twa.enableVerticalSwipes && hasVer('7.7')) twa.enableVerticalSwipes();
+        if (twa.exitFullscreen && hasVer('8.0')) {
           try { twa.exitFullscreen(); } catch (eEfs) {}
         }
-        if (twa.setHeaderColor) {
+        if (twa.setHeaderColor && hasVer('6.1')) {
           try { twa.setHeaderColor('bg_color'); } catch (eShc) {}
         }
-        if (twa.setBackgroundColor) {
+        if (twa.setBackgroundColor && hasVer('6.1')) {
           try { twa.setBackgroundColor('bg_color'); } catch (eSbc) {}
         }
-        if (twa.unlockOrientation) {
+        if (twa.unlockOrientation && hasVer('8.0')) {
           try { twa.unlockOrientation(); } catch (eUo) {}
         }
       }

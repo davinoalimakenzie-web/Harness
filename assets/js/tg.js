@@ -45,8 +45,17 @@
         // Ikuti tema Telegram
         applyTheme(WA.colorScheme);
         // Cegah swipe-tutup yang mengganggu saat menulis
-        try { if (WA.platform !== 'ios') WA.disableVerticalSwipes(); } catch (e) {}
-        try { WA.setHeaderColor && WA.setHeaderColor(); } catch (e) {}
+        try {
+          if (WA.platform !== 'ios' && WA.disableVerticalSwipes &&
+              typeof WA.isVersionAtLeast === 'function' && WA.isVersionAtLeast('7.7')) {
+            WA.disableVerticalSwipes();
+          }
+        } catch (e) {}
+        try {
+          if (WA.setHeaderColor && typeof WA.isVersionAtLeast === 'function' && WA.isVersionAtLeast('6.1')) {
+            WA.setHeaderColor('bg_color');
+          }
+        } catch (e) {}
       }
     },
 
