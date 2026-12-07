@@ -792,6 +792,11 @@
     selectedDate = dt;
     saveMonthData();
     renderAll();
+    if (status && status !== 'none' && dt === nowWIB().dateStr) {
+      stopAttendanceAlarmSound();
+      try { localStorage.removeItem('calm_wf_remind_last_at'); } catch (eClr) {}
+      if (_remindModal && _remindModal.parentNode) closeAttendanceModal();
+    }
     TG.haptic('select');
   }
 
@@ -1239,20 +1244,141 @@
 
   /* ---------------- Pengingat Notifikasi Absensi Tiap Jam 9 (Ulang Tiap 5 Menit) ---------------- */
   var _remindModal = null;
+  var _alarmCtx = null;
+  var _alarmLoopTimer = null;
+  var _alarmActive = false;
+  var _alarmUnlockHandler = null;
+  var REMIND_LAST_AT_KEY = 'calm_wf_remind_last_at';
+  var REMIND_INTERVAL_MS = 5 * 60 * 1000;
+
+  function playAlarmBurst() {
+    try {
+      var AC = w.AudioContext || w.webkitAudioContext;
+      if (AC) {
+        var ctx = _alarmCtx || (_alarmCtx = new AC());
+        if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+          ctx.resume().catch(function () {});
+        }
+        if (ctx.state === 'running') {
+          var notes = [
+            { f: 880, t: 0.00, d: 0.14 },
+            { f: 1174.66, t: 0.16, d: 0.14 },
+            { f: 880, t: 0.34, d: 0.14 },
+            { f: 1174.66, t: 0.50, d: 0.22 }
+          ];
+          notes.forEach(function (n) {
+            var o = ctx.createOscillator();
+            var g = ctx.createGain();
+            o.type = 'triangle';
+            o.frequency.value = n.f;
+            var start = ctx.currentTime + n.t;
+            g.gain.setValueAtTime(0.001, start);
+            g.gain.linearRampToValueAtTime(0.24, start + 0.02);
+            g.gain.exponentialRampToValueAtTime(0.001, start + n.d);
+            o.connect(g);
+            g.connect(ctx.destination);
+            o.start(start);
+            o.stop(start + n.d + 0.02);
+          });
+        }
+      }
+    } catch (eAud) {}
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate([260, 120, 260, 120, 260]);
+      }
+    } catch (eVib) {}
+    try {
+      if (TG && TG.haptic) TG.haptic('warning');
+    } catch (eHap) {}
+  }
+
+  function detachAlarmUnlock() {
+    if (_alarmUnlockHandler && typeof document !== 'undefined') {
+      document.removeEventListener('pointerdown', _alarmUnlockHandler, true);
+      document.removeEventListener('keydown', _alarmUnlockHandler, true);
+      _alarmUnlockHandler = null;
+    }
+  }
+
+  function startAttendanceAlarmSound() {
+    stopAttendanceAlarmSound();
+    _alarmActive = true;
+    playAlarmBurst();
+    if (!_alarmUnlockHandler && typeof document !== 'undefined') {
+      _alarmUnlockHandler = function () {
+        if (!_alarmActive) { detachAlarmUnlock(); return; }
+        try {
+          if (_alarmCtx && _alarmCtx.state === 'suspended') {
+            _alarmCtx.resume().then(function () {
+              if (_alarmActive) playAlarmBurst();
+            }).catch(function () {});
+          }
+        } catch (eRes) {}
+        detachAlarmUnlock();
+      };
+      document.addEventListener('pointerdown', _alarmUnlockHandler, true);
+      document.addEventListener('keydown', _alarmUnlockHandler, true);
+    }
+    _alarmLoopTimer = setInterval(function () {
+      if (!_alarmActive || !_remindModal || !_remindModal.parentNode) {
+        stopAttendanceAlarmSound();
+        return;
+      }
+      playAlarmBurst();
+    }, 2600);
+  }
+
+  function stopAttendanceAlarmSound() {
+    _alarmActive = false;
+    if (_alarmLoopTimer) {
+      clearInterval(_alarmLoopTimer);
+      _alarmLoopTimer = null;
+    }
+    detachAlarmUnlock();
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(0);
+      }
+    } catch (eVib) {}
+  }
+
+  function readLastRemindState() {
+    try {
+      var raw = localStorage.getItem(REMIND_LAST_AT_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function writeLastRemindState(dateStr, ts) {
+    try {
+      localStorage.setItem(REMIND_LAST_AT_KEY, JSON.stringify({
+        date: dateStr,
+        ts: ts || Date.now()
+      }));
+    } catch (e) {}
+  }
+
   function showAttendanceActionPopup(dateStr, opts) {
     if (_remindModal && _remindModal.parentNode) return; // sudah terbuka
     var dt = dateStr || todayStr();
     var isManual = !!(opts && opts.manual);
-    var titleTxt = isManual ? 'Absen Hari Ini' : 'Waktunya Absensi!';
+    var withAlarm = !!(opts && opts.withAlarm) || !isManual;
+    var titleTxt = isManual ? 'Absen Hari Ini' : 'Alarm Pengingat Absensi!';
     var descTxt = isManual
       ? 'Pilih status absensi untuk tanggal (' + dt + ') agar kompensasi tercatat akurat.'
-      : 'Sudah jam 09:00 WIB. Silakan pilih status absensi hari ini (' + dt + ') agar kompensasi tercatat akurat.';
+      : 'Sudah lewat jam 09:00 WIB dan absensi hari ini (' + dt + ') belum diisi. Alarm akan mengulang tiap 5 menit sampai absensi diisi.';
 
     var overlay = document.createElement('div');
     overlay.className = 'wf-remind-modal-overlay';
     overlay.innerHTML =
       '<div class="wf-remind-modal-box" role="dialog" aria-modal="true">' +
-        '<div class="wf-remind-icon">' + (isManual ? '📅' : '⏰') + '</div>' +
+        '<div class="wf-remind-icon' + (withAlarm ? ' ringing' : '') + '">' + (isManual ? '📅' : '⏰') + '</div>' +
+        (withAlarm
+          ? '<div class="wf-remind-alarm-badge">🔔 Alarm Aktif • Ulang tiap 5 menit sampai absen diisi</div>'
+          : '') +
         '<h3 class="wf-remind-title">' + titleTxt + '</h3>' +
         '<div class="wf-remind-desc">' + descTxt + '</div>' +
         '<div class="wf-remind-btn-group">' +
@@ -1260,19 +1386,25 @@
           '<button type="button" class="wf-remind-btn wf-remind-telat" id="wfModalBtnTelat">⏱ Terlambat / Jam Tertentu</button>' +
           '<button type="button" class="wf-remind-btn wf-remind-libur" id="wfModalBtnLibur">✕ Hari Libur</button>' +
         '</div>' +
-        '<button type="button" class="wf-remind-close" id="wfModalBtnTutup">Nanti Saja</button>' +
+        '<button type="button" class="wf-remind-close" id="wfModalBtnTutup">' + (withAlarm ? '🔕 Tunda 5 Menit' : 'Nanti Saja') + '</button>' +
       '</div>';
 
     document.body.appendChild(overlay);
     _remindModal = overlay;
 
+    if (withAlarm) {
+      startAttendanceAlarmSound();
+    }
+
     overlay.querySelector('#wfModalBtnMasuk').addEventListener('click', function () {
+      stopAttendanceAlarmSound();
       applyAttendance('masuk', dt, '09:00');
       closeAttendanceModal();
-      w.App.toast('✓ Absen Masuk berhasil dicatat!', 2500, 'ok');
+      w.App.toast('✓ Absen Masuk berhasil dicatat! Alarm berhenti.', 2500, 'ok');
     });
 
     overlay.querySelector('#wfModalBtnTelat').addEventListener('click', function () {
+      stopAttendanceAlarmSound();
       closeAttendanceModal();
       var nowTime = nowWIB().timeStr;
       var defTime = parseTimeMinutes(nowTime) > 540 ? nowTime : '09:15';
@@ -1280,17 +1412,24 @@
     });
 
     overlay.querySelector('#wfModalBtnLibur').addEventListener('click', function () {
+      stopAttendanceAlarmSound();
       applyAttendance('libur', dt);
       closeAttendanceModal();
-      w.App.toast('✕ Absen Libur berhasil dicatat!', 2500, 'ok');
+      w.App.toast('✕ Absen Libur berhasil dicatat! Alarm berhenti.', 2500, 'ok');
     });
 
     overlay.querySelector('#wfModalBtnTutup').addEventListener('click', function () {
+      stopAttendanceAlarmSound();
+      if (withAlarm) {
+        writeLastRemindState(dt, Date.now());
+        if (w.App && w.App.toast) w.App.toast('Alarm ditunda — akan berbunyi lagi 5 menit kemudian.', 2600);
+      }
       closeAttendanceModal();
     });
   }
 
   function closeAttendanceModal() {
+    stopAttendanceAlarmSound();
     if (_remindModal && _remindModal.parentNode) {
       _remindModal.parentNode.removeChild(_remindModal);
     }
@@ -1316,55 +1455,75 @@
   }
 
   function initAttendanceReminder() {
-    var REMIND_DATE_KEY = 'calm_wf_reminded_wib_date';
-
-    // Periksa jadwal pengingat: hanya mulai jam 09:00 WIB & maksimal 1x per hari jika belum absen
+    // Periksa jadwal pengingat: mulai jam 09:00 WIB & mengulang tiap 5 menit sampai absensi diisi
     function checkReminderSchedule() {
       var wib = nowWIB();
       var tToday = wib.dateStr;
 
       // Sebelum jam 09:00 WIB -> JANGAN munculkan alarm/notifikasi apa pun
-      if (wib.hours < 9) return;
+      if (wib.hours < 9) {
+        stopAttendanceAlarmSound();
+        return;
+      }
 
       // Cek apakah tanggal hari ini sudah diisi absen (lintas bulan aktif)
-      if (isDateAttended(tToday)) return;
+      if (isDateAttended(tToday)) {
+        stopAttendanceAlarmSound();
+        try { localStorage.removeItem(REMIND_LAST_AT_KEY); } catch (eClr) {}
+        if (_remindModal && _remindModal.parentNode) closeAttendanceModal();
+        return;
+      }
 
-      // Jangan keluar sendiri berulang-ulang jika hari ini sudah diingatkan / ditutup
-      if (localStorage.getItem(REMIND_DATE_KEY) === tToday) return;
+      // Jika popup sudah terbuka, alarm sudah berjalan
+      if (_remindModal && _remindModal.parentNode) return;
 
-      // Jangan munculkan saat tab tersembunyi di background
-      if (typeof document !== 'undefined' && document.hidden) return;
+      // Cek interval 5 menit sejak alarm terakhir
+      var last = readLastRemindState();
+      if (last && last.date === tToday && (Date.now() - (last.ts || 0)) < REMIND_INTERVAL_MS) {
+        return;
+      }
 
-      // Tandai hari ini sudah diingatkan agar tidak muncul berulang kali sendiri
-      localStorage.setItem(REMIND_DATE_KEY, tToday);
+      writeLastRemindState(tToday, Date.now());
 
       try {
         if (typeof window !== 'undefined' && 'Notification' in window) {
           if (Notification.permission === 'default') {
             Notification.requestPermission();
           } else if (Notification.permission === 'granted') {
-            var notif = new Notification('⏰ Pengingat Absensi (09:00 WIB)', {
-              body: 'Ketuk di sini untuk memilih Masuk, Telat, atau Libur hari ini.',
+            var notif = new Notification('⏰ Alarm Pengingat Absensi (09:00 WIB)', {
+              body: 'Absensi belum diisi. Ketuk untuk memilih Masuk, Telat, atau Libur (ulang tiap 5 menit).',
               icon: 'assets/icons/icon-192.png',
-              tag: 'absensi-reminder-' + tToday
+              tag: 'absensi-reminder-' + tToday,
+              renotify: true,
+              requireInteraction: true
             });
             notif.onclick = function () {
               window.focus();
               if (w.App && w.App.go) w.App.go('workflow');
-              showAttendanceActionPopup(tToday);
+              showAttendanceActionPopup(tToday, { withAlarm: true });
               notif.close();
             };
           }
         }
       } catch (eNotif) {}
 
-      showAttendanceActionPopup(tToday);
-      TG.haptic('warn');
+      // Jika tab aktif, langsung tampilkan pop-up + bunyikan alarm; jika hidden tetap bunyikan saat kembali aktif
+      if (typeof document === 'undefined' || !document.hidden) {
+        showAttendanceActionPopup(tToday, { withAlarm: true });
+      } else {
+        playAlarmBurst();
+      }
     }
 
-    // Cek sekali setelah app siap, lalu pantau tiap menit untuk pergantian ke jam 09:00 WIB
-    setTimeout(checkReminderSchedule, 2000);
-    setInterval(checkReminderSchedule, 60000);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) setTimeout(checkReminderSchedule, 400);
+      });
+    }
+
+    // Cek segera setelah app siap, lalu pantau tiap 15 detik agar pengulangan tiap 5 menit tepat waktu
+    setTimeout(checkReminderSchedule, 1800);
+    setInterval(checkReminderSchedule, 15000);
   }
 
   function setWorkflowTab(tabId) {

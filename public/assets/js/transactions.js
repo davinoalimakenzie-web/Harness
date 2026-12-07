@@ -1118,10 +1118,11 @@
       String(today.getDate()).padStart(2, '0');
 
     el.txAccounts.innerHTML =
-      '<button type="button" class="tx-acc" data-kalkmode="ronce">📿 Ronce</button>' +
-      '<button type="button" class="tx-acc" data-txaction="riasan-client" data-date="' + todayStr + '" title="Input Klien Riasan Hari Ini (' + todayStr + ')">💄 Riasan</button>' +
-      '<button type="button" class="tx-acc" data-txaction="bantu-absen" data-date="' + todayStr + '" title="Absen Hari Ini (' + todayStr + ')">📅 Absen</button>' +
-      '<button type="button" class="tx-acc" data-txaction="quick-noted" title="Input Cepat Catatan (Noted)">📝 Noted</button>';
+      '<button type="button" class="tx-acc" data-kalkmode="ronce">Ronce</button>' +
+      '<button type="button" class="tx-acc" data-txaction="riasan-client" data-date="' + todayStr + '" title="Input Klien Riasan Hari Ini (' + todayStr + ')">Riasan</button>' +
+      '<button type="button" class="tx-acc tx-acc-servis-btn" data-txaction="bantu-servis" title="Input Servis HP (Mas Cim)">Servis</button>' +
+      '<button type="button" class="tx-acc" data-txaction="bantu-absen" data-date="' + todayStr + '" title="Absen Hari Ini (' + todayStr + ')">Absen</button>' +
+      '<button type="button" class="tx-acc" data-txaction="quick-noted" title="Input Cepat Catatan (Noted)">Noted</button>';
   }
 
   function openQuickNoteSheet() {
@@ -1931,6 +1932,17 @@
               w.RiasApp.openClientModalWithDate(dateStr);
             }
           }, 300);
+        }
+        TG.haptic('select');
+        return;
+      }
+      if (act && act.dataset.txaction === 'bantu-servis') {
+        closeTxPage();
+        if (w.App && w.App.go) {
+          w.App.go('mascim');
+        }
+        if (w.MascimUI && w.MascimUI.open) {
+          w.MascimUI.open('form');
         }
         TG.haptic('select');
         return;

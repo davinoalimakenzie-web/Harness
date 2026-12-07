@@ -370,15 +370,60 @@
   }
 
   var _bbResizeHandler = null;
+  var _bbSyncTimers = [];
+
+  function clearBBTimers() {
+    while (_bbSyncTimers.length) {
+      clearTimeout(_bbSyncTimers.pop());
+    }
+  }
 
   function updateBBOrientation() {
-    document.body.classList.remove('mc-bb-rotated-css');
     var mc = document.getElementById('mc');
-    if (mc) {
-      mc.classList.remove('mc-bb-rotated');
-      mc.classList.remove('mc-bb-rotated-css');
+    var root = document.documentElement;
+    var active = document.body.classList.contains('mc-bb-active') && M.view === 'list';
+    if (!active) {
+      document.body.classList.remove('mc-bb-rotated-css');
+      if (mc) {
+        mc.classList.remove('mc-bb-rotated');
+        mc.classList.remove('mc-bb-rotated-css');
+      }
+      if (root && root.style) {
+        root.style.removeProperty('--mc-bb-w');
+        root.style.removeProperty('--mc-bb-h');
+      }
+      M.bbRotated = false;
+      return;
     }
-    M.bbRotated = false;
+
+    var vv = window.visualViewport;
+    var vw = Math.round((vv && vv.width) || window.innerWidth || document.documentElement.clientWidth || 0);
+    var vh = Math.round((vv && vv.height) || window.innerHeight || document.documentElement.clientHeight || 0);
+    var needRotate = (vw > 0 && vh > 0 && vh > vw);
+
+    if (needRotate) {
+      if (root && root.style) {
+        root.style.setProperty('--mc-bb-w', vh + 'px');
+        root.style.setProperty('--mc-bb-h', vw + 'px');
+      }
+      document.body.classList.add('mc-bb-rotated-css');
+      if (mc) {
+        mc.classList.add('mc-bb-rotated');
+        mc.classList.add('mc-bb-rotated-css');
+      }
+      M.bbRotated = true;
+    } else {
+      if (root && root.style) {
+        root.style.removeProperty('--mc-bb-w');
+        root.style.removeProperty('--mc-bb-h');
+      }
+      document.body.classList.remove('mc-bb-rotated-css');
+      if (mc) {
+        mc.classList.remove('mc-bb-rotated');
+        mc.classList.remove('mc-bb-rotated-css');
+      }
+      M.bbRotated = false;
+    }
   }
 
   function triggerNativeFullscreen() {
@@ -450,11 +495,36 @@
       }
     } catch (eB) {}
 
+    if (!_bbResizeHandler) {
+      _bbResizeHandler = function () { updateBBOrientation(); };
+      window.addEventListener('resize', _bbResizeHandler);
+      window.addEventListener('orientationchange', _bbResizeHandler);
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', _bbResizeHandler);
+      }
+    }
+
     triggerNativeFullscreen();
     updateBBOrientation();
+    clearBBTimers();
+    _bbSyncTimers.push(setTimeout(updateBBOrientation, 120));
+    _bbSyncTimers.push(setTimeout(updateBBOrientation, 380));
   }
 
   function exitLandscape() {
+    clearBBTimers();
+    if (_bbResizeHandler) {
+      window.removeEventListener('resize', _bbResizeHandler);
+      window.removeEventListener('orientationchange', _bbResizeHandler);
+      if (window.visualViewport) {
+        window.visualViewport.removeEventListener('resize', _bbResizeHandler);
+      }
+      _bbResizeHandler = null;
+    }
+    if (document.documentElement && document.documentElement.style) {
+      document.documentElement.style.removeProperty('--mc-bb-w');
+      document.documentElement.style.removeProperty('--mc-bb-h');
+    }
     document.documentElement.classList.remove('mc-bb-active');
     document.body.classList.remove('mc-bb-active');
     document.body.classList.remove('mc-bb-rotated-css');
@@ -1036,6 +1106,7 @@
       // HEADER ATAS TERPADU (JUDUL BUKU BESAR & 5 KARTU REKAP SESUAI GAMBAR)
       '<div class="mc-bb-topbar">' +
         '<div class="mc-bb-tb-left">' +
+          '<button type="button" class="mc-bb-back-btn" id="mcBack" title="Kembali" aria-label="Kembali">←</button>' +
           '<div class="mc-bb-tb-title">' +
             '<b>BUKU BESAR</b>' +
             '<span class="mc-bb-badge-count">' + filtered.length + ' NOTA</span>' +
@@ -1971,7 +2042,7 @@
 
   function labelVarian(v) {
     var p = v.tpl.payload || v.tpl;
-    var nama = v.rule ? (v.rule.name || v.rule.id) : (p.ruleId || 'Lainnya');
+    var nama = v.rule ? (v.rule.name || v.rule.id) : (p.ruleName || p.ruleId || 'Lainnya');
     return nama + ' · modal ' + rupiah(p.part) + ' → ' + rupiah(p.est);
   }
 
@@ -4241,7 +4312,8 @@
     });
     return w.Store.upsertTemplate({
       brandId: brandId, brandName: brand.name,
-      series: seri, ruleId: rule.id, part: part, est: est
+      series: seri, ruleId: rule.id, ruleName: rule.name || undefined, part: part, est: est,
+      isManual: !!rule.isManual
     });
   }
 
@@ -4462,7 +4534,7 @@
       /* ---- tab Kalkulator: kartu yang bisa diketuk ---- */
       function kartu(v, i, lain) {
         var p = v.tpl.payload || v.tpl;
-        var nama = v.rule ? (v.rule.name || v.rule.id) : (p.ruleId || 'Sparepart');
+        var nama = v.rule ? (v.rule.name || v.rule.id) : (p.ruleName || p.ruleId || 'Sparepart');
         return '<button type="button" class="mc-spcard" data-i="' + i + '">' +
           '<span class="mc-spcard-t">' + esc(nama) +
             (lain ? '<em>' + esc(p.series || '-') + '</em>' : '') + '</span>' +
@@ -4506,7 +4578,7 @@
         if (cost <= 0) { alertErr('Harga part di Kalkulator kosong'); return; }
         tambah.push({
           // Nama persis dari Kalkulator ("LCD Biasa"), bukan diratakan jadi "LCD".
-          name: v.rule ? (v.rule.name || namaPartDariRule(v.rule)) : (p.ruleId || 'Sparepart'),
+          name: v.rule ? (v.rule.name || namaPartDariRule(v.rule)) : (p.ruleName || p.ruleId || 'Sparepart'),
           cost: cost, est: angka(p.est) || estDari(cost, v.rule),
           rule: v.rule || null, simpanKalk: false
         });
@@ -4603,7 +4675,7 @@
       manAdd.addEventListener('click', function () {
         var nama = (nameIn.value || '').trim(), harga = smartVal(costIn.value);
         if (!nama || harga <= 0) return;
-        tambah.push({ name: nama, cost: harga, est: 0, rule: null, simpanKalk: false });
+        tambah.push({ name: nama, cost: harga, est: harga * 2, rule: null, simpanKalk: true, isManual: true });
         nameIn.value = ''; costIn.value = '';
         cekManual();
         gambarDaftar();
@@ -4677,6 +4749,70 @@
         gambarDaftar();
       });
 
+      function resolveManualCalcRule(partName) {
+        var clean = String(partName || '').trim();
+        var normName = normSeri(clean);
+        var builtIn = RULES.filter(function (r) {
+          return normSeri(r.name) === normName || normSeri(r.id) === normName;
+        })[0];
+        if (builtIn) return builtIn;
+        var slug = clean.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'part';
+        return { id: 'manual-' + slug, name: clean, pct: 0, isManual: true };
+      }
+
+      function findExistingCalcTpl(bId, sr, bNama, ruleObj, partName) {
+        var list = (w.Store && w.Store.state && w.Store.state.templates) || [];
+        var normPart = normSeri(partName);
+        return list.filter(function (t) {
+          var p = t.payload || t;
+          if (!brandCocok(p, bId, bNama) || normSeri(p.series) !== normSeri(sr)) return false;
+          if (ruleObj && p.ruleId === ruleObj.id) return true;
+          if (normPart && (normSeri(p.ruleName || '') === normPart || normSeri(p.ruleId || '') === normPart)) return true;
+          return false;
+        })[0] || null;
+      }
+
+      function openManualCalcConfirmModal(summaryList, unitLabel, onProceed) {
+        var ov = document.createElement('div');
+        ov.className = 'mc-manual-confirm-overlay';
+        var rowsHtml = summaryList.map(function (it) {
+          var badge = it.existing
+            ? '<span class="mc-mc-badge replace">REPLACE HARGA LAMA</span>'
+            : '<span class="mc-mc-badge create">HARGA BARU</span>';
+          var detail = it.existing
+            ? 'Harga lama di Kalkulator Servis (Modal <b>' + rupiah(angka(it.existing.part)) + '</b> · Est <b>' + rupiah(angka(it.existing.est)) + '</b>) akan diganti dengan harga baru (Modal <b>' + rupiah(it.cost) + '</b> · Est <b>' + rupiah(it.est) + '</b>).'
+            : 'Part belum ada di Kalkulator Servis — akan disimpan sebagai harga baru (Modal <b>' + rupiah(it.cost) + '</b> · Est <b>' + rupiah(it.est) + '</b>) agar bisa dipilih langsung pada input selanjutnya.';
+          return '<div class="mc-mc-item">' +
+            '<div class="mc-mc-item-head"><b>' + esc(it.name) + '</b>' + badge + '</div>' +
+            '<p class="mc-mc-item-desc">' + detail + '</p>' +
+          '</div>';
+        }).join('');
+
+        ov.innerHTML =
+          '<div class="mc-manual-confirm-box" role="dialog" aria-modal="true">' +
+            '<div class="mc-mc-title">⚠️ Sinkron Harga ke Kalkulator Servis</div>' +
+            '<p class="mc-mc-sub">Unit: <b>' + esc(unitLabel) + '</b></p>' +
+            '<div class="mc-mc-list">' + rowsHtml + '</div>' +
+            '<div class="mc-mc-actions">' +
+              '<button type="button" class="mc-ghost-btn" id="mcMcCancel">Batal</button>' +
+              '<button type="button" class="mc-primary" id="mcMcConfirm">Simpan &amp; Sinkron Kalkulator</button>' +
+            '</div>' +
+          '</div>';
+        document.body.appendChild(ov);
+
+        function closeOv() {
+          if (ov && ov.parentNode) ov.parentNode.removeChild(ov);
+        }
+        ov.addEventListener('click', function (ev) {
+          if (ev.target === ov) closeOv();
+        });
+        ov.querySelector('#mcMcCancel').addEventListener('click', closeOv);
+        ov.querySelector('#mcMcConfirm').addEventListener('click', function () {
+          closeOv();
+          onProceed();
+        });
+      }
+
       /* ---- simpan ---- */
       saveBtn = document.createElement('button');
       saveBtn.type = 'button';
@@ -4692,55 +4828,99 @@
         }
         var orderId = M.current && M.current.id;
         if (!orderId) { alertErr('Nota tidak ditemukan. Muat ulang.'); return; }
+
+        var srInput = (seriIn.value || seri || '').trim();
+        var brInput = (brandIn.value || brandNama || '').trim();
+        var effBrandId = brandId || (brInput ? CUSTOM_BRAND_ID : CUSTOM_BRAND_ID);
+        var effBrandNama = brandNama || brInput || 'Umum';
+        var effSeri = srInput || ((M.current && M.current.device) || '').trim() || 'Umum';
+
         var daftar = tambah.map(function (p) {
-          return { name: String(p.name).trim(), cost: p.cost, est: p.est, rule: p.rule, simpanKalk: p.simpanKalk };
+          var isMan = !!p.isManual;
+          var rObj = p.rule || (isMan ? resolveManualCalcRule(p.name) : null);
+          var estVal = isMan ? estDari(p.cost, rObj) : (p.est || 0);
+          return {
+            name: String(p.name).trim(),
+            cost: p.cost,
+            est: estVal,
+            rule: rObj,
+            simpanKalk: !!(p.simpanKalk || isMan),
+            isManual: isMan
+          };
         });
-        var totalEst = daftar.reduce(function (a, p) { return a + (p.est || 0); }, 0);
-        var bId = brandId, sr = seri, bNama = brandNama;
-        saveBtn.disabled = true;
-        saveBtn.textContent = 'Menyimpan\u2026';
-        // Berurutan, bukan Promise.all: kalau satu gagal, yang sudah masuk
-        // jelas berapa dan sisanya tidak ikut terkirim setengah jalan.
-        var masuk = 0;
-        var rantai = Promise.resolve();
-        daftar.forEach(function (p) {
-          rantai = rantai.then(function () {
-            return api('POST', '/api/mascim/services/' + encodeURIComponent(orderId) + '/parts',
-              { part_name: p.name, capital_cost: p.cost }).then(function () { masuk++; });
-          });
-        });
-        rantai
-          .then(function () {
-            /* Total Biaya nota sudah berasal dari Estimasi Biaya saat nota
-               dibuat; sparepart tidak menambahkannya lagi (harga part bisa
-               terhitung dua kali). Hanya bila Total Biaya masih 0 totalnya
-               diisi dari estimasi jasa part. */
-            var kini = (M.current && M.current.totalCost) || 0;
-            if (kini > 0) return null;
-            return api('PATCH', '/api/mascim/services/' + encodeURIComponent(orderId), { total_cost: totalEst });
-          })
-          .then(function () {
-            // Harga hasil tab Hitung disimpan ke Kalkulator supaya nota
-            // berikutnya untuk unit yang sama tinggal ketuk.
-            var gagalKalk = 0;
-            daftar.forEach(function (p) {
-              if (!p.simpanKalk || !p.rule) return;
-              var r = upsertTplBrandSeri(bId, sr, p.rule, p.cost, p.est, bNama);
-              if (!r || r.ok === false) gagalKalk++;
+
+        function executeSaveParts() {
+          var totalEst = daftar.reduce(function (a, p) { return a + (p.est || 0); }, 0);
+          saveBtn.disabled = true;
+          saveBtn.textContent = 'Menyimpan\u2026';
+          var masuk = 0;
+          var rantai = Promise.resolve();
+          daftar.forEach(function (p) {
+            rantai = rantai.then(function () {
+              return api('POST', '/api/mascim/services/' + encodeURIComponent(orderId) + '/parts',
+                { part_name: p.name, capital_cost: p.cost }).then(function () { masuk++; });
             });
-            tutupSheet();
-            toast(masuk + ' sparepart ditambahkan' +
-              (gagalKalk ? ' (harga belum tersimpan ke Kalkulator: isi brand & seri)' : ''));
-            if (bId && !gagalKalk) isiBrandList();
-            loadDetail(orderId);
-            reload();
-          })
-          .catch(function (e) {
-            saveBtn.disabled = false;
-            hitungTotal();
-            alertErr((masuk ? masuk + ' sparepart sudah masuk. ' : '') + 'Gagal: ' + (e && e.message || e));
-            if (masuk) { tambah.splice(0, masuk); gambarDaftar(); loadDetail(orderId); }
           });
+          rantai
+            .then(function () {
+              var kini = (M.current && M.current.totalCost) || 0;
+              if (kini > 0) return null;
+              return api('PATCH', '/api/mascim/services/' + encodeURIComponent(orderId), { total_cost: totalEst });
+            })
+            .then(function () {
+              var gagalKalk = 0;
+              var calcUpdated = 0;
+              daftar.forEach(function (p) {
+                if (!p.simpanKalk || !p.rule) return;
+                var bUse = p.isManual ? effBrandId : brandId;
+                var sUse = p.isManual ? effSeri : srInput;
+                var nUse = p.isManual ? effBrandNama : brandNama;
+                var r = upsertTplBrandSeri(bUse, sUse, p.rule, p.cost, p.est, nUse);
+                if (!r || r.ok === false) gagalKalk++;
+                else calcUpdated++;
+              });
+              if (calcUpdated > 0) {
+                if (w.CalcUI && typeof w.CalcUI.render === 'function') {
+                  try { w.CalcUI.render(); } catch (eCalc) {}
+                }
+                if (w.Sync && typeof w.Sync.push === 'function') {
+                  try { w.Sync.push().then(function () {}); } catch (eSync) {}
+                }
+              }
+              tutupSheet();
+              toast(masuk + ' sparepart ditambahkan' +
+                (calcUpdated ? ' & harga disinkronkan ke Kalkulator Servis' : '') +
+                (gagalKalk ? ' (harga belum tersimpan ke Kalkulator: isi brand & seri)' : ''));
+              if ((brandId || effBrandId) && !gagalKalk) isiBrandList();
+              loadDetail(orderId);
+              reload();
+            })
+            .catch(function (e) {
+              saveBtn.disabled = false;
+              hitungTotal();
+              alertErr((masuk ? masuk + ' sparepart sudah masuk. ' : '') + 'Gagal: ' + (e && e.message || e));
+              if (masuk) { tambah.splice(0, masuk); gambarDaftar(); loadDetail(orderId); }
+            });
+        }
+
+        var manualItems = daftar.filter(function (p) { return p.isManual; });
+        if (manualItems.length) {
+          var summaries = manualItems.map(function (p) {
+            var tpl = findExistingCalcTpl(effBrandId, effSeri, effBrandNama, p.rule, p.name);
+            return {
+              name: p.name,
+              cost: p.cost,
+              est: p.est,
+              existing: tpl ? (tpl.payload || tpl) : null
+            };
+          });
+          var unitTitle = (effBrandNama && effSeri && effSeri.toLowerCase().indexOf(effBrandNama.toLowerCase()) === 0)
+            ? effSeri
+            : (effBrandNama + ' ' + effSeri).trim();
+          openManualCalcConfirmModal(summaries, unitTitle || 'Umum', executeSaveParts);
+        } else {
+          executeSaveParts();
+        }
       });
       body.appendChild(saveBtn);
 
@@ -5104,9 +5284,135 @@
         '</div>' +
         (isKoreksi
           ? '<button type="button" class="mc-cf-edit-btn" data-cf-edit="' + esc(e.id) + '" aria-label="Edit Koreksi">✎ Edit</button>'
-          : '') +
+          : '<button type="button" class="mc-cf-del-btn" data-cf-del="' + esc(e.id) + '" aria-label="Hapus Transaksi">🗑 Hapus</button>') +
       '</div>' +
     '</div>';
+  }
+
+  function openDeleteCashflowSheet(entry) {
+    if (!entry || entry.entryType === 'Koreksi') {
+      alertErr('Transaksi Koreksi tidak dihapus dari sini — gunakan tombol Edit.');
+      return;
+    }
+    var nomText = entry.moneyIn
+      ? ('+' + rupiah(entry.moneyIn))
+      : ('-' + rupiah(entry.moneyOut));
+    var chips = [
+      'Salah input transaksi',
+      'Transaksi dibatalkan',
+      'Duplikat / double catat',
+      'Koreksi pembukuan owner'
+    ];
+    var chipHtml = chips.map(function (c) {
+      return '<button type="button" class="mc-reason-chip" data-cfdelchip="' + esc(c) + '">' + esc(c) + '</button>';
+    }).join('');
+
+    var html =
+      '<div class="mc-pin-dialog">' +
+        '<div class="mc-cf-del-summary">' +
+          '<div class="mc-cf-del-top"><b>' + esc(entry.entryType) + '</b><b class="' + (entry.moneyIn ? 'pos' : 'neg') + '">' + esc(nomText) + '</b></div>' +
+          '<div class="mc-cf-del-meta">' + tgl(entry.entryDate) + (entry.description ? ' · ' + esc(entry.description) : '') + '</div>' +
+        '</div>' +
+        '<p class="mc-warn" style="margin:0;">Menghapus transaksi ini akan <b>menghapus permanen</b> entri ini sekaligus <b>mencabut mutasi terkait</b> pada Cashflow dan Dana Bank.</p>' +
+        '<div>' +
+          '<span class="mc-lbl">Pilih cepat alasan / keterangan (wajib):</span>' +
+          '<div class="mc-reason-chips" id="cfDelChips">' + chipHtml + '</div>' +
+        '</div>' +
+        '<label class="mc-field">' +
+          '<span class="mc-lbl">Alasan / Keterangan Hapus *</span>' +
+          '<textarea class="mc-inp" id="cfDelReason" rows="2" placeholder="Tulis alasan atau keterangan hapus (wajib diisi)..."></textarea>' +
+        '</label>' +
+        '<label class="mc-field">' +
+          '<span class="mc-lbl">PIN Owner (4 Digit) *</span>' +
+          '<input class="mc-inp mc-pin-inp" id="cfDelPin" type="password" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="••••">' +
+        '</label>' +
+        '<p class="mc-warn" id="cfDelErr" style="display:none;margin:0;"></p>' +
+      '</div>';
+
+    sheetOrWarn('Hapus Transaksi Cashflow', html, function (body) {
+      var reasonInp = $('#cfDelReason', body);
+      var pinInp = $('#cfDelPin', body);
+      var errBox = $('#cfDelErr', body);
+      var chipBtns = $$('[data-cfdelchip]', body);
+
+      function showErr(msg) {
+        if (!errBox) { alertErr(msg); return; }
+        errBox.textContent = msg;
+        errBox.style.display = 'block';
+      }
+      function clearErr() {
+        if (errBox) { errBox.style.display = 'none'; errBox.textContent = ''; }
+      }
+
+      chipBtns.forEach(function (ch) {
+        ch.addEventListener('click', function () {
+          clearErr();
+          var label = ch.getAttribute('data-cfdelchip') || '';
+          var cur = reasonInp ? reasonInp.value.trim() : '';
+          var wasOn = ch.classList.contains('on');
+          chipBtns.forEach(function (x) { x.classList.remove('on'); });
+          if (!wasOn) {
+            ch.classList.add('on');
+            if (reasonInp) {
+              if (!cur || chips.indexOf(cur) >= 0) {
+                reasonInp.value = label;
+              } else if (cur.toLowerCase().indexOf(label.toLowerCase()) < 0) {
+                reasonInp.value = label + ' — ' + cur;
+              }
+            }
+          } else if (reasonInp && cur === label) {
+            reasonInp.value = '';
+          }
+          if (w.TG && w.TG.haptic) w.TG.haptic('select');
+        });
+      });
+
+      if (reasonInp) reasonInp.addEventListener('input', clearErr);
+      if (pinInp) pinInp.addEventListener('input', function () {
+        pinInp.value = String(pinInp.value || '').replace(/\D/g, '').slice(0, 4);
+        clearErr();
+      });
+
+      var delBtn = document.createElement('button');
+      delBtn.className = 'mc-primary danger';
+      delBtn.style.marginTop = '8px';
+      delBtn.textContent = 'Hapus Permanen & Cabut Transaksi';
+      delBtn.addEventListener('click', function () {
+        if (delBtn.disabled) return;
+        var reason = reasonInp ? reasonInp.value.trim() : '';
+        var pin = pinInp ? String(pinInp.value || '').trim() : '';
+
+        if (!reason) {
+          showErr('Alasan / keterangan hapus wajib diisi.');
+          if (reasonInp) reasonInp.focus();
+          return;
+        }
+        if (!/^\d{4}$/.test(pin) || pin !== '1234') {
+          showErr('PIN Owner salah. Masukkan 4 digit PIN Owner yang benar.');
+          if (pinInp) { pinInp.value = ''; pinInp.focus(); }
+          return;
+        }
+
+        clearErr();
+        delBtn.disabled = true;
+        delBtn.textContent = 'Menghapus & mencabut...';
+        api('DELETE', '/api/mascim/cashflow/' + encodeURIComponent(entry.id), {
+          reason: reason,
+          owner_pin: pin
+        }).then(function () {
+          tutupSheet();
+          if (w.TG && w.TG.haptic) w.TG.haptic('success');
+          toast('Transaksi dihapus & mutasi Cashflow/Dana Bank dicabut');
+          loadMoney();
+          reload();
+        }).catch(function (er) {
+          delBtn.disabled = false;
+          delBtn.textContent = 'Hapus Permanen & Cabut Transaksi';
+          showErr((er && er.message) || 'Gagal menghapus transaksi cashflow.');
+        });
+      });
+      body.appendChild(delBtn);
+    });
   }
 
   function openEditKoreksiSheet(entry) {
@@ -5316,6 +5622,15 @@
           openEditKoreksiSheet(hit);
         });
       });
+      Array.prototype.forEach.call(sEl.querySelectorAll('[data-cf-del]'), function (btn) {
+        btn.addEventListener('click', function () {
+          var id = btn.dataset.cfDel;
+          var list = (M.cf && M.cf.entries) || [];
+          var hit = list.filter(function (x) { return x && x.id === id; })[0];
+          if (!hit) { alertErr('Entri cashflow tidak ditemukan.'); return; }
+          openDeleteCashflowSheet(hit);
+        });
+      });
     }
 
     var add = $('#cfAdd');
@@ -5476,6 +5791,11 @@
     m.setAttribute('aria-hidden', 'false');
     document.body.classList.add('mc-open');
     if (initial) M.view = initial;
+    if (initial === 'form') {
+      M.draft = blankDraft();
+      M.editing = null;
+      render();
+    }
     if (M.view === 'money') loadMoney();
     else if (M.view === 'list') loadList();
     else reload();
