@@ -43,7 +43,17 @@
     return y + '-' + String(m).padStart(2, '0');
   }
 
-  function getDefaultMapsBefore(ym) {
+  function getNextMonth(ym) {
+    var p = String(ym || '').split('-');
+    var y = parseInt(p[0], 10);
+    var m = parseInt(p[1], 10);
+    if (!y || !m) return '';
+    m += 1;
+    if (m > 12) { m = 1; y += 1; }
+    return y + '-' + String(m).padStart(2, '0');
+  }
+
+  function resolveMapsBeforeFromPrev(ym, existingBefore) {
     var prev = getPrevMonth(ym);
     if (prev) {
       try {
@@ -51,11 +61,36 @@
         if (rawPrev) {
           var pData = JSON.parse(rawPrev);
           var prevAfter = parseInt(pData && pData.mapsAfter, 10);
-          if (!isNaN(prevAfter) && prevAfter > 0) return prevAfter;
+          if (!isNaN(prevAfter) && prevAfter > 0) {
+            return { value: prevAfter, fromPrev: true };
+          }
         }
       } catch (e) {}
     }
-    return 1160;
+    var curVal = parseInt(existingBefore, 10);
+    if (!isNaN(curVal) && curVal > 0) {
+      return { value: curVal, fromPrev: false };
+    }
+    return { value: 1160, fromPrev: false };
+  }
+
+  function propagateAfterToNextMonth(ym, afterRaw) {
+    var afterVal = parseInt(afterRaw, 10);
+    if (!ym || isNaN(afterVal) || afterVal <= 0) return;
+    var nextYm = getNextMonth(ym);
+    if (!nextYm) return;
+    try {
+      var rawNext = localStorage.getItem(STORAGE_PREFIX + nextYm);
+      if (!rawNext) return;
+      var nextData = JSON.parse(rawNext);
+      if (!nextData || typeof nextData !== 'object') return;
+      nextData.mapsBefore = afterVal;
+      nextData.mapsBeforeManual = false;
+      var afRaw = nextData.mapsAfter;
+      var af = (afRaw === '' || afRaw == null) ? 0 : Math.max(0, parseInt(afRaw, 10) || 0);
+      nextData.bonusMapsCount = af > afterVal ? (af - afterVal) : 0;
+      localStorage.setItem(STORAGE_PREFIX + nextYm, JSON.stringify(nextData));
+    } catch (e) {}
   }
 
   function syncMapsCountFromBeforeAfter() {
@@ -111,13 +146,14 @@
       selectedDate = ym + '-01';
     }
 
-    var defaultBefore = getDefaultMapsBefore(ym);
+    var resolvedDef = resolveMapsBeforeFromPrev(ym, null);
     var raw = localStorage.getItem(STORAGE_PREFIX + ym);
     if (raw) {
       try {
         var parsed = JSON.parse(raw);
+        var resolved = resolveMapsBeforeFromPrev(ym, parsed && parsed.mapsBefore);
         payrollData = Object.assign({
-          mapsBefore: defaultBefore,
+          mapsBefore: resolved.value,
           mapsAfter: '',
           mapsBeforeManual: false,
           bonusMapsCount: 0,
@@ -134,8 +170,12 @@
           days: {}
         }, parsed);
         var needSave = false;
-        if (!payrollData.mapsBeforeManual && (parsed.mapsBefore == null || parsed.mapsBefore === '' || parsed.mapsBefore !== defaultBefore)) {
-          payrollData.mapsBefore = defaultBefore;
+        if (payrollData.mapsBeforeManual) {
+          payrollData.mapsBeforeManual = false;
+          needSave = true;
+        }
+        if (payrollData.mapsBefore !== resolved.value) {
+          payrollData.mapsBefore = resolved.value;
           needSave = true;
         }
         var validTiers = { auto: 1, full_clean: 1, min_clean: 1, full_late: 1, min_late: 1 };
@@ -150,7 +190,7 @@
       }
     } else {
       payrollData = {
-        mapsBefore: defaultBefore,
+        mapsBefore: resolvedDef.value,
         mapsAfter: '',
         mapsBeforeManual: false,
         bonusMapsCount: 0,
@@ -438,6 +478,18 @@
     if (elGajiHarian) elGajiHarian.textContent = rupiah(s.gajiHarian);
     if (elHarianSub) elHarianSub.textContent = s.countHadir + ' hari x Rp 135.000';
 
+    var elMapsBefore = $('#wfInMapsBefore');
+    if (elMapsBefore) {
+      elMapsBefore.readOnly = true;
+      elMapsBefore.disabled = true;
+      elMapsBefore.tabIndex = -1;
+      elMapsBefore.classList.add('wf-maps-inp-frozen');
+      elMapsBefore.value = payrollData.mapsBefore != null ? payrollData.mapsBefore : 1160;
+    }
+    var elMapsAfter = $('#wfInMapsAfter');
+    if (elMapsAfter && document.activeElement !== elMapsAfter) {
+      elMapsAfter.value = (payrollData.mapsAfter !== '' && payrollData.mapsAfter != null) ? payrollData.mapsAfter : '';
+    }
     if (elBonusMaps) {
       if ('value' in elBonusMaps) elBonusMaps.value = rupiah(s.bonusMaps);
       else elBonusMaps.textContent = rupiah(s.bonusMaps);
@@ -876,18 +928,13 @@
       });
     }
 
-    // Bonus Maps Inputs (Before - After -> otomatis (After - Before) x 1.000)
+    // Bonus Maps Inputs (Before beku dari After bulan sebelumnya, After input manual -> Hasil (After - Before) x 1.000)
     var inMapsBefore = $('#wfInMapsBefore');
     var inMapsAfter = $('#wfInMapsAfter');
     if (inMapsBefore) {
+      inMapsBefore.readOnly = true;
+      inMapsBefore.disabled = true;
       inMapsBefore.value = payrollData.mapsBefore != null ? payrollData.mapsBefore : 1160;
-      inMapsBefore.addEventListener('input', function () {
-        payrollData.mapsBefore = Math.max(0, parseInt(this.value, 10) || 0);
-        payrollData.mapsBeforeManual = true;
-        syncMapsCountFromBeforeAfter();
-        saveMonthData();
-        renderPayrollSlip(calculateSummary());
-      });
     }
     if (inMapsAfter) {
       inMapsAfter.value = (payrollData.mapsAfter !== '' && payrollData.mapsAfter != null) ? payrollData.mapsAfter : '';
@@ -1086,6 +1133,7 @@
         payrollData.thpLockedTxId = res.tx.id;
         payrollData.thpLockedAt = new Date().toISOString();
         saveMonthData();
+        propagateAfterToNextMonth(curMonth, payrollData.mapsAfter);
         renderPayrollSlip(calculateSummary());
         if (w.TxUI && typeof w.TxUI.render === 'function') w.TxUI.render();
         if (w.Sync && typeof w.Sync.push === 'function') w.Sync.push().then(function () {});

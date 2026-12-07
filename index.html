@@ -520,7 +520,7 @@
             <div class="wf-maps-3col">
               <div class="wf-maps-col">
                 <span class="wf-maps-lbl">Before</span>
-                <input type="number" id="wfInMapsBefore" min="0" placeholder="1160" class="wf-mini-input wf-maps-inp" title="Maps bulan sebelumnya">
+                <input type="number" id="wfInMapsBefore" min="0" placeholder="1160" readonly disabled tabindex="-1" class="wf-mini-input wf-maps-inp wf-maps-inp-frozen" title="Otomatis dari After bulan sebelumnya (beku)" aria-label="Before Maps otomatis dari After bulan sebelumnya">
               </div>
               <div class="wf-maps-col">
                 <span class="wf-maps-lbl">After</span>
@@ -628,26 +628,26 @@
 
           <!-- TOTAL GAJI BERSIH -->
           <div class="wf-slip-total-wrap" id="wfSlipTotalWrap">
-            <div class="wf-slip-total-lbl">
-              <span>THP</span>
-              <span class="wf-thp-status-note" id="wfThpStatusNote">Otomatis · bisa diedit sebelum dikunci</span>
-            </div>
-            <div class="wf-thp-right">
-              <div class="wf-thp-input-wrap" id="wfThpInputWrap">
-                <span class="wf-thp-rp">Rp</span>
-                <input type="text" inputmode="numeric" id="wfInThp" class="wf-thp-input" value="0" aria-label="Nominal THP" title="Edit nominal THP sebelum dikunci">
+            <div class="wf-thp-main-row">
+              <div class="wf-slip-total-lbl">THP</div>
+              <div class="wf-thp-right">
+                <div class="wf-thp-input-wrap" id="wfThpInputWrap">
+                  <span class="wf-thp-rp">Rp</span>
+                  <input type="text" inputmode="numeric" id="wfInThp" class="wf-thp-input" value="0" aria-label="Nominal THP" title="Edit nominal THP sebelum dikunci">
+                </div>
+                <button type="button" class="wf-thp-lock-btn" id="wfBtnLockThp" aria-label="Kunci THP ke Cashflow Alima dan Dana Bank 10%" title="Kunci THP &amp; masukkan ke Cashflow Alima (Gaji Intika) + Kas Wajib 10%">
+                  <svg class="wf-lock-svg unlocked" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                    <path d="M7 11V7a5 5 0 0 1 9.9-1"></path>
+                  </svg>
+                  <svg class="wf-lock-svg locked" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                    <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                  </svg>
+                </button>
               </div>
-              <button type="button" class="wf-thp-lock-btn" id="wfBtnLockThp" aria-label="Kunci THP ke Cashflow Alima dan Dana Bank 10%" title="Kunci THP &amp; masukkan ke Cashflow Alima (Gaji Intika) + Kas Wajib 10%">
-                <svg class="wf-lock-svg unlocked" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-                  <path d="M7 11V7a5 5 0 0 1 9.9-1"></path>
-                </svg>
-                <svg class="wf-lock-svg locked" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-                  <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-                </svg>
-              </button>
             </div>
+            <span class="wf-thp-status-note" id="wfThpStatusNote">Otomatis · bisa diedit sebelum dikunci</span>
           </div>
         </div>
       </div>
