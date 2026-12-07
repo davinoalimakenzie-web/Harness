@@ -19,37 +19,11 @@
 (function (w) {
   'use strict';
 
-  // Helper DOM — module ini tidak punya $ bawaan, jadi definisikan di sini
-  // supaya setiap $(...) di bawah tidak ReferenceError. Ini akar penyebab
-  // tombol Tambah Pembayaran "tidak berfungsi" di produksi: onOpen callback
-  // tidak pernah diuji karena test-nya stub App.sheet.
-  var $ = function (s) { return document.querySelector(s); };
-  var $$ = function (s) { return Array.prototype.slice.call(document.querySelectorAll(s)); };
-
-  // Pengait event yang tahan banting: kalau elemennya tidak ada (mis. tombol
-  // hanya dirender pada status tertentu), fungsi ini dilewati tanpa error.
-  // Tanpa ini, satu .addEventListener pada elemen null melempar error dan
-  // SEMUA pengait lain di fungsi yang sama ikut mati — bug yang pernah membuat
-  // seluruh tombol Mas Cim tidak berfungsi sekaligus.
-  var on = function (el, ev, fn) {
-    if (!el) return false;
-    try { el.addEventListener(ev, fn); return true; } catch (e) { return false; }
-  };
-  var onAll = function (list, ev, fn) {
-    if (!list) return 0;
-    var n = 0;
-    for (var i = 0; i < list.length; i++) { if (on(list[i], ev, fn)) n++; }
-    return n;
-  };
-
-  // Semua akses data modul ini lewat fungsi `api` di bagian bawah, yang
-  // langsung memanggil mesin data lokal (mascim-local.js). Tidak ada
-  // jaringan, tidak ada server.
-
   /* ---------------- state modul ---------------- */
   // Dipasang satu kali saja supaya listener "klik di luar" tidak menumpuk
   // setiap kali layar detail dirender ulang.
   var dropOutsideBound = false;
+  var deletingPartMap = {};
 
   /* Pilihan Estimasi Biaya yang sedang tertampil di form saat form ini
      digambar. readDraft() membandingkannya dengan pilihan sekarang supaya
@@ -977,8 +951,23 @@
         }
       }
       if (bf.payment) {
-        var pm = (o.paymentMethod || (o.payments && o.payments[0] && o.payments[0].paymentMethod) || (o.paymentStatus === 'Lunas' ? 'CASH' : '')).toUpperCase();
-        if (pm.indexOf(bf.payment.toUpperCase()) < 0) return false;
+        var fPay = bf.payment.toUpperCase();
+        var matchPay = false;
+        var checkMeth = function (str) {
+          var s = String(str || '').toUpperCase();
+          if (!s) return false;
+          if (fPay === 'CASH') return s.indexOf('CASH') >= 0 || s.indexOf('TUNAI') >= 0;
+          if (fPay === 'TF') return s.indexOf('TF') >= 0 || s.indexOf('TRANSFER') >= 0;
+          if (fPay === 'QRIS') return s.indexOf('QRIS') >= 0;
+          return s.indexOf(fPay) >= 0;
+        };
+        if (checkMeth(o.paymentMethod) || (!o.paymentMethod && o.paymentStatus === 'Lunas' && fPay === 'CASH')) {
+          matchPay = true;
+        }
+        if (!matchPay && o.payments && o.payments.length) {
+          matchPay = o.payments.some(function (p) { return p && checkMeth(p.paymentMethod); });
+        }
+        if (!matchPay) return false;
       }
       if (bf.noteNo) {
         var q = bf.noteNo.trim().toLowerCase();
@@ -1010,21 +999,31 @@
         o.payments.forEach(function (p) {
           var meth = (p.paymentMethod || '').toUpperCase();
           var amt = p.amount || 0;
-          if (meth.indexOf('QRIS') >= 0) {
+          if ((meth.indexOf('CASH') >= 0 || meth.indexOf('TUNAI') >= 0) && (meth.indexOf('QRIS') >= 0 || meth.indexOf('TF') >= 0)) {
+            var halfC = Math.round(amt / 2);
+            totCash += halfC;
+            if (meth.indexOf('TF') >= 0 && meth.indexOf('QRIS') < 0) totTf += (amt - halfC);
+            else totQris += (amt - halfC);
+          } else if (meth.indexOf('QRIS') >= 0) {
             totQris += amt;
           } else if (meth.indexOf('TF') >= 0 || meth.indexOf('TRANSFER') >= 0) {
             totTf += amt;
-          } else if (meth === 'CASH' || meth === 'TUNAI' || (!meth && o.paymentStatus === 'Lunas')) {
+          } else if (meth.indexOf('CASH') >= 0 || meth.indexOf('TUNAI') >= 0 || (!meth && o.paymentStatus === 'Lunas')) {
             totCash += amt;
           }
         });
       } else {
         var pm = (o.paymentMethod || (o.paymentStatus === 'Lunas' ? 'CASH' : '')).toUpperCase();
-        if (pm.indexOf('QRIS') >= 0) {
+        if ((pm.indexOf('CASH') >= 0 || pm.indexOf('TUNAI') >= 0) && (pm.indexOf('QRIS') >= 0 || pm.indexOf('TF') >= 0)) {
+          var halfC2 = Math.round(b / 2);
+          totCash += halfC2;
+          if (pm.indexOf('TF') >= 0 && pm.indexOf('QRIS') < 0) totTf += (b - halfC2);
+          else totQris += (b - halfC2);
+        } else if (pm.indexOf('QRIS') >= 0) {
           totQris += b;
         } else if (pm.indexOf('TF') >= 0 || pm.indexOf('TRANSFER') >= 0) {
           totTf += b;
-        } else if (pm === 'CASH' || pm === 'TUNAI' || (!pm && o.paymentStatus === 'Lunas')) {
+        } else if (pm.indexOf('CASH') >= 0 || pm.indexOf('TUNAI') >= 0 || (!pm && o.paymentStatus === 'Lunas')) {
           totCash += b;
         }
       }
@@ -1290,7 +1289,7 @@
       brand_lain: brandManual ? db[1] : '',
       brand_manual: brandManual,
       est_sel: '', seri_lain: '', est_manual: '', modal_manual: '', jasa_manual: '',
-      parts: o.parts.map(function (p) {
+      parts: (o.parts || []).map(function (p) {
         return { part_name: p.partName, capital_cost: String(p.capitalCost) };
       }),
     };
@@ -1817,7 +1816,7 @@
     // Status tidak bisa dipilih di form: selalu Progress untuk nota baru,
     // dan saat mengedit status lama nota tidak ikut berubah karena field ini
     // diabaikan mesin data saat status tidak dikirim eksplisit.
-    d.service_status = INITIAL_STATUS;
+    if (!M.editing) d.service_status = INITIAL_STATUS;
     var elDp = $('#fDp');
     if (elDp) {
       d.dp = smartVal(elDp.value) || 0;
@@ -2756,6 +2755,13 @@
         '<span>Pilih status yang benar di bawah: Done, Done Diambil, Progress, Cancel, atau Cancel Diambil.</span></div>';
     }
 
+    if (o.lastRevisionReason && o.serviceStatus !== 'Done Diambil') {
+      html += '<div class="mc-revbox">' +
+        '<b>Mode Revisi Nota (dari Done Diambil \u2192 Done)</b>' +
+        '<span>Alasan: ' + esc(o.lastRevisionReason) + '</span>' +
+      '</div>';
+    }
+
     // 1. Pada status Done Diambil: PINDAH NOTA GARANSI KE PALING ATAS DI BAWAH LAYOUT NO. NOTA
     if (isDoneDiambil && tampilNota) {
       html += '<div class="mc-sec" id="qnNota">Nota Garansi</div>';
@@ -2768,8 +2774,7 @@
             : '<span class="mc-badge ok">Aktif</span>') +
           '</div>' +
           '<div class="mc-kv"><span>Terbit</span><b>' + tglJam(wn.issuedAt) + '</b></div>' +
-          '<div class="mc-kv"><span>Garansi</span><b>' + wn.warrantyDays + ' hari &middot; sampai ' +
-            tglJam(wn.warrantyUntil) + '</b></div>' +
+          '<div class="mc-kv"><span>Garansi</span><b>' + (Number(wn.warrantyDays) > 0 ? (wn.warrantyDays + ' hari &middot; sampai ' + tglJam(wn.warrantyUntil)) : 'Non Garansi') + '</b></div>' +
           '<div class="mc-acts" style="margin-top:8px">' +
             '<button class="mc-primary" id="nOpen">Lihat Nota</button>' +
             '<button class="mc-ghost-btn" id="nCopy">Salin Link</button>' +
@@ -2910,10 +2915,11 @@
         '<div class="mc-acts mc-side">' +
           '<button class="mc-ghost-btn mc-save-side" id="dSaveSide">Simpan</button>' +
           '<div class="mc-drop mc-grow" id="dStatusDrop">' +
-            '<button class="mc-ghost-btn" id="dStatusBtn">Ubah Status \u25be</button>' +
+            '<button class="mc-ghost-btn" id="dStatusBtn">Status lain \u25be</button>' +
             '<div class="mc-dropmenu" id="dStatusMenu">' +
               (canRestore ? '' : (statusOpts || []).map(function (st) {
-                return '<button class="mc-pick" data-st="' + esc(st) + '">' + esc(st) + '</button>';
+                var lbl = st === 'Done' ? 'Done (Revisi Nota)' : st;
+                return '<button class="mc-pick" data-st="' + esc(st) + '">' + esc(lbl) + '</button>';
               }).join('')) +
               (canDelete ? '<button class="mc-pick mc-pick-bahaya" id="dHapusNota">Hapus garapan ini</button>' : '') +
               (canRestore ? '<button class="mc-pick mc-pick-aktifkan" id="dAktifkanNota">🔄 Aktifkan garapan</button>' : '') +
@@ -2940,12 +2946,16 @@
 
       // Sparepart dimasukkan di bawah Modal Sparepart beserta tombol Tambah Sparepart
       if (o.parts && o.parts.length) {
+        var hasFinalPay = (o.payments || []).some(function (pay) { return pay && pay.paymentType !== 'DP'; });
+        var bisaHapusPart = o.serviceStatus !== 'Done Diambil' &&
+          o.serviceStatus !== 'Cancel Diambil' &&
+          o.serviceStatus !== 'Return Diambil' &&
+          !hasFinalPay;
         html += '<div class="mc-ptable" style="margin-top:-4px;margin-bottom:8px">';
         o.parts.forEach(function (p) {
-          var bisaHapus = !(o.payments && o.payments.length);
           html += '<div class="mc-prow"><span>' + esc(p.partName) +
             '<em>' + esc(p.fundingSource) + '</em></span><b>' + rupiah(p.capitalCost) + '</b>' +
-            (bisaHapus ? '<button type="button" class="mc-x mc-x-sm" data-delpart="' + esc(p.id) + '" aria-label="Hapus ' + esc(p.partName) + '">\u2715</button>' : '') +
+            (bisaHapusPart ? '<button type="button" class="mc-x mc-x-sm" data-delpart="' + esc(p.id) + '" aria-label="Hapus ' + esc(p.partName) + '">\u2715</button>' : '') +
             '</div>';
         });
         html += '</div>';
@@ -3013,8 +3023,7 @@
             : '<span class="mc-badge ok">Aktif</span>') +
           '</div>' +
           '<div class="mc-kv"><span>Terbit</span><b>' + tglJam(wn.issuedAt) + '</b></div>' +
-          '<div class="mc-kv"><span>Garansi</span><b>' + wn.warrantyDays + ' hari &middot; sampai ' +
-            tglJam(wn.warrantyUntil) + '</b></div>' +
+          '<div class="mc-kv"><span>Garansi</span><b>' + (Number(wn.warrantyDays) > 0 ? (wn.warrantyDays + ' hari &middot; sampai ' + tglJam(wn.warrantyUntil)) : 'Non Garansi') + '</b></div>' +
           '<div class="mc-acts" style="margin-top:8px">' +
             '<button class="mc-primary" id="nOpen">Lihat Nota</button>' +
             '<button class="mc-ghost-btn" id="nCopy">Salin Link</button>' +
@@ -3063,9 +3072,10 @@
         html += '<button type="button" class="mc-primary sm mc-next" id="dNextSt" data-st="' + esc(nextWant) + '">' +
           esc(NEXT_LBL[nextWant] || nextWant) + '</button>';
       }
+      var hasMenuItems = (!canRestore && statusOpts && statusOpts.length > 0) || canDelete || canRestore;
       html += '<div class="mc-acts mc-side">' +
         '<button class="mc-ghost-btn mc-save-side" id="dSaveSide">Simpan</button>' +
-        '<div class="mc-drop mc-grow" id="dStatusDrop">' +
+        (hasMenuItems ? ('<div class="mc-drop mc-grow" id="dStatusDrop">' +
           '<button class="mc-ghost-btn" id="dStatusBtn">' + (nextWant && statusOpts.indexOf(nextWant) >= 0 ? 'Status lain' : 'Ubah Status') + ' \u25be</button>' +
           '<div class="mc-dropmenu" id="dStatusMenu">' +
             (canRestore ? '' : (statusOpts || []).map(function (st) {
@@ -3074,7 +3084,7 @@
             (canDelete ? '<button class="mc-pick mc-pick-bahaya" id="dHapusNota">Hapus garapan ini</button>' : '') +
             (canRestore ? '<button class="mc-pick mc-pick-aktifkan" id="dAktifkanNota">🔄 Aktifkan garapan</button>' : '') +
           '</div>' +
-        '</div>' +
+        '</div>') : '') +
       '</div>';
     }
 
@@ -3109,14 +3119,124 @@
   // Ubah status nota. Dipakai oleh dropdown "Ubah Status" dan oleh tombol
   // dari dropdown "Ubah Status", jadi semuanya lewat satu jalur yang sama (satu tempat
   // untuk validasi, pesan sukses, dan penanganan error).
-  function applyStatus(orderId, want) {
-    api('POST', '/api/mascim/services/' + encodeURIComponent(orderId) + '/status',
-      { service_status: want })
+  function applyStatus(orderId, want, extraPayload) {
+    var payload = Object.assign({ service_status: want }, extraPayload || {});
+    return api('POST', '/api/mascim/services/' + encodeURIComponent(orderId) + '/status', payload)
       .then(function () {
         loadDetail(orderId); reload();
         toast('Status: ' + want);
       })
-      .catch(function (er) { alertErr(er.message); });
+      .catch(function (er) { alertErr(er.message); throw er; });
+  }
+
+  function openRevisionDoneSheet(o) {
+    if (!o) return;
+    var chips = [
+      'Salah nominal biaya',
+      'Revisi sparepart / modal',
+      'Salah metode bayar',
+      'Salah masa garansi',
+      'Salah catatan penanganan',
+      'Salah input data'
+    ];
+    var chipHtml = chips.map(function (c) {
+      return '<button type="button" class="mc-reason-chip" data-revchip="' + esc(c) + '">' + esc(c) + '</button>';
+    }).join('');
+
+    sheetOrWarn('Kembalikan ke Done (Revisi Nota)',
+      '<div class="mc-pin-dialog">' +
+        '<p class="mc-hint">Status nota akan dikembalikan dari <b>Done Diambil</b> ke <b>Done</b> agar nota bisa direvisi. Pencatatan pelunasan akhir (Cashflow Alima &amp; Dana Bank) akan dibatalkan otomatis sampai nota diselesaikan ulang.</p>' +
+        '<div>' +
+          '<span class="mc-lbl">Pilih cepat alasan (opsional):</span>' +
+          '<div class="mc-reason-chips" id="dRevChips">' + chipHtml + '</div>' +
+        '</div>' +
+        '<label class="mc-field">' +
+          '<span class="mc-lbl">Alasan Revisi Nota *</span>' +
+          '<textarea class="mc-inp" id="dRevReason" rows="2" placeholder="Tulis alasan revisi nota (wajib diisi)..."></textarea>' +
+        '</label>' +
+        '<label class="mc-field">' +
+          '<span class="mc-lbl">PIN Owner (4 Digit) *</span>' +
+          '<input class="mc-inp mc-pin-inp" id="dRevPin" type="password" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="\u2022\u2022\u2022\u2022">' +
+        '</label>' +
+        '<p class="mc-warn" id="dRevErr" style="display:none;margin:0;"></p>' +
+      '</div>',
+      function (body) {
+        var reasonInp = $('#dRevReason', body);
+        var pinInp = $('#dRevPin', body);
+        var errBox = $('#dRevErr', body);
+        var chipBtns = $$('[data-revchip]', body);
+
+        function showErr(msg) {
+          if (!errBox) { alertErr(msg); return; }
+          errBox.textContent = msg;
+          errBox.style.display = 'block';
+        }
+        function clearErr() {
+          if (errBox) { errBox.style.display = 'none'; errBox.textContent = ''; }
+        }
+
+        chipBtns.forEach(function (ch) {
+          ch.addEventListener('click', function () {
+            clearErr();
+            var label = ch.getAttribute('data-revchip') || '';
+            var cur = reasonInp ? reasonInp.value.trim() : '';
+            var wasOn = ch.classList.contains('on');
+            chipBtns.forEach(function (x) { x.classList.remove('on'); });
+            if (!wasOn) {
+              ch.classList.add('on');
+              if (reasonInp) {
+                if (!cur || chips.indexOf(cur) >= 0) {
+                  reasonInp.value = label;
+                } else if (cur.toLowerCase().indexOf(label.toLowerCase()) < 0) {
+                  reasonInp.value = label + ' — ' + cur;
+                }
+              }
+            } else if (reasonInp && cur === label) {
+              reasonInp.value = '';
+            }
+          });
+        });
+
+        if (reasonInp) reasonInp.addEventListener('input', clearErr);
+        if (pinInp) pinInp.addEventListener('input', function () {
+          pinInp.value = String(pinInp.value || '').replace(/\D/g, '').slice(0, 4);
+          clearErr();
+        });
+
+        var b = document.createElement('button');
+        b.className = 'mc-primary';
+        b.style.marginTop = '8px';
+        b.textContent = 'Kembalikan ke Done & Revisi';
+        b.addEventListener('click', function () {
+          if (b.disabled) return;
+          var reason = reasonInp ? reasonInp.value.trim() : '';
+          var pin = pinInp ? String(pinInp.value || '').trim() : '';
+          if (!reason) {
+            showErr('Alasan revisi nota wajib diisi.');
+            if (reasonInp) reasonInp.focus();
+            return;
+          }
+          if (!/^\d{4}$/.test(pin) || pin !== '1234') {
+            showErr('PIN Owner salah. Masukkan 4 digit PIN Owner yang benar.');
+            if (pinInp) { pinInp.value = ''; pinInp.focus(); }
+            return;
+          }
+          clearErr();
+          b.disabled = true;
+          b.textContent = 'Memproses...';
+          applyStatus(o.id, 'Done', { reason: reason, owner_pin: pin })
+            .then(function () {
+              tutupSheet();
+              toast('Dikembalikan ke Done — silakan revisi nota');
+            })
+            .catch(function (er) {
+              b.disabled = false;
+              b.textContent = 'Kembalikan ke Done & Revisi';
+              showErr((er && er.message) || 'Gagal mengembalikan status nota.');
+            });
+        });
+        body.appendChild(b);
+      });
   }
 
   /* Kepala sticky tetap utuh dan stabil, tidak lagi berganti kelas saat digulir
@@ -3493,8 +3613,14 @@
     if (nextSt) nextSt.addEventListener('click', function () { pilihStatus(nextSt.dataset.st); });
 
     function pilihStatus(want) {
+      if (!o) return;
       if (!statusMenu) statusMenu = { style: {} };
       statusMenu.style.display = '';
+      if (want === 'Done' && o.serviceStatus === 'Done Diambil') {
+        statusMenu.style.display = 'none';
+        openRevisionDoneSheet(o);
+        return;
+      }
       // Menutup nota jadi "Done Diambil" tidak langsung mengubah status:
       // garansi dan metode pembayaran harus dipilih dulu lewat sheet, dan
       // tombol submit di sheet itulah yang benar-benar menutup nota. Jadi
@@ -3559,14 +3685,16 @@
     // nota terbit lebih awal.
     var issueBtn = $('#nIssue');
     if (issueBtn) issueBtn.addEventListener('click', function () {
-      if (issueBtn.disabled) return;
+      if (!M.current || issueBtn.disabled) return;
       issueBtn.disabled = true;
-      api('POST', '/api/mascim/services/' + encodeURIComponent(M.current.id) + '/issue-note')
+      var curId = M.current.id;
+      var curWar = M.current.warranty;
+      api('POST', '/api/mascim/services/' + encodeURIComponent(curId) + '/issue-note', { warranty: curWar })
         .then(function (r) {
-          loadDetail(M.current.id);
+          loadDetail(curId);
           toast(r.reused
             ? 'Nota #' + r.note.numberLabel + ' sudah ada — link sama, tidak dibuat baru'
-            : 'Nota #' + r.note.numberLabel + ' terbit \u00b7 garansi ' + r.note.warrantyDays + ' hari');
+            : 'Nota #' + r.note.numberLabel + ' terbit \u00b7 ' + (Number(r.note.warrantyDays) > 0 ? ('garansi ' + r.note.warrantyDays + ' hari') : 'Non Garansi'));
           setTimeout(function () { openNoteSheet(r.note); }, 250);
         })
         .catch(function (e) {
@@ -3577,10 +3705,12 @@
 
     var noteOpen = $('#nOpen');
     if (noteOpen) noteOpen.addEventListener('click', function () {
+      if (!M.current) return;
       openNoteSheet(M.current.warrantyNote);
     });
     var noteCopy = $('#nCopy');
     if (noteCopy) noteCopy.addEventListener('click', function () {
+      if (!M.current) return;
       var wn = M.current.warrantyNote;
       if (!wn) return;
       if (wn.revoked) { toast('Link sudah dicabut, tidak bisa disalin'); return; }
@@ -3591,32 +3721,25 @@
     });
     var noteWa = $('#nWa');
     if (noteWa) noteWa.addEventListener('click', function () {
+      if (!M.current) return;
       bagikanWhatsapp(M.current.warrantyNote);
     });
     var notePrint = $('#nPrint');
     if (notePrint) notePrint.addEventListener('click', function () {
+      if (!M.current) return;
       cetakNota(M.current.warrantyNote);
     });
     var noteRevoke = $('#nRevoke');
     if (noteRevoke) noteRevoke.addEventListener('click', function () {
+      if (!M.current) return;
       konfirmasiCabutNota(M.current.warrantyNote);
     });
 
     var partBtn = $('#dAddPart');
     if (partBtn) partBtn.addEventListener('click', function () { openPartSheet(); });
 
-    var sScr = screen();
-    if (sScr) sScr.addEventListener('click', function (e) {
-      var d = e.target.closest('[data-delpart]');
-      if (!d) return;
-      var nm = (d.getAttribute('aria-label') || '').replace(/^Hapus /, '');
-      if (!window.confirm('Hapus sparepart "' + nm + '" dari nota ini?\nModal part dikembalikan ke Dana Bank.')) return;
-      api('DELETE', '/api/mascim/parts/' + encodeURIComponent(d.dataset.delpart))
-        .then(function () { toast('Sparepart dihapus'); loadDetail(M.current.id); reload(); })
-        .catch(function (er) { alertErr(er.message); });
-    });
-
-    // Tombol Hapus dihapus di semua status.
+    // Hapus sparepart ditangani terpusat di bindGlobal() agar listener
+    // tidak pernah menumpuk setiap layar detail digambar ulang.
   }
 
   // Menutup sheet dengan aman. Semua aksi Simpan memanggil ini; kalau w.App
@@ -3686,8 +3809,9 @@
 
     h += '<div class="mc-sec">Biaya &amp; Garansi</div>' +
       '<div class="mc-money big"><div><span>Total Biaya</span><b>' + rupiah(wn.totalCost) + '</b></div></div>' +
-      kv('Masa Garansi', wn.warrantyDays + ' hari · berlaku sampai ' +
-        tglJam(wn.warrantyUntil)) +
+      kv('Masa Garansi', Number(wn.warrantyDays) > 0
+        ? (wn.warrantyDays + ' hari · berlaku sampai ' + tglJam(wn.warrantyUntil))
+        : 'Non Garansi') +
       kv('Tanggal Pengambilan', wn.takenAt ? tglJam(wn.takenAt) : 'Belum diambil');
 
     h += '</div>';
@@ -3911,7 +4035,7 @@
       L.push('_Tautan nota belum tersedia._');
     }
     L.push('');
-    L.push('⏳ *Masa Berlaku Tautan dan Garansi:* ' + (wn.warrantyDays || 60) + ' × 24 jam (' + (wn.warrantyDays || 60) + ' hari) sejak diterbitkan.');
+    L.push('⏳ *Masa Berlaku Tautan dan Garansi:* ' + (Number(wn.warrantyDays) > 0 ? (wn.warrantyDays + ' × 24 jam (' + wn.warrantyDays + ' hari) sejak diterbitkan.') : 'Tanpa masa garansi (Non Garansi).'));
     L.push('');
     L.push('');
     L.push('⭐️ *BANTU KAMI MENJADI LEBIH BAIK*');
@@ -4021,8 +4145,9 @@
           '<div class="mc-print-no">NOTA #<b>' + esc(wn.numberLabel) + '</b></div>' +
         '</div>' +
         noteHtml(wn) +
-        '<p class="mc-print-foot">Nota ini bersifat baca saja dan berlaku ' +
-        wn.warrantyDays + ' hari sejak tanggal terbit.</p>' +
+        '<p class="mc-print-foot">' + (Number(wn.warrantyDays) > 0
+          ? ('Nota ini bersifat baca saja dan berlaku ' + wn.warrantyDays + ' hari sejak tanggal terbit.')
+          : 'Nota ini bersifat baca saja (Non Garansi).') + '</p>' +
       '</div>';
     // Beri jeda supaya browser sempat menghitung ulang tampilan sebelum
     // membuka dialog cetak.
@@ -4639,8 +4764,10 @@
   */
   function openPaySheet() {
     var o = M.current;
+    if (!o) return;
     var sisa = o.remaining;
     var dp = o.paid === 0 && sisa > 0;
+    var sheetNonce = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
 
     sheetOrWarn('Catat Pembayaran',
       '<p class="mc-hint">Sisa tagihan: <b class="' + (sisa > 0 ? 'neg' : 'pos') + '">' + rupiah(sisa) + '</b></p>' +
@@ -4659,13 +4786,13 @@
       '<p class="mc-hint sm">Garansi &amp; metode pembayaran diminta setelah lunas, satu langkah lagi.</p>' +
       (sisa > 0 ? '' : '<p class="mc-warn">Nota ini sudah lunas. Pembayaran lagi hanya untuk refund atau koreksi.</p>'),
       function (body) {
-        var payInp = $('#payAmt');
+        var payInp = $('#payAmt', body);
         if (payInp) setupSmartCalcInput(payInp, 'Nominal Pembayaran');
 
         // Tombol Lunasi: isi nominal dengan sisa tagihan, satu ketukan.
-        var fullBtn = $('#payFull');
+        var fullBtn = $('#payFull', body);
         if (fullBtn) fullBtn.addEventListener('click', function () {
-          var amtInp = $('#payAmt');
+          var amtInp = $('#payAmt', body);
           if (amtInp) amtInp.value = sisa;
         });
 
@@ -4674,25 +4801,30 @@
         b.style.marginTop = '12px';
         b.textContent = 'Simpan Pembayaran';
         b.addEventListener('click', function () {
-          var amt = smartVal($('#payAmt').value);
+          if (b.disabled) return;
+          var amt = smartVal(payInp ? payInp.value : '');
           if (amt <= 0) { alertErr('Nominal harus lebih dari 0'); return; }
-          var isDp = dp && $('#payDp') && $('#payDp').checked;
-          var note = ($('#payNote').value || '').trim();
+          var dpChk = $('#payDp', body);
+          var noteInp = $('#payNote', body);
+          var isDp = dp && dpChk && dpChk.checked;
+          var note = (noteInp && noteInp.value ? noteInp.value : '').trim();
+          var orderId = o.id;
+          b.disabled = true;
           tutupSheet();
-          api('POST', '/api/mascim/services/' + encodeURIComponent(M.current.id) + '/payments', {
+          api('POST', '/api/mascim/services/' + encodeURIComponent(orderId) + '/payments', {
             amount: amt,
             payment_type: isDp ? 'DP' : 'Pelunasan',
             note: note,
             // allow_overpay hanya bila nota sudah lunas & nominal sengaja lebih
             allow_overpay: sisa === 0 ? true : undefined,
-            idem_key: 'pay-' + M.current.id + '-' + amt + '-' + (isDp ? 'dp' : 'pel'),
+            idem_key: 'pay-' + orderId + '-' + sheetNonce,
           })
             .then(function () {
               // Pelunasan penuh tidak lagi menutup nota dengan sendirinya. Nota
               // sekarang menunggu konfirmasi garansi & metode pembayaran —
               // tombol utama berubah jadi "Konfirmasi Garansi & Metode".
               toast('Pembayaran tersimpan');
-              loadDetail(M.current.id);
+              loadDetail(orderId);
               reload();
             })
             .catch(function (e) { alertErr(e.message); });
@@ -4712,6 +4844,7 @@
   */
   function openConfirmSheet() {
     var o = M.current;
+    if (!o) return;
 
     // Isi ulang dari pembayaran terakhir, lalu dari konfirmasi sebelumnya.
     // Dengan begitu registroan tidak perlu memilih ulang setiap kali.
@@ -4999,20 +5132,30 @@
         '<label class="mc-field"><span class="mc-lbl">Keterangan *</span>' +
         '<input class="mc-inp" id="exDesc" placeholder="Contoh: Bensin antar / Beli konsumsi"></label>' +
         '<label class="mc-field"><span class="mc-lbl">Nominal (Rp) *</span>' +
-        '<input class="mc-inp" id="exAmt" inputmode="numeric" placeholder="0"></label>' +
+        '<div class="mc-calc-field">' +
+          '<input class="mc-inp" id="exAmt" inputmode="text" placeholder="0">' +
+          '<button type="button" class="mc-btn-calc" data-target="exAmt" title="Buka Kalkulator Cerdas">🧮</button>' +
+        '</div>' +
+        '</label>' +
         '<label class="mc-field"><span class="mc-lbl">Tanggal</span>' +
         '<input class="mc-inp" id="exDate" type="date" value="' + hariIni() + '"></label>',
         function (body) {
+          var amtInp = $('#exAmt', body);
+          if (amtInp) setupSmartCalcInput(amtInp, 'Nominal Out / Bon');
           var b = document.createElement('button');
           b.className = 'mc-primary';
           b.style.marginTop = '12px';
           b.textContent = 'Simpan';
           b.addEventListener('click', function () {
-            var desc = ($('#exDesc').value || '').trim();
-            var amt = parseInt(String($('#exAmt').value).replace(/\D/g, ''), 10) || 0;
+            if (b.disabled) return;
+            var descInp = $('#exDesc', body);
+            var dateInp = $('#exDate', body);
+            var desc = (descInp && descInp.value ? descInp.value : '').trim();
+            var amt = smartVal(amtInp ? amtInp.value : '');
             if (!desc) { alertErr('Keterangan wajib diisi'); return; }
             if (amt <= 0) { alertErr('Nominal harus lebih dari 0'); return; }
-            var date = $('#exDate').value || hariIni();
+            var date = (dateInp && dateInp.value) || hariIni();
+            b.disabled = true;
             tutupSheet();
             api('POST', '/api/mascim/cashflow', {
               entry_type: 'Out / Bon', description: desc,
@@ -5280,6 +5423,41 @@
       if ((t = e.target.closest('[data-open]'))) {
         M.view = 'detail';
         loadDetail(t.dataset.open);
+        return;
+      }
+      // hapus sparepart (terpusat di bindGlobal + kunci anti-double-delete + konfirmasi in-app)
+      if ((t = e.target.closest('[data-delpart]'))) {
+        var partId = t.dataset.delpart;
+        if (!partId || deletingPartMap[partId]) return;
+        var nm = (t.getAttribute('aria-label') || '').replace(/^Hapus /, '') || 'sparepart ini';
+        var orderId = (M.current && M.current.id) || M.id;
+        sheetOrWarn('Hapus Sparepart',
+          '<p class="mc-hint">Hapus sparepart <b>' + esc(nm) + '</b> dari nota ini?<br>' +
+          'Modal part akan dikembalikan ke Dana Bank (1x pencatatan).</p>',
+          function (body) {
+            var b = document.createElement('button');
+            b.className = 'mc-primary danger';
+            b.style.marginTop = '12px';
+            b.textContent = 'Ya, Hapus Sparepart';
+            b.addEventListener('click', function () {
+              if (deletingPartMap[partId]) return;
+              deletingPartMap[partId] = true;
+              b.disabled = true;
+              tutupSheet();
+              api('DELETE', '/api/mascim/parts/' + encodeURIComponent(partId))
+                .then(function () {
+                  delete deletingPartMap[partId];
+                  toast('Sparepart dihapus');
+                  if (orderId) loadDetail(orderId);
+                  reload();
+                })
+                .catch(function (er) {
+                  delete deletingPartMap[partId];
+                  alertErr(errMsg(er) || (er && er.message) || 'Gagal menghapus sparepart');
+                });
+            });
+            body.appendChild(b);
+          });
         return;
       }
       // filter daftar

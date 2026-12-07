@@ -187,18 +187,25 @@
     if (!remoteM) return localM;
     if (!localM) return remoteM;
 
-    // Kumpulkan deletedOrderIds dari kedua belah pihak
-    var deletedMap = {};
-    (localM.deletedOrderIds || []).concat(remoteM.deletedOrderIds || []).forEach(function (did) {
-      if (did) deletedMap[did] = true;
-    });
+    // Kumpulkan ID terhapus dari kedua belah pihak agar tidak bangkit kembali saat sync
+    function collectMap(a, b) {
+      var m = {};
+      (a || []).concat(b || []).forEach(function (id) { if (id) m[id] = true; });
+      return m;
+    }
+    var deletedMap = collectMap(localM.deletedOrderIds, remoteM.deletedOrderIds);
+    var delPartMap = collectMap(localM.deletedPartIds, remoteM.deletedPartIds);
+    var delPayMap = collectMap(localM.deletedPaymentIds, remoteM.deletedPaymentIds);
+    var delBankMap = collectMap(localM.deletedBankIds, remoteM.deletedBankIds);
+    var delCfMap = collectMap(localM.deletedCashflowIds, remoteM.deletedCashflowIds);
 
-    function mergeById(localArr, remoteArr, timeProp, checkOrder) {
+    function mergeById(localArr, remoteArr, timeProp, checkOrder, itemDelMap) {
       var map = {};
       var res = [];
       (remoteArr || []).forEach(function (r) {
         if (!r || !r.id) return;
         if (deletedMap[r.id] || (checkOrder && deletedMap[r.orderId])) return;
+        if (itemDelMap && itemDelMap[r.id]) return;
         var copy = Object.assign({}, r);
         map[r.id] = copy;
         res.push(copy);
@@ -206,6 +213,7 @@
       (localArr || []).forEach(function (l) {
         if (!l || !l.id) return;
         if (deletedMap[l.id] || (checkOrder && deletedMap[l.orderId])) return;
+        if (itemDelMap && itemDelMap[l.id]) return;
         var match = map[l.id];
         if (!match) {
           var copyL = Object.assign({}, l);
@@ -222,10 +230,27 @@
     }
 
     var mergedOrders = mergeById(localM.orders, remoteM.orders, 'updatedAt', false);
-    var mergedParts = mergeById(localM.parts, remoteM.parts, 'createdAt', true);
-    var mergedPayments = mergeById(localM.payments, remoteM.payments, 'createdAt', true);
-    var mergedCashflow = mergeById(localM.cashflow, remoteM.cashflow, 'createdAt', true);
-    var mergedBank = mergeById(localM.bank, remoteM.bank, 'createdAt', true);
+    var mergedParts = mergeById(localM.parts, remoteM.parts, 'createdAt', true, delPartMap);
+    var mergedPayments = mergeById(localM.payments, remoteM.payments, 'createdAt', true, delPayMap);
+    var mergedCashflow = mergeById(localM.cashflow, remoteM.cashflow, 'createdAt', true, delCfMap);
+    var mergedBank = mergeById(localM.bank, remoteM.bank, 'createdAt', true, delBankMap);
+
+    // Gabungkan pool deletedOrders untuk nota yang masuk arsip sementara
+    var delOrdMap = {};
+    var activeOrderMap = {};
+    mergedOrders.forEach(function (o) { if (o && o.id) activeOrderMap[o.id] = true; });
+    var mergedDeletedOrders = [];
+    (remoteM.deletedOrders || []).concat(localM.deletedOrders || []).forEach(function (d) {
+      if (!d || !d.id || activeOrderMap[d.id]) return;
+      if (!delOrdMap[d.id]) {
+        delOrdMap[d.id] = Object.assign({}, d);
+        mergedDeletedOrders.push(delOrdMap[d.id]);
+      } else {
+        var dTime = d.deletedAt || d.updatedAt || '';
+        var mTime = delOrdMap[d.id].deletedAt || delOrdMap[d.id].updatedAt || '';
+        if (dTime >= mTime) Object.assign(delOrdMap[d.id], d);
+      }
+    });
 
     if (mergedOrders.length === 0) {
       mergedParts = [];
@@ -233,12 +258,10 @@
       mergedCashflow = [];
       mergedBank = [];
     } else {
-      var validOrderMap = {};
-      mergedOrders.forEach(function (o) { validOrderMap[o.id] = true; });
-      mergedCashflow = mergedCashflow.filter(function (c) { return !c.orderId || validOrderMap[c.orderId]; });
-      mergedParts = mergedParts.filter(function (p) { return validOrderMap[p.orderId]; });
-      mergedPayments = mergedPayments.filter(function (p) { return validOrderMap[p.orderId]; });
-      mergedBank = mergedBank.filter(function (b) { return validOrderMap[b.orderId]; });
+      mergedCashflow = mergedCashflow.filter(function (c) { return !c.orderId || activeOrderMap[c.orderId]; });
+      mergedParts = mergedParts.filter(function (p) { return activeOrderMap[p.orderId]; });
+      mergedPayments = mergedPayments.filter(function (p) { return activeOrderMap[p.orderId]; });
+      mergedBank = mergedBank.filter(function (b) { return activeOrderMap[b.orderId]; });
     }
 
     var noteCounter = Math.max(
@@ -255,7 +278,12 @@
       version: 1,
       settings: Object.assign({}, remoteM.settings, localM.settings, { noteCounter: noteCounter, bankFundInitial: bankInit, seeded: true }),
       deletedOrderIds: Object.keys(deletedMap),
+      deletedPartIds: Object.keys(delPartMap),
+      deletedPaymentIds: Object.keys(delPayMap),
+      deletedBankIds: Object.keys(delBankMap),
+      deletedCashflowIds: Object.keys(delCfMap),
       orders: mergedOrders,
+      deletedOrders: mergedDeletedOrders,
       parts: mergedParts,
       payments: mergedPayments,
       cashflow: mergedCashflow,
