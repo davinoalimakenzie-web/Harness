@@ -417,13 +417,14 @@
       var rowCls = 'wf-att-row ' + (st !== 'none' ? 'wf-row-' + st : '') + (isSelected ? ' wf-row-selected' : '');
 
       var timeCell = '';
+      var lateCell = '<span class="wf-time-dash muted">-</span>';
       if (st === 'libur') {
         timeCell = '<span class="wf-time-dash">-</span>';
       } else if (st === 'terlambat') {
         var h = Math.floor(lateM / 60);
         var m = lateM % 60;
-        var infoText = '<span class="wf-late-info">+' + (h > 0 ? h + 'j ' : '') + m + 'm</span>';
-        timeCell = '<div class="wf-time-edit-wrap"><input type="time" class="wf-time-input" value="' + tm + '" data-time-dt="' + dateKey + '">' + infoText + '</div>';
+        timeCell = '<div class="wf-time-edit-wrap"><input type="time" class="wf-time-input" value="' + tm + '" data-time-dt="' + dateKey + '"></div>';
+        lateCell = '<span class="wf-late-info">+' + (h > 0 ? h + 'j ' : '') + m + 'm</span>';
       } else if (st === 'masuk') {
         timeCell = '<span class="wf-time-txt">09:00</span>';
       } else {
@@ -445,6 +446,7 @@
         '<td class="wf-col-date"><span class="wf-date-num">' + d + '</span> <span class="wf-date-day ' + (isSunday ? 'wf-sunday ' : '') + (isFriday ? 'wf-friday' : '') + '">' + dayName + '</span></td>' +
         '<td class="wf-col-status">' + chip + '</td>' +
         '<td class="wf-col-time">' + timeCell + '</td>' +
+        '<td class="wf-col-late">' + lateCell + '</td>' +
       '</tr>';
     }
 
