@@ -253,12 +253,17 @@
     return {
       version: 1,
       settings: { bankFundInitial: 0, noteCounter: 0 },
-      orders: [],        // nota servis (soft delete lewat deletedAt)
-      deletedOrders: [], // pool sementara nota terhapus
-      parts: [],         // { id, orderId, partName, capitalCost, fundingSource, createdAt }
-      payments: [],      // { id, orderId, amount, paymentType, paidAt, note, warranty, paymentMethod, createdAt, idemKey }
-      cashflow: [],      // { id, orderId, entryType, description, moneyIn, moneyOut, entryDate, createdAt, reversedAt }
-      bank: []           // { id, orderId, description, moneyIn, moneyOut, entryDate, createdAt, reversedAt }
+      orders: [],             // nota servis (soft delete lewat deletedAt)
+      deletedOrders: [],      // pool sementara nota terhapus
+      deletedOrderIds: [],    // tombstone id nota terhapus
+      deletedPartIds: [],     // tombstone id part terhapus (anti-resurrection sync)
+      deletedPaymentIds: [],  // tombstone id pembayaran terhapus/dibatalkan
+      deletedBankIds: [],     // tombstone id mutasi dana bank terhapus
+      deletedCashflowIds: [], // tombstone id mutasi cashflow terhapus
+      parts: [],              // { id, orderId, partName, capitalCost, fundingSource, createdAt }
+      payments: [],           // { id, orderId, amount, paymentType, paidAt, note, warranty, paymentMethod, createdAt, idemKey }
+      cashflow: [],           // { id, orderId, entryType, description, moneyIn, moneyOut, entryDate, createdAt, reversedAt }
+      bank: []                // { id, orderId, description, moneyIn, moneyOut, entryDate, createdAt, reversedAt }
     };
   }
 
@@ -523,6 +528,11 @@
     if (!cache || typeof cache !== 'object') cache = blank();
     if (!Array.isArray(cache.orders)) cache.orders = [];
     if (!Array.isArray(cache.deletedOrders)) cache.deletedOrders = [];
+    if (!Array.isArray(cache.deletedOrderIds)) cache.deletedOrderIds = [];
+    if (!Array.isArray(cache.deletedPartIds)) cache.deletedPartIds = [];
+    if (!Array.isArray(cache.deletedPaymentIds)) cache.deletedPaymentIds = [];
+    if (!Array.isArray(cache.deletedBankIds)) cache.deletedBankIds = [];
+    if (!Array.isArray(cache.deletedCashflowIds)) cache.deletedCashflowIds = [];
     if (!Array.isArray(cache.parts)) cache.parts = [];
     if (!Array.isArray(cache.payments)) cache.payments = [];
     if (!Array.isArray(cache.cashflow)) cache.cashflow = [];
@@ -533,7 +543,8 @@
     var m0 = recoverLostOrders();
     var m1 = migrate();
     var m2 = sanitizeDangling();
-    if (mP || m0 || m1 || m2) save();
+    var m3 = sanitizeBankAnomalies();
+    if (mP || m0 || m1 || m2 || m3) save();
     return cache;
   }
 
@@ -747,10 +758,31 @@
     return changed;
   }
 
+  function isPartCancelEntry(b) {
+    if (!b) return false;
+    if (b.isPartCancel) return true;
+    var id = String(b.id || '');
+    if (id.indexOf('bf-batal-part-') === 0) return true;
+    var desc = String(b.description || '');
+    return desc.indexOf('Batal ') === 0;
+  }
+
+  function recordDeletedId(arrName, id) {
+    if (!cache || !id) return;
+    if (!Array.isArray(cache[arrName])) cache[arrName] = [];
+    if (cache[arrName].indexOf(id) === -1) cache[arrName].push(id);
+  }
+
   function reloadCache(newData) {
     if (newData && typeof newData === 'object') {
       cache = newData;
       if (!Array.isArray(cache.orders)) cache.orders = [];
+      if (!Array.isArray(cache.deletedOrders)) cache.deletedOrders = [];
+      if (!Array.isArray(cache.deletedOrderIds)) cache.deletedOrderIds = [];
+      if (!Array.isArray(cache.deletedPartIds)) cache.deletedPartIds = [];
+      if (!Array.isArray(cache.deletedPaymentIds)) cache.deletedPaymentIds = [];
+      if (!Array.isArray(cache.deletedBankIds)) cache.deletedBankIds = [];
+      if (!Array.isArray(cache.deletedCashflowIds)) cache.deletedCashflowIds = [];
       if (!Array.isArray(cache.parts)) cache.parts = [];
       if (!Array.isArray(cache.payments)) cache.payments = [];
       if (!Array.isArray(cache.cashflow)) cache.cashflow = [];
@@ -759,6 +791,7 @@
       purgeLegacyOrders();
       recoverLostOrders();
       sanitizeDangling();
+      sanitizeBankAnomalies();
       save();
     } else {
       cache = null;
@@ -769,31 +802,148 @@
 
   /*
      Pembersihan data cashflow / sparepart / mutasi yang menggantung
-     hanya jika nota terkait memang dihapus (ada di deletedOrderIds atau deletedAt).
+     hanya jika nota terkait memang dihapus (ada di deletedOrderIds atau deletedAt)
+     atau jika item tercatat pada tombstone terhapus.
   */
   function sanitizeDangling() {
     var changed = false;
     var deletedMap = {};
     (cache.deletedOrderIds || []).forEach(function (did) { if (did) deletedMap[did] = true; });
-    (cache.orders || []).forEach(function (o) { if (o.deletedAt) deletedMap[o.id] = true; });
+    (cache.orders || []).forEach(function (o) { if (o && o.deletedAt) deletedMap[o.id] = true; });
+
+    var delPartMap = {};
+    (cache.deletedPartIds || []).forEach(function (id) { if (id) delPartMap[id] = true; });
+    var delPayMap = {};
+    (cache.deletedPaymentIds || []).forEach(function (id) { if (id) delPayMap[id] = true; });
+    var delBankMap = {};
+    (cache.deletedBankIds || []).forEach(function (id) { if (id) delBankMap[id] = true; });
+    var delCfMap = {};
+    (cache.deletedCashflowIds || []).forEach(function (id) { if (id) delCfMap[id] = true; });
 
     var prevCfLen = (cache.cashflow || []).length;
     cache.cashflow = (cache.cashflow || []).filter(function (c) {
-      return !c.orderId || !deletedMap[c.orderId];
+      return c && (!c.orderId || !deletedMap[c.orderId]) && (!c.id || !delCfMap[c.id]);
     });
     if (cache.cashflow.length !== prevCfLen) changed = true;
 
     var prevPartsLen = (cache.parts || []).length;
-    cache.parts = (cache.parts || []).filter(function (p) { return !deletedMap[p.orderId]; });
+    cache.parts = (cache.parts || []).filter(function (p) {
+      return p && !deletedMap[p.orderId] && (!p.id || !delPartMap[p.id]);
+    });
     if (cache.parts.length !== prevPartsLen) changed = true;
 
     var prevPayLen = (cache.payments || []).length;
-    cache.payments = (cache.payments || []).filter(function (p) { return !deletedMap[p.orderId]; });
+    cache.payments = (cache.payments || []).filter(function (p) {
+      return p && !deletedMap[p.orderId] && (!p.id || !delPayMap[p.id]);
+    });
     if (cache.payments.length !== prevPayLen) changed = true;
 
     var prevBankLen = (cache.bank || []).length;
-    cache.bank = (cache.bank || []).filter(function (b) { return !b.orderId || !deletedMap[b.orderId]; });
+    cache.bank = (cache.bank || []).filter(function (b) {
+      return b && (!b.orderId || !deletedMap[b.orderId]) && (!b.id || !delBankMap[b.id]);
+    });
     if (cache.bank.length !== prevBankLen) changed = true;
+
+    return changed;
+  }
+
+  /*
+     Bersihkan anomali pengembalian Dana Bank ganda pada pembatalan part:
+     - Hapus duplikat ID mutasi bank.
+     - Untuk tiap nota, total entri "Batal <part>" tidak boleh melebihi selisih
+       (totalOut bank - total modal part aktif). Kelebihannya dibersihkan dari
+       cache.bank maupun w.NavaBank agar saldo Dana Bank kembali akurat.
+     - Tandai entri "Batal <part>" yang sah dengan isPartCancel = true supaya
+       tidak mengurangi hitungan pelunasan part aktif di sumBankReturned/settleBankOnTaken.
+  */
+  function sanitizeBankAnomalies() {
+    if (!cache || !Array.isArray(cache.bank)) return false;
+    var changed = false;
+
+    // 1. Deduplikasi ID mutasi bank & cashflow
+    var seenBankIds = {};
+    var dedupBank = [];
+    cache.bank.forEach(function (b) {
+      if (!b) { changed = true; return; }
+      if (b.id) {
+        if (seenBankIds[b.id]) { changed = true; return; }
+        seenBankIds[b.id] = true;
+      }
+      dedupBank.push(b);
+    });
+    cache.bank = dedupBank;
+
+    // 2. Per-order audit untuk "Batal <part>" yang ganda / tidak sinkron dengan parts aktif
+    var activeCostByOrder = {};
+    (cache.parts || []).forEach(function (p) {
+      if (!p || !p.orderId) return;
+      if (p.fundingSource === FUNDING_PART) {
+        activeCostByOrder[p.orderId] = (activeCostByOrder[p.orderId] || 0) + (Number(p.capitalCost) || 0);
+      }
+    });
+
+    var bankByOrder = {};
+    cache.bank.forEach(function (b) {
+      if (!b || !b.orderId || b.reversedAt) return;
+      bankByOrder[b.orderId] = bankByOrder[b.orderId] || [];
+      bankByOrder[b.orderId].push(b);
+    });
+
+    var toRemoveBankIds = {};
+    Object.keys(bankByOrder).forEach(function (oid) {
+      var list = bankByOrder[oid];
+      var totalOut = 0;
+      var cancelEntries = [];
+      list.forEach(function (b) {
+        if (b.moneyOut > 0) totalOut += (Number(b.moneyOut) || 0);
+        if (b.moneyIn > 0 && isPartCancelEntry(b)) {
+          if (!b.isPartCancel) {
+            b.isPartCancel = true;
+            changed = true;
+          }
+          cancelEntries.push(b);
+        }
+      });
+      if (!cancelEntries.length) return;
+
+      var activeCost = activeCostByOrder[oid] || 0;
+      var maxCancelAllowed = Math.max(0, totalOut - activeCost);
+      var cancelSum = cancelEntries.reduce(function (s, b) { return s + (Number(b.moneyIn) || 0); }, 0);
+
+      if (cancelSum > maxCancelAllowed) {
+        // Buang entri pembatalan berlebih dari yang terbaru
+        var excess = cancelSum - maxCancelAllowed;
+        cancelEntries.sort(function (a, b) {
+          var aCan = String((a && a.id) || '').indexOf('bf-batal-part-') === 0 ? 1 : 0;
+          var bCan = String((b && b.id) || '').indexOf('bf-batal-part-') === 0 ? 1 : 0;
+          if (aCan !== bCan) return aCan - bCan;
+          var ta = String(a.createdAt || a.entryDate || '');
+          var tb = String(b.createdAt || b.entryDate || '');
+          return tb.localeCompare(ta);
+        });
+        for (var i = 0; i < cancelEntries.length && excess > 0; i++) {
+          var ce = cancelEntries[i];
+          var val = Number(ce.moneyIn) || 0;
+          if (val <= 0) continue;
+          toRemoveBankIds[ce.id] = true;
+          excess -= val;
+          changed = true;
+        }
+      }
+    });
+
+    var removeKeys = Object.keys(toRemoveBankIds);
+    if (removeKeys.length) {
+      cache.bank = cache.bank.filter(function (b) { return !b || !toRemoveBankIds[b.id]; });
+      removeKeys.forEach(function (bid) {
+        recordDeletedId('deletedBankIds', bid);
+        try {
+          if (w.NavaBank && typeof w.NavaBank.remove === 'function') {
+            w.NavaBank.remove(bid);
+          }
+        } catch (eNb) {}
+      });
+    }
 
     return changed;
   }
@@ -899,6 +1049,8 @@
   }
 
   function computeWith(o, parts, pays) {
+    parts = Array.isArray(parts) ? parts : [];
+    pays = Array.isArray(pays) ? pays : [];
     var totalPart = parts.reduce(function (s, p) { return s + (p.capitalCost || 0); }, 0);
     var paid = pays.reduce(function (s, p) { return s + (p.amount || 0); }, 0);
     var totalCost = o.totalCost || 0;
@@ -957,6 +1109,9 @@
       totalCost: totalCost,
       serviceStatus: o.serviceStatus,
       nggandulReason: o.nggandulReason || null,
+      lastRevisionReason: o.lastRevisionReason || null,
+      lastRevisionAt: o.lastRevisionAt || null,
+      revisionHistory: Array.isArray(o.revisionHistory) ? o.revisionHistory.slice() : [],
       // Konfirmasi pelunasan (lihat confirmTaken). Berisi hanya setelah nota
       // ditutup jadi "Done Diambil"; dipakai untuk mengisi ulang form konfirmasi
       // supaya tidak perlu mengetik ulang.
@@ -1169,6 +1324,14 @@
     // punya nomor juga termasuk "sudah terbit" — nomornya tidak boleh
     // diganti dan tidak boleh dibuat nomor kedua.
     if (row.warrantyNote && row.warrantyNote.number) {
+      if (warranty != null && warranty !== '') {
+        var newDays = hariGaransi(warranty);
+        var baseIssued = row.warrantyNote.issuedAt || nowIso();
+        row.warrantyNote.warrantyDays = newDays;
+        row.warrantyNote.warrantyUntil = newDays > 0 ? addDaysIso(baseIssued, newDays) : null;
+        row.updatedAt = nowIso();
+        save();
+      }
       return { note: publicNote(row), reused: true };
     }
     if (row.noteNumberRaw) {
@@ -1998,8 +2161,9 @@
     return (STATUS_TRANS[current] || []).slice();
   }
 
-  function setServiceStatus(id, status) {
+  function setServiceStatus(id, status, meta) {
     if (SERVICE_STATUSES.indexOf(status) < 0) throw bad('Status servis tidak dikenal');
+    meta = meta || {};
     var db = load();
     var o = db.orders.filter(function (x) { return x.id === id; })[0];
     if (!o) throw notFound('Nota tidak ditemukan');
@@ -2020,30 +2184,49 @@
           : 'Status "' + prevStatus + '" sudah final dan tidak bisa diubah lagi.');
       }
     }
+
+    // Pengembalian khusus dari Done Diambil -> Done untuk revisi nota:
+    // wajib validasi PIN Owner (1234) dan alasan revisi yang wajib diisi.
+    var isRevisionRevert = (prevStatus === 'Done Diambil' && status === 'Done');
+    var revReason = '';
+    if (isRevisionRevert) {
+      var pinVal = String(meta.owner_pin != null ? meta.owner_pin : (meta.pin != null ? meta.pin : '')).trim();
+      if (pinVal !== '1234') {
+        throw bad('PIN Owner salah. Masukkan 4 angka PIN Owner yang benar untuk revisi nota.');
+      }
+      revReason = String(meta.reason != null ? meta.reason : '').trim();
+      if (!revReason) {
+        throw bad('Alasan revisi wajib diisi saat mengembalikan status ke Done.');
+      }
+    }
+
+    var now = nowIso();
     // Status final (Done/Done Diambil/Cancel/Cancel Diambil) mengesahkan
     // waktu selesai; kembali ke Progress/Nggandul melepaskannya lagi.
-    o.completedAt = isClosedStatus(status) ? (o.completedAt || nowIso()) : null;
+    o.completedAt = isClosedStatus(status) ? (o.completedAt || now) : null;
     // Tanggal pengambilan dicatat saat status pertama kali jadi "Diambil".
-    // Di-stamp hanya sekali (pakai || ) supaya Mundur dan maju lagi tidak
-    // mengubah tanggal aslinya, dan dilepas kalau kembali ke status belum
-    // diambil supaya tidak pernah ada tanggal ambil tanpa barang diambil.
     var diambil = status === 'Done Diambil' || status === 'Cancel Diambil';
-    o.takenAt = diambil ? (o.takenAt || nowIso()) : null;
+    o.takenAt = diambil ? (o.takenAt || now) : null;
     o.serviceStatus = status;
-    o.updatedAt = nowIso();
-    // Barang yang sudah diambil = modal sparepart tidak lagi tertahan,
-    // jadi sisa Dana Bank nota ini dilunasi otomatis.
-    var settled = 0;
-    if (status === 'Done Diambil') {
-      settled = settleBankOnTaken(id);
-    } else if (prevStatus === 'Done Diambil' && status === 'Done') {
-      // Antisipasi kesalahan: jika nota dikembalikan ke Done dari Done Diambil,
-      // batalkan pelunasan otomatis Dana Bank supaya modal kembali tertahan.
+    o.updatedAt = now;
+
+    if (isRevisionRevert) {
+      o.lastRevisionReason = revReason.slice(0, 300);
+      o.lastRevisionAt = now;
+      if (!Array.isArray(o.revisionHistory)) o.revisionHistory = [];
+      o.revisionHistory.push({
+        from: prevStatus,
+        to: status,
+        reason: o.lastRevisionReason,
+        at: now
+      });
+
+      // 1. Batalkan pelunasan otomatis Dana Bank supaya modal kembali tertahan hingga revisi selesai.
       var autoSettled = db.bank.filter(function (b) {
         return b.orderId === id && !b.reversedAt && b.description && b.description.indexOf('Lunasi Dana Bank otomatis') >= 0;
       });
       autoSettled.forEach(function (b) {
-        b.reversedAt = nowIso();
+        recordDeletedId('deletedBankIds', b.id);
         if (w.NavaBank && typeof w.NavaBank.remove === 'function') {
           try { w.NavaBank.remove(b.id); } catch (eRem) {}
         }
@@ -2051,10 +2234,64 @@
       db.bank = db.bank.filter(function (b) {
         return !(b.orderId === id && b.description && b.description.indexOf('Lunasi Dana Bank otomatis') >= 0);
       });
+
+      // 2. Batalkan pembayaran pelunasan checkout (taken-lunas-*) beserta entri cashflow Mas Cim terkait
+      //    agar nota dapat direvisi (nominal biaya, part, metode bayar, garansi) dan dilunasi ulang bersih.
+      //    Pembayaran DP tetap dipertahankan bila ada.
+      var removedPays = [];
+      db.payments = db.payments.filter(function (p) {
+        if (!p || p.orderId !== id) return true;
+        var isCheckoutPay = !!(p.idemKey && String(p.idemKey).indexOf('taken-lunas-') === 0);
+        if (!isCheckoutPay && p.paymentType !== 'DP' && o.takenAt == null) {
+          // Legacy checkout without idemKey: hanya bila paymentType Pembayaran / Pelunasan
+          if (p.paymentType === 'Pembayaran' || p.paymentType === 'Pembayaran Servis' || p.paymentType === 'Pelunasan') {
+            isCheckoutPay = true;
+          }
+        }
+        if (isCheckoutPay) {
+          removedPays.push(p);
+          recordDeletedId('deletedPaymentIds', p.id);
+          return false;
+        }
+        return true;
+      });
+
+      if (removedPays.length) {
+        var removedPayIdSet = {};
+        removedPays.forEach(function (rp) { if (rp.id) removedPayIdSet[rp.id] = true; });
+        db.cashflow = db.cashflow.filter(function (c) {
+          if (!c || c.orderId !== id) return true;
+          if (c.paymentId && removedPayIdSet[c.paymentId]) {
+            recordDeletedId('deletedCashflowIds', c.id);
+            return false;
+          }
+          // Fallback untuk entri lama yang belum menyimpan paymentId
+          var matchLegacyCf = removedPays.some(function (rp) {
+            if ((c.entryType === 'Pembayaran Servis' || c.entryType === 'Pelunasan') && c.moneyIn === rp.amount) {
+              var t1 = Date.parse(c.createdAt || c.entryDate || '');
+              var t2 = Date.parse(rp.createdAt || rp.paidAt || '');
+              return isFinite(t1) && isFinite(t2) && Math.abs(t1 - t2) < 15000;
+            }
+            return false;
+          });
+          if (matchLegacyCf) {
+            recordDeletedId('deletedCashflowIds', c.id);
+            return false;
+          }
+          return true;
+        });
+      }
+    }
+
+    // Barang yang sudah diambil = modal sparepart tidak lagi tertahan,
+    // jadi sisa Dana Bank nota ini dilunasi otomatis.
+    var settled = 0;
+    if (status === 'Done Diambil') {
+      settled = settleBankOnTaken(id);
     }
     save();
-    // Jasa masuk ke cashflow Project Nava begitu garapan selesai (Done /
-    // Done Diambil), langsung tersimpan saat itu juga.
+    // Jasa masuk ke cashflow Project Nava hanya saat Done Diambil; saat kembali ke
+    // Done untuk revisi, syncJasaToNava otomatis mencabut jasa + 10% Kas Wajib sementara.
     var jasa = syncJasaToNava(id);
     var out = computeOrder(o);
     out.bankAutoSettled = settled;
@@ -2257,8 +2494,24 @@
     // Hapus dari deletedOrders
     db.deletedOrders = db.deletedOrders.filter(function (x) { return x.id !== id; });
 
-    // Hapus dari deletedOrderIds
+    // Hapus dari tombstone agar sinkronisasi cloud ikut memulihkannya
     db.deletedOrderIds = (db.deletedOrderIds || []).filter(function (x) { return x !== id; });
+    if (Array.isArray(o._parts) && o._parts.length && Array.isArray(db.deletedPartIds)) {
+      var rpSet = {}; o._parts.forEach(function (p) { if (p && p.id) rpSet[p.id] = true; });
+      db.deletedPartIds = db.deletedPartIds.filter(function (x) { return !rpSet[x]; });
+    }
+    if (Array.isArray(o._payments) && o._payments.length && Array.isArray(db.deletedPaymentIds)) {
+      var rpaySet = {}; o._payments.forEach(function (p) { if (p && p.id) rpaySet[p.id] = true; });
+      db.deletedPaymentIds = db.deletedPaymentIds.filter(function (x) { return !rpaySet[x]; });
+    }
+    if (Array.isArray(o._bank) && o._bank.length && Array.isArray(db.deletedBankIds)) {
+      var rbSet = {}; o._bank.forEach(function (b) { if (b && b.id) rbSet[b.id] = true; });
+      db.deletedBankIds = db.deletedBankIds.filter(function (x) { return !rbSet[x]; });
+    }
+    if (Array.isArray(o._cashflow) && o._cashflow.length && Array.isArray(db.deletedCashflowIds)) {
+      var rcfSet = {}; o._cashflow.forEach(function (c) { if (c && c.id) rcfSet[c.id] = true; });
+      db.deletedCashflowIds = db.deletedCashflowIds.filter(function (x) { return !rcfSet[x]; });
+    }
 
     save();
 
@@ -2337,35 +2590,57 @@
     if (!p) throw notFound('Part tidak ditemukan');
     var order = db.orders.filter(function (x) { return x.id === p.orderId; })[0];
     if (!order) throw notFound('Nota tidak ditemukan');
-    // Part modal menghasilkan outflow; hapus hanya bila nota belum punya
-    // pembayaran, supaya riwayat uang tetap utuh.
-    var pays = db.payments.filter(function (x) { return x.orderId === order.id; }).length;
-    if (pays > 0) throw bad('Nota sudah punya pembayaran. Koreksi lewat reversal agar riwayat uang tetap benar.');
+
+    // Larang hapus part jika nota sudah berstatus diambil final atau sudah punya
+    // pelunasan non-DP. Jika hanya ada DP (atau masih Progress / Done / Return),
+    // hapus part tetap aman karena tidak mengubah pembayaran pelanggan.
+    if (order.serviceStatus === 'Done Diambil' || order.serviceStatus === 'Cancel Diambil' || order.serviceStatus === 'Return Diambil') {
+      throw bad('Nota sudah berstatus "' + order.serviceStatus + '". Kembalikan ke Done (revisi nota) jika ingin mengubah sparepart.');
+    }
+    var nonDpPays = db.payments.filter(function (x) {
+      return x.orderId === order.id && x.paymentType !== 'DP';
+    }).length;
+    if (nonDpPays > 0) throw bad('Nota sudah punya pembayaran pelunasan. Koreksi lewat reversal agar riwayat uang tetap benar.');
 
     var now = nowIso();
     db.parts = db.parts.filter(function (x) { return x.id !== partId; });
-    if (p.capitalCost > 0) {
+    recordDeletedId('deletedPartIds', partId);
+
+    var cfBatalId = 'cf-batal-part-' + partId;
+    var bfBatalId = 'bf-batal-part-' + partId;
+
+    if (p.capitalCost > 0 && !db.cashflow.some(function (c) { return c && c.id === cfBatalId; })) {
       addCashflowEntry({
+        id: cfBatalId,
         orderId: order.id, entryType: 'Koreksi',
         description: 'Batal modal ' + p.partName + ' — nota ' + refOf(order),
         moneyIn: p.capitalCost, moneyOut: 0, entryDate: now
       });
     }
     if (p.fundingSource === 'Dana Bank' && p.capitalCost > 0) {
-      addBankEntry({
-        orderId: order.id, description: 'Batal ' + p.partName,
-        moneyIn: p.capitalCost, moneyOut: 0, entryDate: now
+      // Pastikan hanya membuat 1 pengembalian Dana Bank per partId (anti-double return)
+      var alreadyBatalBank = db.bank.some(function (b) {
+        return b && !b.reversedAt && (b.id === bfBatalId || (b.partId && b.partId === partId && b.moneyIn > 0));
       });
+      if (!alreadyBatalBank) {
+        addBankEntry({
+          id: bfBatalId,
+          partId: partId,
+          isPartCancel: true,
+          orderId: order.id,
+          description: 'Batal ' + p.partName,
+          moneyIn: p.capitalCost, moneyOut: 0, entryDate: now
+        });
+      }
     }
-    // Modal part dihapus -> hitungan jasa berubah -> status jadi tidak pasti.
-    // Saat masih Progress, jasa memang belum final — tidak perlu Nggandul.
-    if (order.serviceStatus !== 'Progress') {
+    // Saat masih Progress atau Done (revisi nota), jasa memang sedang disesuaikan —
+    // tidak perlu memaksa menjadi Nggandul.
+    if (order.serviceStatus !== 'Progress' && order.serviceStatus !== 'Done' && order.serviceStatus !== 'Return') {
       markNggandul(order, 'Modal part "' + p.partName + '" dihapus, jasa berubah — konfirmasi status');
+    } else {
+      order.updatedAt = now;
     }
     save();
-    // Kalau nota sudah Done, jasanya ikut naik karena modal part berkurang.
-    // Dicatat ulang (bukan dicabut): nota sudah final, jadi jasanya tetap sah
-    // dan hanya nominalnya yang menyesuaikan.
     syncJasaToNava(order.id);
     return computeOrder(order);
   }
@@ -2378,9 +2653,11 @@
     var order = getOrder(orderId); // sudah dihitung (paid/remaining valid)
     var isDp = p.payment_type === 'DP' || p.paymentType === 'DP';
 
-    // Pembayaran selain DP hanya sah saat status "Done" (garapan selesai, pelanggan
-    // tinggal bayar). Semua status lain terkunci.
-    if (!isDp && isPayLocked(order.serviceStatus)) {
+    // Pembayaran selain DP hanya sah saat status "Done" (atau dari confirmTaken
+    // untuk status Return / Nggandul yang menuju Done Diambil).
+    var allowConfirmStatus = p._allowFromConfirm &&
+      (order.serviceStatus === 'Done' || order.serviceStatus === 'Return' || order.serviceStatus === 'Nggandul');
+    if (!isDp && !allowConfirmStatus && isPayLocked(order.serviceStatus)) {
       throw bad(order.serviceStatus === 'Done'
         ? 'Tidak bisa menambah pembayaran lagi.'
         : 'Pembayaran hanya bisa dicatat saat status Done. ' +
@@ -2415,15 +2692,16 @@
       PAYMENT_METHODS, 'Metode pembayaran');
     if (!payMethod && isDp) payMethod = 'Cash';
 
+    var payId = p.id || uid('pay');
     db.payments.push({
-      id: p.id || uid('pay'), orderId: orderId, amount: amount, paymentType: type,
+      id: payId, orderId: orderId, amount: amount, paymentType: type,
       paidAt: paidAt, note: String(p.note == null ? '' : p.note).slice(0, 200),
       warranty: warranty,
       paymentMethod: payMethod,
       idemKey: p.idem_key || null, createdAt: now
     });
     addCashflowEntry({
-      orderId: orderId, entryType: type === 'DP' ? 'DP' : 'Pembayaran Servis',
+      orderId: orderId, paymentId: payId, entryType: type === 'DP' ? 'DP' : 'Pembayaran Servis',
       description: (type === 'DP' ? 'DP Nota ' : 'Nota ') + refOf(order) + ' — ' + order.customerName,
       moneyIn: amount, moneyOut: 0, entryDate: paidAt
     });
@@ -2464,15 +2742,10 @@
     var order = getOrder(orderId);
     p = p || {};
 
-    if (order.serviceStatus !== 'Done') {
-      throw bad('Konfirmasi hanya bisa saat status Done. Status nota sekarang: ' +
+    if (order.serviceStatus !== 'Done' && order.serviceStatus !== 'Return' && order.serviceStatus !== 'Nggandul') {
+      throw bad('Konfirmasi hanya bisa saat status Done, Return, atau Nggandul. Status nota sekarang: ' +
         order.serviceStatus + '.');
     }
-    // Pembayaran tidak lagi jadi syarat terpisah: saat nota diambil, sisa
-    // tagihan dilunasi otomatis memakai metode yang dipilih di sheet. Ada
-    // satu langkah, bukan dua, dan tidak ada jalan buntu "belum lunas".
-    // Pengaman lapis kedua: antarmuka sudah menahan lebih dulu, tapi aturan ini
-    // berlaku untuk jalur mana pun yang mencapai pengambilan nota.
     if (!((order.handling || '') + '').trim()) {
       throw bad('Penanganan wajib diisi lebih dulu sebelum nota ditutup.');
     }
@@ -2484,9 +2757,11 @@
       PAYMENT_METHODS, 'Metode pembayaran');
     if (!payMethod) throw bad('Pilih metode pembayaran lebih dulu (Cash, QRIS, Transfer Bank, atau Cash + QRIS/TF).');
 
-    // Lunasi sisa tagihan dengan metode yang sama dengan saat note Customers
-    // diambil. Idempoten lewat idem_key, jadi menekan dua kali tidak
-    // menghasilkan pembayaran ganda.
+    var rowPre = db.orders.filter(function (x) { return x.id === orderId; })[0];
+    var revNonce = (rowPre && Array.isArray(rowPre.revisionHistory)) ? rowPre.revisionHistory.length : 0;
+
+    // Lunasi sisa tagihan dengan metode yang dipilih saat unit diambil.
+    // Idempoten per siklus revisi agar revisi nota tidak terblokir oleh idem_key lama.
     if (order.remaining > 0) {
       try {
         if (payMethod === 'Cash + QRIS/TF' && p.cash_amount != null && p.qris_amount != null) {
@@ -2501,8 +2776,9 @@
               payment_method: 'Cash',
               payment_type: 'Pelunasan',
               note: 'Kombinasi (Porsi Cash)',
-              idem_key: 'taken-lunas-cash-' + orderId,
-              allow_overpay: false
+              idem_key: 'taken-lunas-cash-' + orderId + '-r' + revNonce,
+              allow_overpay: false,
+              _allowFromConfirm: true
             });
           }
           if (qAmt > 0) {
@@ -2511,8 +2787,9 @@
               payment_method: 'QRIS',
               payment_type: 'Pelunasan',
               note: 'Kombinasi (Porsi QRIS/TF)',
-              idem_key: 'taken-lunas-qris-' + orderId,
-              allow_overpay: false
+              idem_key: 'taken-lunas-qris-' + orderId + '-r' + revNonce,
+              allow_overpay: false,
+              _allowFromConfirm: true
             });
           }
         } else {
@@ -2520,13 +2797,13 @@
             amount: order.remaining,
             payment_method: payMethod,
             payment_type: order.paid > 0 ? 'Pelunasan' : 'Pembayaran',
-            idem_key: 'taken-lunas-' + orderId,
-            allow_overpay: false
+            idem_key: 'taken-lunas-' + orderId + '-r' + revNonce,
+            allow_overpay: false,
+            _allowFromConfirm: true
           });
         }
         order = getOrder(orderId);
       } catch (e) {
-        // Jangan sampai pembayaran gagal menutup nota dengan status setengah.
         throw bad('Gagal melunasi sisa tagihan ' + order.remaining.toLocaleString('id-ID') +
           ': ' + (e && e.message || e));
       }
@@ -2536,24 +2813,16 @@
     var now = nowIso();
     row.serviceStatus = 'Done Diambil';
     row.completedAt = now;
-    // Tanggal pengambilan harus ikut terisi. Jalur ini mengatur status
-    // langsung, bukan lewat setServiceStatus, sehingga takenAt yang
-    // di-stamp di sana tidak pernah tersentuh. Akibatnya halaman nota
-    // menulis "Belum diambil" padahal barangnya sudah diambil.
     row.takenAt = row.takenAt || now;
     row.warranty = warranty;
     row.paymentMethod = payMethod;
+    row.nggandulReason = null;
     row.updatedAt = now;
     save();
 
-    // Status sudah final: modal sparepart (Dana Bank) dilunasi dan jasa
-    // tercatat ke Project Nava. Idempoten.
     settleBankOnTaken(orderId);
     syncJasaToNava(orderId);
 
-    // Nota garansi diterbitkan tepat saat nota ditutup, memakai garansi yang
-    // baru saja dipilih. Tanpa ini, tombol submit hanya mengubah status dan
-    // pelanggan tidak pernah menerima nota sama sekali.
     var note = null;
     try { note = issueWarrantyNote(orderId, warranty).note; } catch (e) { note = null; }
 
@@ -2596,8 +2865,14 @@
     date = new Date(date).toISOString();
     if (isNaN(Date.parse(date))) throw bad('Tanggal tidak valid');
     var id = e.id || uid('cf');
+    if (Array.isArray(db.deletedCashflowIds)) {
+      db.deletedCashflowIds = db.deletedCashflowIds.filter(function (x) { return x !== id; });
+    }
+    var existCf = db.cashflow.filter(function (x) { return x && x.id === id; })[0];
+    if (existCf) return { id: existCf.id, moneyIn: existCf.moneyIn, moneyOut: existCf.moneyOut, entryDate: existCf.entryDate };
     db.cashflow.push({
       id: id, orderId: e.service_order_id || e.orderId || null,
+      paymentId: e.paymentId || null,
       entryType: e.entry_type || e.entryType || 'Pengeluaran Lain',
       description: String(e.description == null ? '' : e.description).slice(0, 200),
       moneyIn: mi, moneyOut: mo, entryDate: date, createdAt: nowIso(), reversedAt: null
@@ -2778,6 +3053,13 @@
     date = new Date(date).toISOString();
     if (isNaN(Date.parse(date))) throw bad('Tanggal tidak valid');
     var id = e.id || uid('bf');
+    if (Array.isArray(db.deletedBankIds)) {
+      db.deletedBankIds = db.deletedBankIds.filter(function (x) { return x !== id; });
+    }
+    var existBank = db.bank.filter(function (b) { return b && b.id === id && !b.reversedAt; })[0];
+    if (existBank) {
+      return { id: existBank.id, moneyIn: existBank.moneyIn, moneyOut: existBank.moneyOut, entryDate: existBank.entryDate };
+    }
 
     // Sinkronisasi otomatis ke NavaBank (Kas Darurat)
     if (w.NavaBank && typeof w.NavaBank.add === 'function') {
@@ -2801,7 +3083,8 @@
     }
 
     db.bank.push({
-      id: id, orderId: orderId, description: desc.slice(0, 200),
+      id: id, orderId: orderId, partId: e.partId || null, isPartCancel: !!e.isPartCancel,
+      description: desc.slice(0, 200),
       moneyIn: mi, moneyOut: mo, entryDate: date, createdAt: nowIso(), reversedAt: null
     });
     return { id: id, moneyIn: mi, moneyOut: mo, entryDate: date };
@@ -2872,8 +3155,9 @@
   }
 
   function sumBankReturned(orderId) {
-    return load().bank.filter(function (b) { return b.orderId === orderId && !b.reversedAt; })
-      .reduce(function (s, b) { return s + (b.moneyIn || 0); }, 0);
+    return load().bank.filter(function (b) {
+      return b && b.orderId === orderId && !b.reversedAt && !isPartCancelEntry(b);
+    }).reduce(function (s, b) { return s + (b.moneyIn || 0); }, 0);
   }
 
   function bankSummary() {
@@ -2932,7 +3216,7 @@
         var so = db.orders.filter(function (o) { return o.id === r.orderId; })[0];
         var used = db.parts.filter(function (p) { return p.orderId === r.orderId && p.fundingSource === 'Dana Bank'; })
           .reduce(function (s, p) { return s + (p.capitalCost || 0); }, 0);
-        var back = perNote[r.orderId].in;
+        var back = sumBankReturned(r.orderId);
         var remain = Math.max(0, used - back);
         var status = used === 0 ? 'Dibatalkan' : back <= 0 ? 'Aktif' : (remain === 0 ? 'Lunas' : 'Sebagian Kembali');
         return {
@@ -3186,7 +3470,7 @@
       if (method === 'PATCH' || method === 'POST') return out({ settings: updateSettings(body) });
     }
     if (len === 3 && r[0] === 'services' && sub === 'status' && method === 'POST') {
-      return out({ service: setServiceStatus(id, body.service_status) });
+      return out({ service: setServiceStatus(id, body.service_status, body) });
     }
     if (len === 3 && r[0] === 'services' && sub === 'parts' && method === 'POST') {
       return out({ service: addPart(id, body) });

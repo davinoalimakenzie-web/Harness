@@ -130,10 +130,15 @@
         });
       });
 
-      // Deduplikasi entri kas wajib per-transaksi (cegah & bersihkan duplikasi yang terlanjur tersimpan)
+      // Deduplikasi entri kas wajib per-transaksi & entri duplikat dengan id yang sama
       var seenWajibKey = {};
+      var seenEntryId = {};
       var dedupEntries = [];
       newEntries.forEach(function (e) {
+        if (e.id) {
+          if (seenEntryId[e.id]) return;
+          seenEntryId[e.id] = true;
+        }
         if (e.kind === 'wajib' && e.txId) {
           var pairKey = e.txId + '_' + (e.fund === 'sdh' ? 'sdh' : 'darurat');
           if (seenWajibKey[pairKey]) return; // buang duplikat
@@ -320,6 +325,10 @@
   function add(rec) {
     var d = load();
     rec = rec || {};
+    if (rec.id) {
+      var existing = d.entries.filter(function (x) { return x && x.id === rec.id; })[0];
+      if (existing) return existing;
+    }
     if (rec.id && Array.isArray(d.deletedIds)) {
       d.deletedIds = d.deletedIds.filter(function (x) { return x !== rec.id; });
     }
@@ -449,12 +458,20 @@
   }
 
   function remove(id) {
+    if (!id) return false;
     var d = load();
-    var i = d.entries.findIndex(function (e) { return e.id === id; });
-    if (i < 0) return false;
-    d.entries.splice(i, 1);
     d.deletedIds = d.deletedIds || [];
-    if (d.deletedIds.indexOf(id) === -1) d.deletedIds.push(id);
+    var tombAdded = false;
+    if (d.deletedIds.indexOf(id) === -1) {
+      d.deletedIds.push(id);
+      tombAdded = true;
+    }
+    var i = d.entries.findIndex(function (e) { return e.id === id; });
+    if (i < 0) {
+      if (tombAdded) save();
+      return false;
+    }
+    d.entries.splice(i, 1);
     save();
     if (w.Sync && typeof w.Sync.push === 'function') w.Sync.push();
     return true;

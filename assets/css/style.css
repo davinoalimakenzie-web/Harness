@@ -5098,6 +5098,26 @@ body.mc-bb-rotated-css #mc {
   font-weight:700 !important; padding:10px 0 !important; border-radius:12px !important;
   font-family:monospace !important;
 }
+.mc-reason-chips{
+  display:flex; flex-wrap:wrap; gap:6px; margin:6px 0 8px;
+}
+.mc-reason-chip{
+  padding:7px 10px; border-radius:10px;
+  border:1px solid var(--mc-line, #2a3346);
+  background:var(--mc-bg2, #121826); color:var(--mc-txt, #e5e7eb);
+  font-size:12px; font-weight:600; cursor:pointer;
+  transition:border-color .15s ease, background .15s ease, color .15s ease;
+}
+.mc-reason-chip.on{
+  border-color:#38bdf8; background:rgba(56,189,248,0.16); color:#7dd3fc;
+}
+.mc-revbox{
+  margin:0 0 10px; padding:10px 12px; border-radius:12px;
+  border:1px solid rgba(56,189,248,0.38); background:rgba(56,189,248,0.08);
+  display:flex; flex-direction:column; gap:3px; font-size:12px;
+}
+.mc-revbox b{ color:#7dd3fc; font-size:12.5px; }
+.mc-revbox span{ color:var(--mc-txt, #e5e7eb); line-height:1.4; }
 
 /* =========================================================
    MODUL WORKFLOW: ABSENSI & PAYROLL GAJI + CATATAN PRIORITAS

@@ -132,7 +132,9 @@
           ? kv('Metode Pembayaran', n.paymentMethod) +
             kv('Status Pembayaran', n.paidAt ? 'Lunas · ' + tgl(n.paidAt) : 'Belum lunas')
           : '') +
-        kv('Masa Garansi', n.warrantyDays + ' hari · berlaku sampai ' + tgl(n.warrantyUntil)) +
+        kv('Masa Garansi', Number(n.warrantyDays) > 0
+          ? (n.warrantyDays + ' hari · berlaku sampai ' + tgl(n.warrantyUntil))
+          : 'Non Garansi') +
         kv('Tanggal Pengambilan', n.takenAt ? tgl(n.takenAt) : 'Belum diambil');
 
       // Nomor pusat pengirim. Pelanggan menghubungi nomor usaha yang
@@ -237,7 +239,9 @@
     // Masa berlaku tautan dinyatakan terbuka supaya pelanggan tidak
     // bingung mengira nota sudah hilang.
     h += '<p class="mc-public-foot">Nota ini bersifat baca saja. ' +
-      'Masa garansi berlaku ' + n.warrantyDays + ' hari sejak tanggal terbit.' +
+      (Number(n.warrantyDays) > 0
+        ? ('Masa garansi berlaku ' + n.warrantyDays + ' hari sejak tanggal terbit.')
+        : 'Tanpa masa garansi (Non Garansi).') +
       (n.linkUntil ? ' Tautan ini berlaku sampai ' + tgl(n.linkUntil) + '.' : '') +
       '</p>';
     body().innerHTML = h;
