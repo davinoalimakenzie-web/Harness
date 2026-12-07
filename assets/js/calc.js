@@ -334,6 +334,17 @@
     for (var i = 0; i < RULES.length; i++) if (RULES[i].id === id) return RULES[i];
     return RULES[0];
   }
+  function ruleLabelFor(p) {
+    if (!p) return RULES[0].name;
+    for (var i = 0; i < RULES.length; i++) {
+      if (RULES[i].id === p.ruleId) return RULES[i].name;
+    }
+    if (p.ruleName) return String(p.ruleName);
+    if (p.ruleId && String(p.ruleId).indexOf('manual-') === 0) {
+      return String(p.ruleId).slice(7).replace(/-/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); });
+    }
+    return p.ruleId || RULES[0].name;
+  }
   function brandById(id) {
     if (id === CUSTOM_BRAND) return { id: CUSTOM_BRAND, name: (el.kBrandNameInput && el.kBrandNameInput.value.trim()) || 'Lainnya' };
     if (id === 'apple') id = 'iphone';
@@ -554,7 +565,7 @@
   /* ---------------- Harga tersimpan ----------------
      Disimpan dari kombinasi brand HP, seri HP, dan estimasi biaya. */
   function labelTpl(p) {
-    var rule = ruleById(p.ruleId);
+    var ruleTxt = ruleLabelFor(p);
     var brand = p.brandName || brandById(p.brandId).name;
     var seri = p.series || '-';
     var prefix = '';
@@ -563,7 +574,7 @@
     } else {
       prefix = (brand ? brand + ' ' : '') + seri;
     }
-    return prefix + ' · ' + rule.name + ' · ' + money(p.est);
+    return prefix + ' · ' + ruleTxt + ' · ' + money(p.est);
   }
 
   /* ---------------- Konfirmasi & mode edit ----------------
@@ -642,7 +653,7 @@
       if (hay.indexOf(q) === -1) return;
       var it = {
         brandId: p.brandId, brandName: p.brandName || brandById(p.brandId).name,
-        series: p.series, ruleId: p.ruleId, part: p.part, est: p.est
+        series: p.series, ruleId: p.ruleId, ruleName: p.ruleName || '', part: p.part, est: p.est
       };
       /* Seri dari brand yang sedang dipilih didahulukan. */
       if (p.brandId === brandId) mine.push(it); else other.push(it);
@@ -669,7 +680,7 @@
       list.map(function (it, i) {
         return '<button type="button" class="k-suggest-item" data-suggest="' + i + '" role="option">' +
           '<span class="k-suggest-name">' + esc(it.series) + '</span>' +
-          '<span class="k-suggest-meta">' + esc(it.brandName) + ' &middot; ' + esc(ruleById(it.ruleId).name) + ' &middot; ' + money(it.est) + '</span>' +
+          '<span class="k-suggest-meta">' + esc(it.brandName) + ' &middot; ' + esc(ruleLabelFor(it)) + ' &middot; ' + money(it.est) + '</span>' +
           '</button>';
       }).join('');
     el.kSuggest._list = list;
@@ -741,7 +752,7 @@
           var p = x.payload || {};
           return p.brandId === brandId && p.series === val;
         })[0];
-        if (t) meta = '<span class="k-suggest-meta">' + esc(ruleById((t.payload || {}).ruleId).name) + ' &middot; ' + money((t.payload || {}).est) + '</span>';
+        if (t) meta = '<span class="k-suggest-meta">' + esc(ruleLabelFor(t.payload || {})) + ' &middot; ' + money((t.payload || {}).est) + '</span>';
       }
       var cls = 'k-suggest-item k-pick-item' + (which === 'brand' && !isCustom ? ' k-pick-brand' : '') + (on ? ' on' : '');
       var attr = (which === 'brand' && !isCustom) ? ' data-tplbrand="' + esc(val) + '"' : '';

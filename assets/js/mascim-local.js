@@ -3117,6 +3117,258 @@
     };
   }
 
+  function deleteCashflowEntry(id, body) {
+    body = body || {};
+    var db = load();
+    var r = db.cashflow.filter(function (x) { return x && x.id === id; })[0];
+    if (!r) throw notFound('Entri cashflow tidak ditemukan');
+    if (r.entryType === 'Koreksi') {
+      throw bad('Transaksi berstatus Koreksi hanya bisa diedit, tidak dihapus lewat menu ini.');
+    }
+
+    var pinVal = String(body.owner_pin != null ? body.owner_pin : (body.pin != null ? body.pin : '')).trim();
+    if (pinVal !== '1234') {
+      throw bad('PIN Owner salah. Masukkan 4 angka PIN Owner yang benar untuk menghapus transaksi.');
+    }
+
+    var reason = String(body.reason != null ? body.reason : '').trim();
+    if (!reason) {
+      throw bad('Alasan / keterangan hapus wajib diisi.');
+    }
+
+    var now = nowIso();
+    var removedBankIds = [];
+
+    function removeBankRow(b) {
+      if (!b) return;
+      recordDeletedId('deletedBankIds', b.id);
+      removedBankIds.push(b.id);
+      if (w.NavaBank && typeof w.NavaBank.remove === 'function') {
+        try { w.NavaBank.remove(b.id); } catch (eNb) {}
+      }
+    }
+
+    // 1. Cabut entri cashflow utama
+    db.cashflow = db.cashflow.filter(function (x) { return x && x.id !== id; });
+    recordDeletedId('deletedCashflowIds', id);
+
+    // 2. Cabut mutasi terkait di Pembayaran, Sparepart, Order, Cashflow & Dana Bank
+    if (r.entryType === 'Pembayaran Servis' || r.entryType === 'Pelunasan' || r.entryType === 'DP' || r.paymentId) {
+      var matchedPay = null;
+      if (r.paymentId) {
+        matchedPay = db.payments.filter(function (p) { return p && p.id === r.paymentId; })[0] || null;
+      }
+      if (!matchedPay && r.orderId) {
+        var rTs = Date.parse(r.createdAt || r.entryDate || '');
+        var candPays = db.payments.filter(function (p) {
+          if (!p || p.orderId !== r.orderId) return false;
+          if (p.amount !== r.moneyIn) return false;
+          if (r.entryType === 'DP' && p.paymentType !== 'DP') return false;
+          return true;
+        });
+        if (candPays.length === 1) {
+          matchedPay = candPays[0];
+        } else if (candPays.length > 1 && isFinite(rTs)) {
+          candPays.sort(function (a, b) {
+            var ta = Math.abs(Date.parse(a.createdAt || a.paidAt || '') - rTs);
+            var tb = Math.abs(Date.parse(b.createdAt || b.paidAt || '') - rTs);
+            return ta - tb;
+          });
+          matchedPay = candPays[0];
+        }
+      }
+      if (matchedPay) {
+        db.payments = db.payments.filter(function (p) { return p && p.id !== matchedPay.id; });
+        recordDeletedId('deletedPaymentIds', matchedPay.id);
+      }
+
+      if (r.orderId) {
+        var ordPay = db.orders.filter(function (o) { return o && o.id === r.orderId; })[0];
+        if (ordPay) {
+          var compPay = computeOrder(ordPay);
+          // Jika nota belum lunas lagi & belum diambil, cabut pelunasan otomatis Dana Bank
+          if (compPay.serviceStatus !== 'Done Diambil' && compPay.remaining > 0) {
+            var autoSettleBank = db.bank.filter(function (b) {
+              return b && b.orderId === r.orderId && !b.reversedAt && b.moneyIn > 0 &&
+                String(b.description || '').indexOf('Lunasi Dana Bank otomatis') === 0;
+            });
+            if (autoSettleBank.length) {
+              var autoSet = {};
+              autoSettleBank.forEach(function (b) { autoSet[b.id] = true; removeBankRow(b); });
+              db.bank = db.bank.filter(function (b) { return !b || !autoSet[b.id]; });
+            }
+          }
+          ordPay.updatedAt = now;
+        }
+      }
+    } else if (r.entryType === 'Modal Sparepart') {
+      var ordSp = r.orderId ? db.orders.filter(function (o) { return o && o.id === r.orderId; })[0] : null;
+      var refStr = ordSp ? refOf(ordSp) : '';
+      var rPartTs = Date.parse(r.createdAt || r.entryDate || '');
+      var matchedPart = null;
+
+      if (r.orderId) {
+        var candParts = db.parts.filter(function (p) {
+          if (!p || p.orderId !== r.orderId) return false;
+          if (p.capitalCost !== r.moneyOut) return false;
+          if (r.description && p.partName && r.description.indexOf(p.partName) === 0) return true;
+          return false;
+        });
+        if (!candParts.length) {
+          candParts = db.parts.filter(function (p) {
+            return p && p.orderId === r.orderId && p.capitalCost === r.moneyOut;
+          });
+        }
+        if (candParts.length === 1) {
+          matchedPart = candParts[0];
+        } else if (candParts.length > 1 && isFinite(rPartTs)) {
+          candParts.sort(function (a, b) {
+            var ta = Math.abs(Date.parse(a.createdAt || '') - rPartTs);
+            var tb = Math.abs(Date.parse(b.createdAt || '') - rPartTs);
+            return ta - tb;
+          });
+          matchedPart = candParts[0];
+        }
+      }
+
+      if (matchedPart) {
+        db.parts = db.parts.filter(function (p) { return p && p.id !== matchedPart.id; });
+        recordDeletedId('deletedPartIds', matchedPart.id);
+
+        // Bersihkan entri batal-part jika pernah ada
+        var cfBatalId = 'cf-batal-part-' + matchedPart.id;
+        var bfBatalId = 'bf-batal-part-' + matchedPart.id;
+        db.cashflow = db.cashflow.filter(function (c) {
+          if (c && c.id === cfBatalId) { recordDeletedId('deletedCashflowIds', c.id); return false; }
+          return true;
+        });
+        db.bank = db.bank.filter(function (b) {
+          if (b && (b.id === bfBatalId || (b.partId && b.partId === matchedPart.id))) {
+            removeBankRow(b);
+            return false;
+          }
+          return true;
+        });
+      }
+
+      // Cabut mutasi pembelian part di Dana Bank
+      var partLabel = matchedPart ? matchedPart.partName : String(r.description || '').split(' — nota ')[0];
+      var expectedBankDesc = partLabel && refStr ? ('Beli ' + partLabel + ' — nota ' + refStr) : '';
+      var candBank = db.bank.filter(function (b) {
+        if (!b || b.reversedAt || b.moneyOut !== r.moneyOut) return false;
+        if (r.orderId && b.orderId !== r.orderId) return false;
+        if (expectedBankDesc && b.description === expectedBankDesc) return true;
+        if (partLabel && String(b.description || '').indexOf(partLabel) >= 0) return true;
+        return false;
+      });
+      var targetBank = null;
+      if (candBank.length === 1) targetBank = candBank[0];
+      else if (candBank.length > 1 && isFinite(rPartTs)) {
+        candBank.sort(function (a, b) {
+          var ta = Math.abs(Date.parse(a.createdAt || a.entryDate || '') - rPartTs);
+          var tb = Math.abs(Date.parse(b.createdAt || b.entryDate || '') - rPartTs);
+          return ta - tb;
+        });
+        targetBank = candBank[0];
+      }
+      if (targetBank) {
+        db.bank = db.bank.filter(function (b) { return b && b.id !== targetBank.id; });
+        removeBankRow(targetBank);
+      }
+
+      // Seimbangkan pengembalian Dana Bank jika modal part nota tersebut melebihi sisa terpakai baru
+      if (r.orderId) {
+        var newUsed = db.parts.filter(function (p) {
+          return p && p.orderId === r.orderId && p.fundingSource === FUNDING_PART;
+        }).reduce(function (s, p) { return s + (p.capitalCost || 0); }, 0);
+        var curReturned = db.bank.filter(function (b) {
+          return b && b.orderId === r.orderId && !b.reversedAt && !isPartCancelEntry(b);
+        }).reduce(function (s, b) { return s + (b.moneyIn || 0); }, 0);
+
+        if (curReturned > newUsed) {
+          var excess = curReturned - newUsed;
+          // Cabut dari entri pengembalian terbaru terlebih dahulu
+          for (var bi = db.bank.length - 1; bi >= 0 && excess > 0; bi--) {
+            var br = db.bank[bi];
+            if (!br || br.orderId !== r.orderId || br.reversedAt || isPartCancelEntry(br) || !(br.moneyIn > 0)) continue;
+            if (br.moneyIn <= excess) {
+              excess -= br.moneyIn;
+              db.bank.splice(bi, 1);
+              removeBankRow(br);
+            } else {
+              br.moneyIn -= excess;
+              excess = 0;
+              if (w.NavaBank && typeof w.NavaBank.remove === 'function') {
+                try { w.NavaBank.remove(br.id); } catch (eNb1) {}
+              }
+              if (w.NavaBank && typeof w.NavaBank.add === 'function' && br.moneyIn > 0) {
+                try {
+                  w.NavaBank.add({
+                    id: br.id,
+                    description: br.description,
+                    moneyIn: br.moneyIn,
+                    moneyOut: 0,
+                    date: String(br.entryDate || now).slice(0, 10),
+                    fund: 'darurat',
+                    kind: 'sparepart',
+                    isReturn: true
+                  });
+                } catch (eNb2) {}
+              }
+            }
+          }
+        }
+        if (ordSp) ordSp.updatedAt = now;
+      }
+    } else {
+      // Transaksi manual / Out Bon / lainnya: cabut juga mutasi bank yang tertaut bila ada
+      var matchedManualBank = db.bank.filter(function (b) {
+        if (!b || b.reversedAt) return false;
+        if (r.bankId && b.id === r.bankId) return true;
+        if (r.orderId && b.orderId === r.orderId && b.moneyIn === r.moneyIn && b.moneyOut === r.moneyOut && b.description === r.description) return true;
+        return false;
+      });
+      if (matchedManualBank.length) {
+        var mbSet = {};
+        matchedManualBank.forEach(function (b) { mbSet[b.id] = true; removeBankRow(b); });
+        db.bank = db.bank.filter(function (b) { return !b || !mbSet[b.id]; });
+      }
+    }
+
+    if (!Array.isArray(db.deletedCashflowAudit)) db.deletedCashflowAudit = [];
+    db.deletedCashflowAudit.unshift({
+      id: id,
+      orderId: r.orderId || null,
+      entryType: r.entryType,
+      description: r.description || '',
+      moneyIn: r.moneyIn || 0,
+      moneyOut: r.moneyOut || 0,
+      reason: reason.slice(0, 200),
+      removedBankCount: removedBankIds.length,
+      deletedAt: now
+    });
+    if (db.deletedCashflowAudit.length > 200) db.deletedCashflowAudit.length = 200;
+
+    save();
+
+    if (r.orderId) {
+      try { syncJasaToNava(r.orderId); } catch (eSyncJasa) {}
+    }
+    if (w.TxUI && typeof w.TxUI.render === 'function') {
+      try { w.TxUI.render(); } catch (eTx) {}
+    }
+    if (w.Sync && typeof w.Sync.schedulePush === 'function') {
+      try { w.Sync.schedulePush(); } catch (ePush) {}
+    }
+
+    return {
+      ok: true,
+      deletedId: id,
+      removedBankIds: removedBankIds,
+      reason: reason.slice(0, 200)
+    };
+  }
+
   /* ------------------------------------------------------------
      Dana Bank
      ------------------------------------------------------------ */
@@ -3619,6 +3871,12 @@
     }
     if (len === 3 && r[0] === 'cashflow' && sub === 'koreksi' && (method === 'PATCH' || method === 'POST')) {
       return out({ entry: editKoreksiCashflow(id, body) });
+    }
+    if (len === 2 && r[0] === 'cashflow' && method === 'DELETE') {
+      return out({ deleted: deleteCashflowEntry(id, body) });
+    }
+    if (len === 3 && r[0] === 'cashflow' && sub === 'delete' && (method === 'POST' || method === 'DELETE')) {
+      return out({ deleted: deleteCashflowEntry(id, body) });
     }
     if (len === 1 && r[0] === 'bank-fund') {
       if (method === 'GET') {
