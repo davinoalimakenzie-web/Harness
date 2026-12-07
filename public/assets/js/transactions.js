@@ -1120,7 +1120,136 @@
     el.txAccounts.innerHTML =
       '<button type="button" class="tx-acc" data-kalkmode="ronce">📿 Ronce</button>' +
       '<button type="button" class="tx-acc" data-txaction="riasan-client" data-date="' + todayStr + '" title="Input Klien Riasan Hari Ini (' + todayStr + ')">💄 Riasan</button>' +
-      '<button type="button" class="tx-acc" data-txaction="bantu-absen" data-date="' + todayStr + '" title="Absen Hari Ini (' + todayStr + ')">📅 Absen</button>';
+      '<button type="button" class="tx-acc" data-txaction="bantu-absen" data-date="' + todayStr + '" title="Absen Hari Ini (' + todayStr + ')">📅 Absen</button>' +
+      '<button type="button" class="tx-acc" data-txaction="quick-noted" title="Input Cepat Catatan (Noted)">📝 Noted</button>';
+  }
+
+  function openQuickNoteSheet() {
+    if (!w.App || typeof w.App.sheet !== 'function' || !S || !S.Notes) {
+      toast('Modul Noted belum siap.');
+      return;
+    }
+    var defDate = S.todayStr();
+    var dLater = new Date(Date.now() + 3600000);
+    var defTime = String(dLater.getHours()).padStart(2, '0') + ':' + String(dLater.getMinutes()).padStart(2, '0');
+
+    var html =
+      '<div class="qn-wrap">' +
+        '<div class="fld">' +
+          '<label for="qnText">Catatan / Pengingat *</label>' +
+          '<textarea id="qnText" class="qn-textarea" maxlength="400" placeholder="Tulis catatan atau pengingat cepat..."></textarea>' +
+        '</div>' +
+        '<div class="qn-prio-row">' +
+          '<span class="note-prio-lbl">Prioritas:</span>' +
+          '<div class="note-prio-chips" id="qnPrioBar">' +
+            '<button type="button" class="priority-chip prio-high" data-qnprio="high">🔴 High</button>' +
+            '<button type="button" class="priority-chip prio-mid active" data-qnprio="mid">🟡 Mid</button>' +
+            '<button type="button" class="priority-chip prio-slow" data-qnprio="slow">🔵 Slow</button>' +
+          '</div>' +
+        '</div>' +
+        '<div>' +
+          '<button type="button" class="btn sm ghost" id="qnToggleRemind">⏰ Tambah Pengingat</button>' +
+          '<div class="qn-remind-box hidden" id="qnRemindBox" style="margin-top:8px">' +
+            '<div class="fld" style="margin:0"><label for="qnRmDate">Tanggal</label><input type="date" id="qnRmDate" min="' + esc(defDate) + '" value="' + esc(defDate) + '"></div>' +
+            '<div class="fld" style="margin:0"><label for="qnRmTime">Jam</label><input type="time" id="qnRmTime" value="' + esc(defTime) + '"></div>' +
+          '</div>' +
+        '</div>' +
+        '<p class="err hidden" id="qnErr" style="margin:0;font-size:12px;"></p>' +
+        '<div class="qn-actions">' +
+          '<button type="button" class="btn ghost" id="qnOpenTab">Buka Tab Noted</button>' +
+          '<button type="button" class="btn primary" id="qnSave">💾 Simpan Catatan</button>' +
+        '</div>' +
+      '</div>';
+
+    w.App.sheet('📝 Catat Cepat (Noted)', html, function (body) {
+      var q = function (sel) { return body.querySelector(sel); };
+      var txtEl = q('#qnText');
+      var errEl = q('#qnErr');
+      var rmBtn = q('#qnToggleRemind');
+      var rmBox = q('#qnRemindBox');
+      var rmDate = q('#qnRmDate');
+      var rmTime = q('#qnRmTime');
+      var saveBtn = q('#qnSave');
+      var openTabBtn = q('#qnOpenTab');
+      var prio = 'mid';
+      var useRemind = false;
+
+      function showQnErr(msg) {
+        if (!errEl) return;
+        errEl.textContent = msg;
+        errEl.classList.remove('hidden');
+      }
+      function clearQnErr() {
+        if (errEl) { errEl.textContent = ''; errEl.classList.add('hidden'); }
+      }
+
+      body.querySelectorAll('[data-qnprio]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          prio = btn.dataset.qnprio || 'mid';
+          body.querySelectorAll('[data-qnprio]').forEach(function (b) {
+            b.classList.toggle('active', b === btn);
+          });
+          if (TG && TG.haptic) TG.haptic('select');
+        });
+      });
+
+      if (rmBtn && rmBox) {
+        rmBtn.addEventListener('click', function () {
+          useRemind = !useRemind;
+          rmBox.classList.toggle('hidden', !useRemind);
+          rmBtn.textContent = useRemind ? '⏰ Pengingat Aktif ✓' : '⏰ Tambah Pengingat';
+          if (TG && TG.haptic) TG.haptic('select');
+        });
+      }
+
+      if (txtEl) {
+        txtEl.addEventListener('input', clearQnErr);
+        setTimeout(function () { try { txtEl.focus(); } catch (e) {} }, 120);
+      }
+
+      if (openTabBtn) {
+        openTabBtn.addEventListener('click', function () {
+          w.App.closeSheet();
+          closeTxPage();
+          if (w.App && w.App.go) w.App.go('workflow');
+          if (w.WorkflowUI && typeof w.WorkflowUI.setTab === 'function') {
+            w.WorkflowUI.setTab('noted');
+          }
+          if (TG && TG.haptic) TG.haptic('select');
+        });
+      }
+
+      if (saveBtn) {
+        saveBtn.addEventListener('click', function () {
+          var text = txtEl ? txtEl.value.trim() : '';
+          if (!text) {
+            showQnErr('Isi catatan wajib ditulis sebelum disimpan.');
+            if (TG && TG.haptic) TG.haptic('warning');
+            if (txtEl) txtEl.focus();
+            return;
+          }
+          var remindAt = (useRemind && rmDate && rmDate.value)
+            ? (rmDate.value + 'T' + ((rmTime && rmTime.value) || '09:00'))
+            : null;
+          S.Notes.add({
+            text: text,
+            priority: prio,
+            remindAt: remindAt,
+            repeat: 'none',
+            leadMin: 0
+          });
+          if (w.NotesUI && typeof w.NotesUI.render === 'function') {
+            w.NotesUI.render();
+          }
+          if (w.Sync && typeof w.Sync.push === 'function') {
+            try { w.Sync.push().then(function () {}); } catch (ePush) {}
+          }
+          w.App.closeSheet();
+          if (TG && TG.haptic) TG.haptic('success');
+          toast('✓ Catatan disimpan ke Noted');
+        });
+      }
+    });
   }
 
   function isDirect() {
@@ -1815,6 +1944,11 @@
         if (w.WorkflowUI && w.WorkflowUI.openAttendancePopup) {
           w.WorkflowUI.openAttendancePopup(absDate, { manual: true });
         }
+        TG.haptic('select');
+        return;
+      }
+      if (act && act.dataset.txaction === 'quick-noted') {
+        openQuickNoteSheet();
         TG.haptic('select');
         return;
       }

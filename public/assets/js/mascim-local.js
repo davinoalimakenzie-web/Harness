@@ -2911,7 +2911,8 @@
       return {
         id: r.id, serviceOrderId: r.orderId, entryType: r.entryType,
         description: r.description, moneyIn: r.moneyIn, moneyOut: r.moneyOut,
-        entryDate: r.entryDate, running: map[r.id], reversedAt: r.reversedAt
+        entryDate: r.entryDate, running: map[r.id], reversedAt: r.reversedAt,
+        lastEditReason: r.lastEditReason || null, updatedAt: r.updatedAt || null
       };
     });
   }
@@ -3035,6 +3036,85 @@
     });
     save();
     return { ok: true, reversedId: id };
+  }
+
+  function editKoreksiCashflow(id, body) {
+    body = body || {};
+    var db = load();
+    var r = db.cashflow.filter(function (x) { return x && x.id === id; })[0];
+    if (!r) throw notFound('Entri cashflow tidak ditemukan');
+    if (r.entryType !== 'Koreksi') {
+      throw bad('Hanya transaksi berstatus Koreksi yang dapat diedit.');
+    }
+
+    var pinVal = String(body.owner_pin != null ? body.owner_pin : (body.pin != null ? body.pin : '')).trim();
+    if (pinVal !== '1234') {
+      throw bad('PIN Owner salah. Masukkan 4 angka PIN Owner yang benar untuk edit Koreksi.');
+    }
+
+    var reason = String(body.reason != null ? body.reason : '').trim();
+    if (!reason) {
+      throw bad('Alasan edit koreksi wajib diisi.');
+    }
+
+    var dir = String(body.direction || '').toLowerCase().trim();
+    if (dir !== 'in' && dir !== 'out') {
+      var mIn = Number(body.money_in != null ? body.money_in : (body.moneyIn || 0));
+      var mOut = Number(body.money_out != null ? body.money_out : (body.moneyOut || 0));
+      if (mIn > 0 && mOut === 0) dir = 'in';
+      else if (mOut > 0 && mIn === 0) dir = 'out';
+      else throw bad('Pilih jenis koreksi: Masuk (+) atau Keluar (-).');
+    }
+
+    var rawAmt = body.amount != null
+      ? body.amount
+      : (dir === 'in'
+          ? (body.money_in != null ? body.money_in : body.moneyIn)
+          : (body.money_out != null ? body.money_out : body.moneyOut));
+    var amt = Number(rawAmt);
+    if (!Number.isInteger(amt) || amt <= 0) {
+      throw bad('Nominal koreksi harus angka bulat lebih dari 0.');
+    }
+
+    var desc = String(body.description != null ? body.description : (r.description || '')).trim();
+    if (!desc) {
+      throw bad('Keterangan transaksi koreksi wajib diisi.');
+    }
+
+    var now = nowIso();
+    var prevIn = r.moneyIn || 0;
+    var prevOut = r.moneyOut || 0;
+    var prevDesc = r.description || '';
+
+    r.moneyIn = dir === 'in' ? amt : 0;
+    r.moneyOut = dir === 'out' ? amt : 0;
+    r.description = desc.slice(0, 200);
+    r.lastEditReason = reason.slice(0, 200);
+    r.updatedAt = now;
+    if (!Array.isArray(r.editHistory)) r.editHistory = [];
+    r.editHistory.push({
+      prevIn: prevIn,
+      prevOut: prevOut,
+      prevDesc: prevDesc,
+      newIn: r.moneyIn,
+      newOut: r.moneyOut,
+      newDesc: r.description,
+      reason: r.lastEditReason,
+      at: now
+    });
+
+    save();
+    return {
+      id: r.id,
+      serviceOrderId: r.orderId,
+      entryType: r.entryType,
+      description: r.description,
+      moneyIn: r.moneyIn,
+      moneyOut: r.moneyOut,
+      entryDate: r.entryDate,
+      lastEditReason: r.lastEditReason,
+      updatedAt: r.updatedAt
+    };
   }
 
   /* ------------------------------------------------------------
@@ -3536,6 +3616,9 @@
     }
     if (len === 3 && r[0] === 'cashflow' && sub === 'reverse' && method === 'POST') {
       return out({ reversed: reverseCashflow(id) });
+    }
+    if (len === 3 && r[0] === 'cashflow' && sub === 'koreksi' && (method === 'PATCH' || method === 'POST')) {
+      return out({ entry: editKoreksiCashflow(id, body) });
     }
     if (len === 1 && r[0] === 'bank-fund') {
       if (method === 'GET') {
