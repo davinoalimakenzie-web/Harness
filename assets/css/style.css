@@ -6150,6 +6150,7 @@ body.mc-bb-rotated-css .mc-bb-filter-bar {
   color: #000;
   box-shadow: 0 2px 6px rgba(245, 158, 11, 0.3);
 }
+.priority-chip.prio-low.active,
 .priority-chip.prio-slow.active {
   background: #0284c7;
   border-color: #0284c7;
@@ -6167,6 +6168,7 @@ body.mc-bb-rotated-css .mc-bb-filter-bar {
   font-weight: 700;
   border: 1px solid rgba(245, 158, 11, 0.35);
 }
+.tag-prio-low,
 .tag-prio-slow {
   background: rgba(2, 132, 199, 0.15) !important;
   color: #0284c7 !important;
@@ -6179,6 +6181,7 @@ body.mc-bb-rotated-css .mc-bb-filter-bar {
 .item.item-prio-mid {
   border-left: 3px solid #f59e0b !important;
 }
+.item.item-prio-low,
 .item.item-prio-slow {
   border-left: 3px solid #0284c7 !important;
 }
@@ -6664,3 +6667,213 @@ body.wf-standalone-mode #app {
   transform: scale(0.96);
   background: rgba(34, 197, 94, 0.28);
 }
+
+/* Noted Kategori, Sub Kategori & Collapsible Folder Tree */
+.note-prio-hint {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--text-2);
+  margin: -2px 0 8px;
+}
+.note-cat-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.qn-cat-row {
+  display: flex;
+  gap: 8px;
+}
+.note-cat-field {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.note-cat-select {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 40px;
+  padding: 0 8px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  box-sizing: border-box;
+}
+.note-cat-select:disabled {
+  opacity: 0.55;
+}
+.note-cat-add-btn {
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--accent);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.note-cat-add-btn:active {
+  transform: scale(0.95);
+  background: rgba(47, 111, 237, 0.14);
+}
+.note-cat-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 6px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid rgba(47, 111, 237, 0.35);
+}
+.note-cat-inline-input {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg-elev);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+.note-tree-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 10px 2px 6px;
+}
+.note-tree-summary {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.note-tree-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.note-tree-act {
+  min-height: 32px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg-elev);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.note-tree-act:active {
+  transform: scale(0.97);
+}
+.note-folder {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.note-folder-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--bg-elev);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+.note-folder-head:active {
+  background: rgba(255, 255, 255, 0.05);
+}
+.note-folder-caret {
+  width: 14px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-2);
+  flex-shrink: 0;
+}
+.note-folder-ico {
+  font-size: 15px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.note-folder-title {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.note-folder-count {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+.note-folder-children {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-left: 11px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+}
+.note-subfolder {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.note-subfolder-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 44px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+.note-subfolder-head:active {
+  background: rgba(255, 255, 255, 0.06);
+}
+.note-subfolder-children {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-left: 10px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+}
+

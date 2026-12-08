@@ -1,5 +1,5 @@
 /* =========================================================
-   notes.js — Catatan pengingat (teks + voice note) dengan Skala Prioritas
+   notes.js — Catatan pengingat (Kategori/Sub, Checklist, Prioritas & Voice Pool)
    ========================================================= */
 (function (w) {
   'use strict';
@@ -9,21 +9,43 @@
 
   var el = {};
   var filter = 'all';
-  var currentPriority = 'mid'; // 'high' | 'mid' | 'slow'
+  var currentPriority = 'mid'; // 'high' | 'mid' | 'low'
   var pendingAudio = null;     // {blob, dur, url}
-  var inSheet = null;
   var notesPool = [];          // pool sementara tambah catatan & pengingat
   var editing = null;
+  var inlineCatMode = null;    // null | 'cat' | 'sub'
 
   var CHK_OPEN = '☐ ';
   var CHK_DONE = '☑ ';
   var NOTE_SNOOZE_KEY = 'calm_notes_alarm_snooze';
-  var NOTE_SNOOZE_MS = 5 * 60 * 1000;
+  var NOTE_MID_NOTIFIED_KEY = 'calm_notes_mid_notified';
+  var NOTE_COLLAPSE_KEY = 'calm_notes_tree_collapse';
+  var HIGH_REPEAT_MS = 60 * 60 * 1000; // 1 jam
+
+  var PRIO_HINTS = {
+    high: '🔴 High: Otomatis aktif notifikasi & alarm suara berulang tiap 1 jam sampai dicentang',
+    mid: '🟡 Mid: Muncul notifikasi saja saat jatuh tempo, tanpa suara alarm',
+    low: '🔵 Low: Tenang — tanpa notifikasi dan tanpa suara alarm'
+  };
+
+  function normPrio(p) {
+    if (p === 'high') return 'high';
+    if (p === 'low' || p === 'slow') return 'low';
+    return 'mid';
+  }
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
+  }
+
+  function requestNoteNotifPermission() {
+    try {
+      if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
+        Notification.requestPermission().catch(function () {});
+      }
+    } catch (e) {}
   }
 
   /* ---------------- Checklist per kalimat / baris ---------------- */
@@ -60,6 +82,14 @@
       }
     });
     return kept.join('\n').trim();
+  }
+
+  function ensureChecklistLines(raw) {
+    var norm = normalizeChecklistText(raw);
+    if (!norm) return '';
+    return norm.split('\n').map(function (ln) {
+      return hasChecklistPrefix(ln) ? ln : (CHK_OPEN + ln);
+    }).join('\n');
   }
 
   function bindChecklistInput(textareaEl) {
@@ -115,7 +145,6 @@
 
       if (raw === prev) return;
 
-      // 1. User mulai mengetik dari keadaan kosong / belum ada awalan checkbox (termasuk IME HP)
       if (!prev && raw && !/^[\n\r]/.test(raw) && !hasChecklistPrefix(raw)) {
         var linesInit = raw.split('\n').map(function (ln) {
           return (!ln || hasChecklistPrefix(ln)) ? ln : (CHK_OPEN + ln);
@@ -129,7 +158,6 @@
         return;
       }
 
-      // 2. User menekan Enter pada soft keyboard / menempel multi-baris
       var oldLines = prev ? prev.split('\n') : [''];
       var newLines = raw ? raw.split('\n') : [''];
       if (newLines.length > oldLines.length) {
@@ -138,7 +166,6 @@
         var updatedLines = newLines.map(function (ln, idx) {
           var lineStart = curOffset;
           curOffset += ln.length + 1;
-          // Baris pertama tetap sesuai inputan awal kecuali paste multi-baris dari kosong
           if (idx === 0 && oldLines[0] !== '') return ln;
           if (!hasChecklistPrefix(ln)) {
             var prefixed = CHK_OPEN + ln;
@@ -226,6 +253,7 @@
     if (allChecked && !latest.done) {
       S.Notes.toggle(noteId);
       clearNoteAlarmSnooze(noteId);
+      clearNoteMidNotified(noteId);
       if (TG && TG.haptic) TG.haptic('success');
     } else if (!allChecked && latest.done) {
       S.Notes.toggle(noteId);
@@ -269,11 +297,213 @@
   }
 
   function setPriority(prio) {
-    currentPriority = prio || 'mid';
+    currentPriority = normPrio(prio);
     var chips = document.querySelectorAll('.priority-chip');
     chips.forEach(function (btn) {
-      btn.classList.toggle('active', btn.dataset.prio === currentPriority);
+      btn.classList.toggle('active', normPrio(btn.dataset.prio) === currentPriority);
     });
+    if (el.prioHint) {
+      el.prioHint.textContent = PRIO_HINTS[currentPriority] || PRIO_HINTS.mid;
+    }
+  }
+
+  /* ---------------- Kategori & Sub Kategori Helpers ---------------- */
+  function getAllNoteCategories() {
+    var configured = (S.Notes && typeof S.Notes.categories === 'function') ? S.Notes.categories() : [];
+    var map = {};
+    var order = [];
+
+    configured.forEach(function (item) {
+      if (!item || !item.name) return;
+      var k = item.name.toLowerCase();
+      if (!map[k]) {
+        map[k] = { name: item.name, subs: [] };
+        order.push(k);
+      }
+      (item.subs || []).forEach(function (sub) {
+        if (!sub) return;
+        if (!map[k].subs.some(function (s) { return s.toLowerCase() === sub.toLowerCase(); })) {
+          map[k].subs.push(sub);
+        }
+      });
+    });
+
+    // Pastikan kategori/sub dari catatan tersimpan (mis. hasil sync lama) ikut tampil
+    S.Notes.all().forEach(function (n) {
+      var cat = String(n.category || '').trim();
+      var sub = String(n.subcategory || '').trim();
+      if (!cat) return;
+      var k = cat.toLowerCase();
+      if (!map[k]) {
+        map[k] = { name: cat, subs: [] };
+        order.push(k);
+      }
+      if (sub && !map[k].subs.some(function (s) { return s.toLowerCase() === sub.toLowerCase(); })) {
+        map[k].subs.push(sub);
+      }
+    });
+
+    return order.map(function (k) { return map[k]; });
+  }
+
+  function refreshCategoryOptions(selectedCat, selectedSub) {
+    if (!el.catSelect || !el.subSelect) return;
+    var cats = getAllNoteCategories();
+    var targetCat = String(selectedCat != null ? selectedCat : el.catSelect.value || '').trim();
+    var targetSub = String(selectedSub != null ? selectedSub : '').trim();
+
+    var catOpts = '<option value="">Tanpa Kategori</option>';
+    var matchedCatObj = null;
+    cats.forEach(function (c) {
+      if (targetCat && c.name.toLowerCase() === targetCat.toLowerCase()) {
+        targetCat = c.name;
+        matchedCatObj = c;
+      }
+      catOpts += '<option value="' + esc(c.name) + '">' + esc(c.name) + '</option>';
+    });
+    el.catSelect.innerHTML = catOpts;
+    el.catSelect.value = matchedCatObj ? matchedCatObj.name : '';
+
+    var subOpts = '<option value="">Tanpa Sub Kategori</option>';
+    var matchedSubVal = '';
+    if (matchedCatObj && matchedCatObj.subs && matchedCatObj.subs.length) {
+      matchedCatObj.subs.forEach(function (sub) {
+        if (targetSub && sub.toLowerCase() === targetSub.toLowerCase()) {
+          matchedSubVal = sub;
+        }
+        subOpts += '<option value="' + esc(sub) + '">' + esc(sub) + '</option>';
+      });
+    }
+    el.subSelect.innerHTML = subOpts;
+    el.subSelect.value = matchedSubVal;
+    el.subSelect.disabled = !el.catSelect.value;
+  }
+
+  function getSelectedCategory() {
+    var cat = el.catSelect ? String(el.catSelect.value || '').trim() : '';
+    var sub = (cat && el.subSelect) ? String(el.subSelect.value || '').trim() : '';
+    return { category: cat, subcategory: sub };
+  }
+
+  function openInlineCategoryInput(mode) {
+    if (!el.catInline || !el.catInlineInput) return;
+    if (mode === 'sub' && (!el.catSelect || !el.catSelect.value)) {
+      if (TG && TG.haptic) TG.haptic('warning');
+      if (w.App && w.App.toast) w.App.toast('Pilih atau tambah Kategori dulu sebelum Sub Kategori');
+      return;
+    }
+    inlineCatMode = mode;
+    el.catInline.classList.remove('hidden');
+    el.catInlineInput.value = '';
+    el.catInlineInput.placeholder = mode === 'sub'
+      ? ('Sub kategori di "' + el.catSelect.value + '"...')
+      : 'Nama kategori baru...';
+    setTimeout(function () {
+      try { el.catInlineInput.focus(); } catch (e) {}
+    }, 30);
+  }
+
+  function closeInlineCategoryInput() {
+    inlineCatMode = null;
+    if (el.catInline) el.catInline.classList.add('hidden');
+    if (el.catInlineInput) el.catInlineInput.value = '';
+  }
+
+  function saveInlineCategory() {
+    if (!el.catInlineInput || !inlineCatMode) return;
+    var val = String(el.catInlineInput.value || '').trim();
+    if (!val) {
+      if (TG && TG.haptic) TG.haptic('warning');
+      if (w.App && w.App.toast) w.App.toast('Nama tidak boleh kosong');
+      el.catInlineInput.focus();
+      return;
+    }
+    if (inlineCatMode === 'cat') {
+      if (S.Notes && typeof S.Notes.addCategory === 'function') {
+        S.Notes.addCategory(val);
+      }
+      refreshCategoryOptions(val, '');
+      if (w.App && w.App.toast) w.App.toast('Kategori "' + val + '" ditambahkan');
+    } else if (inlineCatMode === 'sub') {
+      var parentCat = el.catSelect ? String(el.catSelect.value || '').trim() : '';
+      if (!parentCat) {
+        closeInlineCategoryInput();
+        return;
+      }
+      if (S.Notes && typeof S.Notes.addSubcategory === 'function') {
+        S.Notes.addSubcategory(parentCat, val);
+      }
+      refreshCategoryOptions(parentCat, val);
+      if (w.App && w.App.toast) w.App.toast('Sub kategori "' + val + '" ditambahkan');
+    }
+    closeInlineCategoryInput();
+    if (TG && TG.haptic) TG.haptic('success');
+    if (w.Sync && typeof w.Sync.push === 'function') {
+      try { w.Sync.push(); } catch (eSync) {}
+    }
+  }
+
+  /* ---------------- State Lipat / Buka Folder Tree ---------------- */
+  function readCollapseState() {
+    try {
+      var raw = localStorage.getItem(NOTE_COLLAPSE_KEY);
+      var parsed = raw ? JSON.parse(raw) : null;
+      return {
+        cats: (parsed && parsed.cats && typeof parsed.cats === 'object') ? parsed.cats : {},
+        subs: (parsed && parsed.subs && typeof parsed.subs === 'object') ? parsed.subs : {}
+      };
+    } catch (e) {
+      return { cats: {}, subs: {} };
+    }
+  }
+
+  function writeCollapseState(st) {
+    try {
+      localStorage.setItem(NOTE_COLLAPSE_KEY, JSON.stringify(st || { cats: {}, subs: {} }));
+    } catch (e) {}
+  }
+
+  function subCollapseKey(catKey, subKey) {
+    return catKey + '::' + subKey;
+  }
+
+  function toggleFolderCollapse(catKey) {
+    var st = readCollapseState();
+    st.cats[catKey] = !st.cats[catKey];
+    writeCollapseState(st);
+    render();
+    if (TG && TG.haptic) TG.haptic('select');
+  }
+
+  function toggleSubfolderCollapse(catKey, subKey) {
+    var st = readCollapseState();
+    var k = subCollapseKey(catKey, subKey);
+    st.subs[k] = !st.subs[k];
+    writeCollapseState(st);
+    render();
+    if (TG && TG.haptic) TG.haptic('select');
+  }
+
+  function expandAllFolders() {
+    writeCollapseState({ cats: {}, subs: {} });
+    render();
+    if (TG && TG.haptic) TG.haptic('select');
+  }
+
+  function collapseAllFolders() {
+    var st = { cats: {}, subs: {} };
+    var notes = S.Notes.all().filter(matches);
+    notes.forEach(function (n) {
+      var catName = String(n.category || '').trim() || '__uncat__';
+      st.cats[catName] = true;
+      var subName = String(n.subcategory || '').trim();
+      if (subName) {
+        st.subs[subCollapseKey(catName, subName)] = true;
+      }
+    });
+    writeCollapseState(st);
+    render();
+    if (TG && TG.haptic) TG.haptic('select');
   }
 
   /* ---------------- Audio helpers ---------------- */
@@ -291,13 +521,14 @@
     if (el.icoPause) el.icoPause.classList.add('hidden');
   }
 
-  /* ---------------- Render ---------------- */
+  /* ---------------- Render Tree & Kartu Catatan ---------------- */
   function matches(n) {
+    var p = normPrio(n.priority);
     if (filter === 'done') return n.done;
     if (filter === 'pending') return !n.done;
-    if (filter === 'prio-high') return (n.priority || 'mid') === 'high';
-    if (filter === 'prio-mid') return (n.priority || 'mid') === 'mid';
-    if (filter === 'prio-slow') return (n.priority || 'mid') === 'slow';
+    if (filter === 'prio-high') return p === 'high';
+    if (filter === 'prio-mid') return p === 'mid';
+    if (filter === 'prio-low' || filter === 'prio-slow') return p === 'low';
     if (filter === 'today') {
       if (n.done) return false;
       if (n.remindAt) {
@@ -320,14 +551,12 @@
       '</div>';
   }
 
-  function render() {
-    var list = S.Notes.all().filter(matches);
-    list.sort(function (a, b) {
+  function sortNotesList(list) {
+    return list.sort(function (a, b) {
       if (!!a.done !== !!b.done) return a.done ? 1 : -1;
-      // Urutkan prioritas: High (3), Mid (2), Slow (1)
-      var prioWeight = { high: 3, mid: 2, slow: 1 };
-      var pa = prioWeight[a.priority || 'mid'] || 2;
-      var pb = prioWeight[b.priority || 'mid'] || 2;
+      var prioWeight = { high: 3, mid: 2, low: 1 };
+      var pa = prioWeight[normPrio(a.priority)] || 2;
+      var pb = prioWeight[normPrio(b.priority)] || 2;
       if (pa !== pb) return pb - pa;
 
       if (a.remindAt && b.remindAt) return new Date(a.remindAt) - new Date(b.remindAt);
@@ -335,69 +564,195 @@
       if (b.remindAt) return 1;
       return new Date(b.createdAt) - new Date(a.createdAt);
     });
+  }
 
+  function isNoteDueBadge(n, now) {
+    if (n.done) return false;
+    var prio = normPrio(n.priority);
+    if (prio === 'low') return false;
+    if (prio === 'high' && !n.remindAt) return true;
+    var d = relDue(n);
+    return !!(d && d.fireAt <= now);
+  }
+
+  function renderNoteCard(n, now) {
+    var d = relDue(n);
+    var prio = normPrio(n.priority);
+    var overdue = !n.done && prio !== 'low' && (
+      (prio === 'high' && !n.remindAt) || (d && d.fireAt <= now)
+    );
+    var soon = prio !== 'low' && d && !n.done && d.fireAt > now && (d.fireAt - now) < 3600000;
+    var cls = 'item item-prio-' + prio + (n.done ? ' done' : '') + (overdue ? ' due' : '');
+    var sub = [];
+
+    if (prio === 'high') {
+      sub.push('<span class="tag tag-prio-high">🔴 High</span>');
+    } else if (prio === 'low') {
+      sub.push('<span class="tag tag-prio-low">🔵 Low</span>');
+    } else {
+      sub.push('<span class="tag tag-prio-mid">🟡 Mid</span>');
+    }
+
+    var remAt = n.remindAt || n.remindAtSaved;
+    if (remAt) {
+      var rep = { none: '', daily: ' · harian', weekly: ' · mingguan', biweekly: ' · 2 mingguan',
+        monthly: ' · bulanan', yearly: ' · tahunan' }[n.repeat] || '';
+      var remPrefix = prio === 'low' ? '📅 ' : '⏰ ';
+      var remClass = n.done ? ' ok' : (prio !== 'low' && overdue ? ' danger' : prio !== 'low' && soon ? ' warn' : '');
+      sub.push('<span class="tag' + remClass + '">' + remPrefix + esc(fmtDate(remAt)) + esc(rep) + '</span>');
+    } else if (prio === 'high' && !n.done) {
+      sub.push('<span class="tag danger">🔔 Alarm Otomatis 1 Jam</span>');
+    } else {
+      sub.push('<span class="tag">📝 ' + esc(fmtDate(n.createdAt) || 'catatan') + '</span>');
+    }
+
+    if (n.done) {
+      sub.push('<span class="tag ok">✓ Selesai</span>');
+    }
+
+    return '<div class="' + cls + '" data-id="' + esc(n.id) + '">' +
+      '<button class="chk' + (n.done ? ' on' : '') + '" data-toggle="' + esc(n.id) + '" aria-label="' + (n.done ? 'Tandai belum selesai' : 'Tandai selesai') + '" title="' + (n.done ? 'Selesai' : 'Belum selesai') + '">' +
+      '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg>' +
+      '</button>' +
+      '<div class="item-body">' +
+      renderChecklistContent(n.text, n.id) +
+      audioBlock(n) +
+      '<div class="item-sub">' + sub.join('') + '</div>' +
+      '</div>' +
+      '<div class="item-actions">' +
+      '<button class="icon-btn sm" data-edit="' + esc(n.id) + '" aria-label="Ubah">✎</button>' +
+      '<button class="icon-btn sm" data-del="' + esc(n.id) + '" aria-label="Hapus">🗑</button>' +
+      '</div></div>';
+  }
+
+  function render() {
+    var list = sortNotesList(S.Notes.all().filter(matches));
     var dueNow = countDue();
     updateBadge(dueNow);
 
     if (!el.list) return;
 
     if (!list.length) {
+      if (el.treeToolbar) el.treeToolbar.classList.add('hidden');
       el.list.innerHTML = '<div class="empty"><b>Belum ada catatan</b>' +
-        'Ketik catatan di atas (otomatis ada checkbox tiap baris), pilih prioritas, atau tekan <b>Rekam</b> untuk voice note.</div>';
+        'Ketik catatan di atas (otomatis ada checkbox tiap baris), pilih kategori & prioritas, atau tekan <b>Rekam</b> untuk langsung masuk ke Pool.</div>';
       return;
     }
 
-    el.list.innerHTML = list.map(function (n) {
-      var d = relDue(n);
-      var overdue = d && !n.done && d.fireAt <= new Date();
-      var soon = d && !n.done && d.fireAt > new Date() && d.fireAt - new Date() < 3600000;
-      var prio = n.priority || 'mid';
-      var cls = 'item item-prio-' + prio + (n.done ? ' done' : '') + (overdue ? ' due' : '');
-      var sub = [];
+    if (el.treeToolbar) el.treeToolbar.classList.remove('hidden');
 
-      // Badge Skala Prioritas
-      if (prio === 'high') {
-        sub.push('<span class="tag tag-prio-high">🔴 High</span>');
-      } else if (prio === 'slow') {
-        sub.push('<span class="tag tag-prio-slow">🔵 Slow</span>');
-      } else {
-        sub.push('<span class="tag tag-prio-mid">🟡 Mid</span>');
-      }
+    var now = new Date();
+    var collapseState = readCollapseState();
+    var configuredCats = getAllNoteCategories();
+    var catOrderIndex = {};
+    var subOrderByCat = {};
+    configuredCats.forEach(function (c, i) {
+      var ck = c.name.toLowerCase();
+      catOrderIndex[ck] = i;
+      subOrderByCat[ck] = {};
+      (c.subs || []).forEach(function (s, si) {
+        subOrderByCat[ck][s.toLowerCase()] = si;
+      });
+    });
 
-      var remAt = n.remindAt || n.remindAtSaved;
-      if (remAt) {
-        var rep = { none: '', daily: ' · harian', weekly: ' · mingguan', biweekly: ' · 2 mingguan',
-          monthly: ' · bulanan', yearly: ' · tahunan' }[n.repeat] || '';
-        sub.push('<span class="tag' + (n.done ? ' ok' : overdue ? ' danger' : soon ? ' warn' : '') + '">⏰ ' +
-          esc(fmtDate(remAt)) + esc(rep) + '</span>');
+    // Kelompokkan catatan berdasarkan Kategori -> Sub Kategori
+    var bucketsMap = {};
+    list.forEach(function (n) {
+      var rawCat = String(n.category || '').trim();
+      var rawSub = rawCat ? String(n.subcategory || '').trim() : '';
+      var catKey = rawCat || '__uncat__';
+      if (!bucketsMap[catKey]) {
+        bucketsMap[catKey] = {
+          key: catKey,
+          label: rawCat || 'Tanpa Kategori',
+          isUncat: !rawCat,
+          notes: [],
+          direct: [],
+          subsMap: {}
+        };
+      }
+      var bucket = bucketsMap[catKey];
+      bucket.notes.push(n);
+      if (rawSub) {
+        if (!bucket.subsMap[rawSub]) bucket.subsMap[rawSub] = [];
+        bucket.subsMap[rawSub].push(n);
       } else {
-        sub.push('<span class="tag">📝 ' + esc(fmtDate(n.createdAt) || 'catatan') + '</span>');
+        bucket.direct.push(n);
       }
-      if (n.done) {
-        sub.push('<span class="tag ok">✓ Selesai</span>');
-      }
-      return '<div class="' + cls + '" data-id="' + esc(n.id) + '">' +
-        '<button class="chk' + (n.done ? ' on' : '') + '" data-toggle="' + esc(n.id) + '" aria-label="' + (n.done ? 'Tandai belum selesai' : 'Tandai selesai') + '" title="' + (n.done ? 'Selesai' : 'Belum selesai') + '">' +
-        '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg>' +
+    });
+
+    var bucketKeys = Object.keys(bucketsMap).sort(function (a, b) {
+      var ba = bucketsMap[a];
+      var bb = bucketsMap[b];
+      if (ba.isUncat !== bb.isUncat) return ba.isUncat ? 1 : -1;
+      var ia = catOrderIndex[a.toLowerCase()];
+      var ib = catOrderIndex[b.toLowerCase()];
+      if (ia != null && ib != null) return ia - ib;
+      if (ia != null) return -1;
+      if (ib != null) return 1;
+      return ba.label.localeCompare(bb.label, 'id');
+    });
+
+    if (el.treeSummary) {
+      el.treeSummary.textContent = bucketKeys.length + ' folder · ' + list.length + ' catatan';
+    }
+
+    el.list.innerHTML = bucketKeys.map(function (catKey) {
+      var bucket = bucketsMap[catKey];
+      var isCatCollapsed = !!collapseState.cats[catKey];
+      var pendingCnt = bucket.notes.filter(function (x) { return !x.done; }).length;
+      var metaText = bucket.notes.length + ' catatan' + (pendingCnt > 0 && pendingCnt < bucket.notes.length ? ' · ' + pendingCnt + ' aktif' : '');
+
+      var subKeys = Object.keys(bucket.subsMap).sort(function (sa, sb) {
+        var subIdxMap = subOrderByCat[catKey.toLowerCase()] || {};
+        var ia = subIdxMap[sa.toLowerCase()];
+        var ib = subIdxMap[sb.toLowerCase()];
+        if (ia != null && ib != null) return ia - ib;
+        if (ia != null) return -1;
+        if (ib != null) return 1;
+        return sa.localeCompare(sb, 'id');
+      });
+
+      var directHtml = bucket.direct.map(function (n) {
+        return renderNoteCard(n, now);
+      }).join('');
+
+      var subsHtml = subKeys.map(function (subName) {
+        var subNotes = bucket.subsMap[subName];
+        var sKey = subCollapseKey(catKey, subName);
+        var isSubCollapsed = !!collapseState.subs[sKey];
+        return '<div class="note-subfolder' + (isSubCollapsed ? ' is-collapsed' : '') + '">' +
+          '<button type="button" class="note-subfolder-head" data-folder-sub="' + esc(subName) + '" data-folder-sub-cat="' + esc(catKey) + '" aria-expanded="' + (!isSubCollapsed ? 'true' : 'false') + '">' +
+            '<span class="note-folder-caret">' + (isSubCollapsed ? '▸' : '▾') + '</span>' +
+            '<span class="note-folder-ico">📂</span>' +
+            '<span class="note-folder-title">' + esc(subName) + '</span>' +
+            '<span class="note-folder-count">' + subNotes.length + '</span>' +
+          '</button>' +
+          '<div class="note-subfolder-children' + (isSubCollapsed ? ' hidden' : '') + '">' +
+            subNotes.map(function (n) { return renderNoteCard(n, now); }).join('') +
+          '</div>' +
+        '</div>';
+      }).join('');
+
+      return '<div class="note-folder' + (isCatCollapsed ? ' is-collapsed' : '') + (bucket.isUncat ? ' is-uncat' : '') + '">' +
+        '<button type="button" class="note-folder-head" data-folder-cat="' + esc(catKey) + '" aria-expanded="' + (!isCatCollapsed ? 'true' : 'false') + '">' +
+          '<span class="note-folder-caret">' + (isCatCollapsed ? '▸' : '▾') + '</span>' +
+          '<span class="note-folder-ico">' + (bucket.isUncat ? '🗒️' : '📁') + '</span>' +
+          '<span class="note-folder-title">' + esc(bucket.label) + '</span>' +
+          '<span class="note-folder-count">' + esc(metaText) + '</span>' +
         '</button>' +
-        '<div class="item-body">' +
-        renderChecklistContent(n.text, n.id) +
-        audioBlock(n) +
-        '<div class="item-sub">' + sub.join('') + '</div>' +
+        '<div class="note-folder-children' + (isCatCollapsed ? ' hidden' : '') + '">' +
+          directHtml +
+          subsHtml +
         '</div>' +
-        '<div class="item-actions">' +
-        '<button class="icon-btn sm" data-edit="' + esc(n.id) + '" aria-label="Ubah">✎</button>' +
-        '<button class="icon-btn sm" data-del="' + esc(n.id) + '" aria-label="Hapus">🗑</button>' +
-        '</div></div>';
+      '</div>';
     }).join('');
   }
 
   function countDue() {
     var now = new Date(), c = 0;
     S.Notes.all().forEach(function (n) {
-      if (n.done) return;
-      var d = relDue(n);
-      if (d && d.fireAt <= now) c++;
+      if (isNoteDueBadge(n, now)) c++;
     });
     return c;
   }
@@ -451,21 +806,27 @@
 
     el.poolList.innerHTML = notesPool.map(function (item, idx) {
       var tags = [];
-      var p = item.priority || 'mid';
+      var p = normPrio(item.priority);
       if (p === 'high') tags.push('🔴 High');
-      else if (p === 'slow') tags.push('🔵 Slow');
+      else if (p === 'low') tags.push('🔵 Low');
       else tags.push('🟡 Mid');
 
+      if (item.category) {
+        tags.push('📁 ' + item.category + (item.subcategory ? ' › ' + item.subcategory : ''));
+      }
       if (item.audio) {
-        tags.push('🎙 Voice Note');
+        tags.push('🎙 Voice Note' + (item.audio.dur ? ' (' + fmt(item.audio.dur) + ')' : ''));
       }
       var rem = item.remindAt;
       if (rem) {
         tags.push('⏰ ' + fmtDate(rem));
+      } else if (p === 'high') {
+        tags.push('🔔 Alarm 1 Jam');
       }
+
       var bodyHtml = item.text
         ? renderChecklistContent(item.text, 'pool-' + idx, { pool: true })
-        : '<div class="note-pool-item-text">' + esc(item.audio ? 'Voice Note' : 'Catatan') + '</div>';
+        : '<div class="note-pool-item-text">' + esc(item.audio ? (CHK_OPEN + 'Voice Note') : 'Catatan') + '</div>';
       return '<div class="note-pool-item" data-idx="' + idx + '">' +
         '<div class="note-pool-item-content">' +
           bodyHtml +
@@ -476,36 +837,51 @@
     }).join('');
   }
 
+  function buildPoolItemFromComposer() {
+    var catObj = getSelectedCategory();
+    var text = ensureChecklistLines(el.text ? el.text.value : '');
+    if (!text && !pendingAudio) return null;
+    if (!text && pendingAudio) {
+      text = CHK_OPEN + 'Catatan suara (' + fmt(pendingAudio.dur || 0) + ')';
+    }
+    return {
+      text: text,
+      priority: normPrio(currentPriority),
+      category: catObj.category,
+      subcategory: catObj.subcategory,
+      remindAt: collectReminder(),
+      repeat: el.rmRepeat ? el.rmRepeat.value : 'none',
+      leadMin: Number(el.rmLead && el.rmLead.value) || 0,
+      audio: pendingAudio ? { blob: pendingAudio.blob, dur: pendingAudio.dur, url: pendingAudio.url } : null
+    };
+  }
+
+  function clearComposerKeepingCategory() {
+    pendingAudio = null;
+    if (el.preview) el.preview.classList.add('hidden');
+    if (el.icoPlay) el.icoPlay.classList.remove('hidden');
+    if (el.icoPause) el.icoPause.classList.add('hidden');
+    if (el.text) {
+      el.text.value = '';
+      el.text._prevVal = '';
+    }
+    if (el.remindBox) el.remindBox.classList.add('hidden');
+    if (el.remindLabel) el.remindLabel.textContent = 'Ingatkan';
+  }
+
   function addNoteToPool() {
     if (editing) {
       w.App.toast('Selesaikan ubah catatan terlebih dahulu');
       return;
     }
-    var text = normalizeChecklistText(el.text.value);
-    if (!text && !pendingAudio) {
+    var item = buildPoolItemFromComposer();
+    if (!item) {
       TG.haptic('warning');
       w.App.toast('Tulis catatan atau rekam suara dulu ya');
       return;
     }
-    var item = {
-      text: text,
-      priority: currentPriority || 'mid',
-      remindAt: collectReminder(),
-      repeat: el.rmRepeat.value,
-      leadMin: Number(el.rmLead.value) || 0,
-      audio: pendingAudio ? { blob: pendingAudio.blob, dur: pendingAudio.dur, url: pendingAudio.url } : null
-    };
     notesPool.push(item);
-
-    // Reset input komposer tanpa mematikan URL audio yang disimpan di pool
-    pendingAudio = null;
-    if (el.preview) el.preview.classList.add('hidden');
-    if (el.icoPlay) el.icoPlay.classList.remove('hidden');
-    if (el.icoPause) el.icoPause.classList.add('hidden');
-    el.text.value = '';
-    el.text._prevVal = '';
-    el.remindBox.classList.add('hidden');
-    el.remindLabel.textContent = 'Ingatkan';
+    clearComposerKeepingCategory();
     renderNotesPool();
     TG.haptic('select');
     w.App.toast('Catatan ditambahkan ke pool');
@@ -538,34 +914,33 @@
 
   /* ---------------- Save / edit ---------------- */
   function collectReminder() {
-    if (el.remindBox.classList.contains('hidden') || !el.rmDate.value) return null;
-    return el.rmDate.value + 'T' + (el.rmTime.value || '09:00');
+    if (!el.remindBox || el.remindBox.classList.contains('hidden') || !el.rmDate || !el.rmDate.value) return null;
+    return el.rmDate.value + 'T' + ((el.rmTime && el.rmTime.value) || '09:00');
   }
 
   function save() {
+    var hasHighSaved = false;
+
     // JIKA ADA ITEM DI POOL:
     if (notesPool && notesPool.length > 0) {
-      var curText = normalizeChecklistText(el.text.value);
-      if (curText || pendingAudio) {
-        notesPool.push({
-          text: curText,
-          priority: currentPriority || 'mid',
-          remindAt: collectReminder(),
-          repeat: el.rmRepeat.value,
-          leadMin: Number(el.rmLead.value) || 0,
-          audio: pendingAudio ? { blob: pendingAudio.blob, dur: pendingAudio.dur, url: pendingAudio.url } : null
-        });
+      var extraItem = buildPoolItemFromComposer();
+      if (extraItem) {
+        notesPool.push(extraItem);
         pendingAudio = null;
       }
 
       var count = notesPool.length;
       notesPool.forEach(function (item) {
+        var prio = normPrio(item.priority);
+        if (prio === 'high') hasHighSaved = true;
         var payload = {
-          text: item.text,
-          priority: item.priority || 'mid',
+          text: ensureChecklistLines(item.text),
+          priority: prio,
+          category: item.category || '',
+          subcategory: item.subcategory || '',
           remindAt: item.remindAt,
-          repeat: item.repeat,
-          leadMin: item.leadMin
+          repeat: item.repeat || 'none',
+          leadMin: item.leadMin || 0
         };
         var note = S.Notes.add(payload);
         if (item.audio) {
@@ -575,7 +950,7 @@
           });
           S.Notes.update(note.id, {
             audioId: aid,
-            audioMeta: { dur: item.audio.dur, size: item.audio.blob.size }
+            audioMeta: { dur: item.audio.dur, size: item.audio.blob ? item.audio.blob.size : 0 }
           });
           if (TG.isTelegram) TG.sendData('catatan:' + note.id);
           if (item.audio.url) {
@@ -593,22 +968,34 @@
       if (w.Sync && typeof w.Sync.push === 'function') {
         try { w.Sync.push(); } catch (e) {}
       }
+      if (hasHighSaved) {
+        requestNoteNotifPermission();
+        setTimeout(function () { try { checkReminders(); } catch (eChk) {} }, 350);
+      }
       return;
     }
 
     // SIMPAN SATUAN:
-    var text = normalizeChecklistText(el.text.value);
+    var text = ensureChecklistLines(el.text ? el.text.value : '');
     if (!text && !pendingAudio) {
       TG.haptic('warning');
       w.App.toast('Tulis catatan atau rekam dulu ya');
       return;
     }
+    if (!text && pendingAudio) {
+      text = CHK_OPEN + 'Catatan suara (' + fmt(pendingAudio.dur || 0) + ')';
+    }
+    var catObj = getSelectedCategory();
+    var prio = normPrio(currentPriority);
+    if (prio === 'high') hasHighSaved = true;
     var payload = {
       text: text,
-      priority: currentPriority || 'mid',
+      priority: prio,
+      category: catObj.category,
+      subcategory: catObj.subcategory,
       remindAt: collectReminder(),
-      repeat: el.rmRepeat.value,
-      leadMin: Number(el.rmLead.value) || 0
+      repeat: el.rmRepeat ? el.rmRepeat.value : 'none',
+      leadMin: Number(el.rmLead && el.rmLead.value) || 0
     };
 
     if (pendingAudio && !pendingAudio.id) pendingAudio.id = S.uid();
@@ -617,6 +1004,7 @@
     var noteId = editing;
     if (noteId) {
       clearNoteAlarmSnooze(noteId);
+      clearNoteMidNotified(noteId);
       S.Notes.update(noteId, payload);
     } else {
       noteId = S.Notes.add(payload).id;
@@ -629,7 +1017,7 @@
       });
       S.Notes.update(noteId, {
         audioId: aid,
-        audioMeta: { dur: pendingAudio.dur, size: pendingAudio.blob.size }
+        audioMeta: { dur: pendingAudio.dur, size: pendingAudio.blob ? pendingAudio.blob.size : 0 }
       });
       if (TG.isTelegram) TG.sendData('catatan:' + noteId);
       clearPending();
@@ -642,17 +1030,25 @@
     if (w.Sync && typeof w.Sync.push === 'function') {
       try { w.Sync.push(); } catch (e) {}
     }
+    if (hasHighSaved || prio === 'mid') {
+      requestNoteNotifPermission();
+    }
+    if (hasHighSaved) {
+      setTimeout(function () { try { checkReminders(); } catch (eChk) {} }, 350);
+    }
   }
 
   function resetForm() {
     editing = null;
+    closeInlineCategoryInput();
     if (el.text) {
       el.text.value = '';
       el.text._prevVal = '';
     }
     setPriority('mid');
-    el.remindBox.classList.add('hidden');
-    el.remindLabel.textContent = 'Ingatkan';
+    refreshCategoryOptions('', '');
+    if (el.remindBox) el.remindBox.classList.add('hidden');
+    if (el.remindLabel) el.remindLabel.textContent = 'Ingatkan';
     if (el.btnAddPool) el.btnAddPool.classList.remove('hidden');
     renderSaveBtn();
     clearPending();
@@ -665,7 +1061,8 @@
     if (el.btnAddPool) el.btnAddPool.classList.add('hidden');
     el.text.value = n.text || '';
     el.text._prevVal = el.text.value;
-    setPriority(n.priority || 'mid');
+    setPriority(normPrio(n.priority));
+    refreshCategoryOptions(n.category || '', n.subcategory || '');
     if (n.remindAt) {
       el.remindBox.classList.remove('hidden');
       el.remindLabel.textContent = 'Ingatkan ✓';
@@ -674,6 +1071,9 @@
       el.rmTime.value = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
       el.rmRepeat.value = n.repeat || 'none';
       el.rmLead.value = String(n.leadMin == null ? 5 : n.leadMin);
+    } else {
+      el.remindBox.classList.add('hidden');
+      el.remindLabel.textContent = 'Ingatkan';
     }
     renderSaveBtn();
     w.scrollTo({ top: 0, behavior: 'smooth' });
@@ -683,7 +1083,12 @@
     resetForm();
   }
 
-  /* ---------------- Alarm Bersuara Pengingat Noted (Ulang tiap 5 menit sampai dicentang) ---------------- */
+  /* ---------------- Notifikasi & Alarm Berdasarkan Skala Prioritas ----------------
+     - High: Otomatis aktif notifikasi & alarm suara berulang tiap 1 jam sampai dicentang
+             (tanpa jam manual -> langsung aktif; dengan jam manual -> aktif saat jatuh tempo & ulang tiap 1 jam)
+     - Mid : Hanya notifikasi saja saat jatuh tempo, TANPA suara alarm
+     - Low : Senyap — tanpa notifikasi dan tanpa suara alarm
+     -------------------------------------------------------------------------------- */
   var _noteAlarmModal = null;
   var _noteAlarmHits = [];
   var _noteAlarmCtx = null;
@@ -722,6 +1127,31 @@
     if (map[id] != null) {
       delete map[id];
       writeNoteSnoozeMap(map);
+    }
+  }
+
+  function readMidNotifiedMap() {
+    try {
+      var raw = localStorage.getItem(NOTE_MID_NOTIFIED_KEY);
+      var parsed = raw ? JSON.parse(raw) : {};
+      return (parsed && typeof parsed === 'object') ? parsed : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function writeMidNotifiedMap(map) {
+    try {
+      localStorage.setItem(NOTE_MID_NOTIFIED_KEY, JSON.stringify(map || {}));
+    } catch (e) {}
+  }
+
+  function clearNoteMidNotified(id) {
+    if (!id) return;
+    var map = readMidNotifiedMap();
+    if (map[id] != null) {
+      delete map[id];
+      writeMidNotifiedMap(map);
     }
   }
 
@@ -840,11 +1270,17 @@
         if (snoozeMap[n.id] != null) { delete snoozeMap[n.id]; dirtySnooze = true; }
         return;
       }
-      if (!n.remindAt) return;
-      var d = relDue(n);
-      if (!d || d.fireAt > now) return;
+      var prio = normPrio(n.priority);
+      // Hanya prioritas High yang menyalakan alarm bersuara & pop-up berulang
+      if (prio !== 'high') return;
+
+      if (n.remindAt) {
+        var d = relDue(n);
+        if (!d || d.fireAt > now) return;
+      }
+      // Tanpa jam manual: High langsung aktif otomatis; bila ditunda, ulang tiap 1 jam
       var snzTs = snoozeMap[n.id];
-      if (snzTs && (nowMs - snzTs) < NOTE_SNOOZE_MS) return;
+      if (snzTs && (nowMs - snzTs) < HIGH_REPEAT_MS) return;
       hits.push(n);
     });
 
@@ -859,34 +1295,73 @@
     return hits;
   }
 
+  function getPendingMidNotifications(now) {
+    var midMap = readMidNotifiedMap();
+    var dirtyMid = false;
+    var existingIds = {};
+    var midHits = [];
+
+    S.Notes.all().forEach(function (n) {
+      existingIds[n.id] = true;
+      if (n.done) {
+        if (midMap[n.id] != null) { delete midMap[n.id]; dirtyMid = true; }
+        return;
+      }
+      if (normPrio(n.priority) !== 'mid' || !n.remindAt) return;
+      var d = relDue(n);
+      if (!d || d.fireAt > now) return;
+      var stamp = String(n.remindAt);
+      if (midMap[n.id] === stamp) return;
+      midMap[n.id] = stamp;
+      dirtyMid = true;
+      midHits.push(n);
+    });
+
+    Object.keys(midMap).forEach(function (k) {
+      if (!existingIds[k]) {
+        delete midMap[k];
+        dirtyMid = true;
+      }
+    });
+    if (dirtyMid) writeMidNotifiedMap(midMap);
+
+    return midHits;
+  }
+
   function renderNoteAlarmModalBody() {
     if (!_noteAlarmModal) return;
     var liveIds = {};
     _noteAlarmHits.forEach(function (x) { liveIds[x.id] = true; });
     var currentHits = S.Notes.all().filter(function (n) {
-      return liveIds[n.id] && !n.done;
+      return liveIds[n.id] && !n.done && normPrio(n.priority) === 'high';
     });
     _noteAlarmHits = currentHits;
 
     if (!currentHits.length) {
       closeNoteAlarmModal();
       render();
-      if (w.App && w.App.toast) w.App.toast('✓ Pengingat selesai! Alarm dimatikan.', 2400, 'ok');
+      if (w.App && w.App.toast) w.App.toast('✓ Prioritas High selesai! Alarm dimatikan.', 2400, 'ok');
       return;
     }
 
     var listHost = _noteAlarmModal.querySelector('#noteAlarmList');
     if (listHost) {
       listHost.innerHTML = currentHits.map(function (n) {
-        var prio = n.priority || 'mid';
-        var prioTag = prio === 'high' ? '🔴 High' : prio === 'slow' ? '🔵 Slow' : '🟡 Mid';
         var content = n.text
           ? renderChecklistContent(n.text, n.id, { alarm: true })
-          : '<div class="item-title">' + esc(n.audioId ? 'Voice note tersimpan' : 'Catatan pengingat') + '</div>';
+          : '<div class="item-title">' + esc(n.audioId ? 'Voice note tersimpan' : 'Catatan prioritas High') + '</div>';
+        var catBadge = n.category
+          ? '<span class="tag">📁 ' + esc(n.category + (n.subcategory ? ' › ' + n.subcategory : '')) + '</span>'
+          : '';
+        var timeBadge = n.remindAt
+          ? '<span class="tag danger">⏰ ' + esc(fmtDate(n.remindAt)) + '</span>'
+          : '<span class="tag danger">🔔 Otomatis High</span>';
+
         return '<div class="note-alarm-card" data-alarm-id="' + esc(n.id) + '">' +
           '<div class="note-alarm-meta">' +
-            '<span class="tag tag-prio-' + esc(prio) + '">' + prioTag + '</span>' +
-            '<span class="tag danger">⏰ ' + esc(fmtDate(n.remindAt)) + '</span>' +
+            '<span class="tag tag-prio-high">🔴 High</span>' +
+            catBadge +
+            timeBadge +
           '</div>' +
           content +
           '<div class="note-alarm-card-actions">' +
@@ -918,14 +1393,14 @@
     overlay.innerHTML =
       '<div class="wf-remind-modal-box note-alarm-box" role="dialog" aria-modal="true">' +
         '<div class="wf-remind-icon ringing">🔔</div>' +
-        '<div class="wf-remind-alarm-badge">🔔 Alarm Noted Aktif • Ulang tiap 5 menit sampai dicentang</div>' +
-        '<h3 class="wf-remind-title">Alarm Catatan & Pengingat!</h3>' +
-        '<div class="wf-remind-desc">Centang catatan yang sudah diselesaikan atau tunda 5 menit.</div>' +
+        '<div class="wf-remind-alarm-badge">🔴 Alarm Prioritas High • Ulang tiap 1 jam sampai dicentang</div>' +
+        '<h3 class="wf-remind-title">Alarm Catatan Prioritas High!</h3>' +
+        '<div class="wf-remind-desc">Centang catatan yang sudah diselesaikan atau tunda 1 jam.</div>' +
         '<div class="note-alarm-list" id="noteAlarmList"></div>' +
         '<div class="wf-remind-btn-group">' +
           '<button type="button" class="wf-remind-btn wf-remind-masuk" id="noteAlarmDoneAll">✓ Tandai Selesai & Matikan Alarm</button>' +
         '</div>' +
-        '<button type="button" class="wf-remind-close" id="noteAlarmSnooze">🔕 Tunda 5 Menit</button>' +
+        '<button type="button" class="wf-remind-close" id="noteAlarmSnooze">🔕 Tunda 1 Jam</button>' +
       '</div>';
 
     document.body.appendChild(overlay);
@@ -949,6 +1424,7 @@
           S.Notes.toggle(noteId);
         }
         clearNoteAlarmSnooze(noteId);
+        clearNoteMidNotified(noteId);
         render();
         if (w.Sync && typeof w.Sync.push === 'function') {
           try { w.Sync.push(); } catch (eSync) {}
@@ -969,6 +1445,7 @@
         var found = S.Notes.all().filter(function (x) { return x.id === item.id; })[0];
         if (found && !found.done) S.Notes.toggle(item.id);
         clearNoteAlarmSnooze(item.id);
+        clearNoteMidNotified(item.id);
       });
       closeNoteAlarmModal();
       render();
@@ -976,19 +1453,52 @@
         try { w.Sync.push(); } catch (eSync) {}
       }
       TG.haptic('success');
-      if (w.App && w.App.toast) w.App.toast('✓ Catatan pengingat ditandai selesai! Alarm berhenti.', 2600, 'ok');
+      if (w.App && w.App.toast) w.App.toast('✓ Catatan High ditandai selesai! Alarm berhenti.', 2600, 'ok');
     });
 
     overlay.querySelector('#noteAlarmSnooze').addEventListener('click', function () {
       var ids = _noteAlarmHits.map(function (x) { return x.id; });
       snoozeNoteAlarm(ids);
       closeNoteAlarmModal();
-      if (w.App && w.App.toast) w.App.toast('Alarm Noted ditunda — akan berbunyi lagi 5 menit kemudian.', 2600);
+      if (w.App && w.App.toast) w.App.toast('Alarm High ditunda — akan berbunyi lagi 1 jam kemudian.', 2600);
     });
   }
 
   /* ---------------- Pengingat jatuh tempo ---------------- */
+  function fireMidNotification(midHits) {
+    if (!midHits || !midHits.length) return;
+    midHits.forEach(function (m) {
+      var txt = (normalizeChecklistText(m.text) || (m.audioId ? 'Voice note tersimpan' : 'Catatan Mid')).split('\n')[0];
+      try {
+        if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+          var notif = new Notification('🟡 Pengingat Noted (Mid)', {
+            body: txt,
+            icon: 'assets/icons/icon-192.png',
+            tag: 'notes-mid-' + m.id
+          });
+          notif.onclick = function () {
+            try { window.focus(); } catch (eFoc) {}
+            if (w.App && w.App.go) w.App.go('workflow');
+            if (w.WorkflowUI && w.WorkflowUI.setTab) w.WorkflowUI.setTab('noted');
+            notif.close();
+          };
+        }
+      } catch (eNotif) {}
+      if (w.App && w.App.toast) {
+        w.App.toast('🟡 Pengingat Mid: ' + txt, 4000);
+      }
+    });
+  }
+
   function checkReminders() {
+    var now = new Date();
+    // 1. Prioritas Mid: Notifikasi saja tanpa alarm suara/modal/getar
+    var midHits = getPendingMidNotifications(now);
+    if (midHits.length) {
+      fireMidNotification(midHits);
+    }
+
+    // 2. Prioritas High: Notifikasi + Alarm bersuara ulang tiap 1 jam
     var hits = getActiveDueNoteHits();
     if (!hits.length) {
       if (_noteAlarmModal && _noteAlarmModal.parentNode) {
@@ -998,14 +1508,12 @@
       return;
     }
 
-    // Jika pop-up modal lain (mis. Alarm Absensi) sedang tampil, jangan ditumpuk
     var otherOverlay = document.querySelector('.wf-remind-modal-overlay:not(.note-alarm-overlay)');
     if (otherOverlay) {
       render();
       return;
     }
 
-    // Jika popup Noted sudah terbuka, pastikan suara & daftar tetap sinkron
     if (_noteAlarmModal && _noteAlarmModal.parentNode) {
       hits.forEach(function (h) {
         if (!_noteAlarmHits.some(function (x) { return x.id === h.id; })) {
@@ -1021,10 +1529,10 @@
       if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
         var first = hits[0];
         var previewBody = hits.length === 1
-          ? (normalizeChecklistText(first.text) || (first.audioId ? 'Voice note tersimpan' : 'Catatan pengingat'))
-          : (hits.length + ' pengingat Noted jatuh tempo.');
-        var notif = new Notification('🔔 Alarm Noted (' + hits.length + ')', {
-          body: previewBody + '\nUlang tiap 5 menit sampai dicentang.',
+          ? (normalizeChecklistText(first.text) || (first.audioId ? 'Voice note tersimpan' : 'Catatan prioritas High'))
+          : (hits.length + ' catatan prioritas High aktif.');
+        var notif = new Notification('🔴 Alarm Noted High (' + hits.length + ')', {
+          body: previewBody + '\nUlang tiap 1 jam sampai dicentang.',
           icon: 'assets/icons/icon-192.png',
           tag: 'notes-alarm-' + first.id,
           renotify: true,
@@ -1072,6 +1580,20 @@
     _inited = true;
     el.text = $('#noteText');
     el.btnSave = $('#btnSave');
+    el.prioHint = $('#notePrioHint');
+    el.catSelect = $('#noteCatSelect');
+    el.subSelect = $('#noteSubSelect');
+    el.btnAddCat = $('#btnAddNoteCat');
+    el.btnAddSub = $('#btnAddNoteSub');
+    el.catInline = $('#noteCatInline');
+    el.catInlineInput = $('#noteCatInlineInput');
+    el.btnCatInlineSave = $('#btnNoteCatInlineSave');
+    el.btnCatInlineCancel = $('#btnNoteCatInlineCancel');
+    el.treeToolbar = $('#noteTreeToolbar');
+    el.treeSummary = $('#noteTreeSummary');
+    el.btnExpandAll = $('#btnNoteExpandAll');
+    el.btnCollapseAll = $('#btnNoteCollapseAll');
+
     renderSaveBtn();
     el.btnMic = $('#btnMic');
     el.micLabel = $('#micLabel');
@@ -1097,6 +1619,47 @@
     el.filter = $('#noteFilter');
     el.badge = $('#badgeNotes');
 
+    // Dropdown & inline Kategori / Sub Kategori
+    refreshCategoryOptions('', '');
+    if (el.catSelect) {
+      el.catSelect.addEventListener('change', function () {
+        refreshCategoryOptions(el.catSelect.value, '');
+        if (inlineCatMode === 'sub') closeInlineCategoryInput();
+        if (TG && TG.haptic) TG.haptic('select');
+      });
+    }
+    if (el.btnAddCat) {
+      el.btnAddCat.addEventListener('click', function () {
+        if (inlineCatMode === 'cat') { closeInlineCategoryInput(); return; }
+        openInlineCategoryInput('cat');
+      });
+    }
+    if (el.btnAddSub) {
+      el.btnAddSub.addEventListener('click', function () {
+        if (inlineCatMode === 'sub') { closeInlineCategoryInput(); return; }
+        openInlineCategoryInput('sub');
+      });
+    }
+    if (el.btnCatInlineSave) {
+      el.btnCatInlineSave.addEventListener('click', function () { saveInlineCategory(); });
+    }
+    if (el.btnCatInlineCancel) {
+      el.btnCatInlineCancel.addEventListener('click', function () { closeInlineCategoryInput(); });
+    }
+    if (el.catInlineInput) {
+      el.catInlineInput.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { e.preventDefault(); saveInlineCategory(); }
+        else if (e.key === 'Escape') { closeInlineCategoryInput(); }
+      });
+    }
+
+    if (el.btnExpandAll) {
+      el.btnExpandAll.addEventListener('click', function () { expandAllFolders(); });
+    }
+    if (el.btnCollapseAll) {
+      el.btnCollapseAll.addEventListener('click', function () { collapseAllFolders(); });
+    }
+
     // Prioritas selector binding
     var prioBar = $('#notePriorityBar');
     if (prioBar) {
@@ -1104,6 +1667,9 @@
         var chip = e.target.closest('.priority-chip');
         if (!chip) return;
         setPriority(chip.dataset.prio);
+        if (normPrio(chip.dataset.prio) === 'high' || normPrio(chip.dataset.prio) === 'mid') {
+          requestNoteNotifPermission();
+        }
         TG.haptic('select');
       });
     }
@@ -1142,7 +1708,7 @@
       });
     }
 
-    // Mikrofon & Speech-to-text
+    // Mikrofon & Speech-to-text -> Selesai rekam otomatis masuk Pool lengkap dengan checkbox
     if (el.btnMic) {
       if (!Voice.supported) {
         el.btnMic.classList.add('hidden');
@@ -1158,8 +1724,41 @@
             el.recBar.classList.add('hidden');
             el.micLabel.textContent = 'Rekam';
             el.btnMic.classList.remove('rec');
-            setPending(blob, dur);
+
+            if (editing) {
+              setPending(blob, dur);
+              TG.haptic('success');
+              return;
+            }
+
+            var catObj = getSelectedCategory();
+            var rawTranscript = el.text ? el.text.value : '';
+            var voiceText = ensureChecklistLines(rawTranscript);
+            if (!voiceText) {
+              voiceText = CHK_OPEN + 'Catatan suara (' + fmt(dur || 0) + ')';
+            }
+
+            var audioUrl = '';
+            try { audioUrl = URL.createObjectURL(blob); } catch (eUrl) {}
+
+            notesPool.push({
+              text: voiceText,
+              priority: normPrio(currentPriority),
+              category: catObj.category,
+              subcategory: catObj.subcategory,
+              remindAt: collectReminder(),
+              repeat: el.rmRepeat ? el.rmRepeat.value : 'none',
+              leadMin: Number(el.rmLead && el.rmLead.value) || 0,
+              audio: { blob: blob, dur: dur, url: audioUrl }
+            });
+
+            clearComposerKeepingCategory();
+            clearPending();
+            renderNotesPool();
             TG.haptic('success');
+            if (w.App && w.App.toast) {
+              w.App.toast('🎙 Rekaman masuk ke Pool dengan checkbox', 2600, 'ok');
+            }
           });
 
           var initialText = el.text.value;
@@ -1194,7 +1793,7 @@
       }
     }
 
-    // Preview rekaman
+    // Preview rekaman (saat edit)
     if (el.btnPlayPreview) {
       el.btnPlayPreview.addEventListener('click', function () {
         if (!pendingAudio) return;
@@ -1248,9 +1847,19 @@
       });
     }
 
-    // Aksi item (delegasi)
+    // Aksi item & folder lipat (delegasi)
     if (el.list) {
       el.list.addEventListener('click', function (e) {
+        var subHead = e.target.closest('[data-folder-sub]');
+        if (subHead) {
+          toggleSubfolderCollapse(subHead.dataset.folderSubCat || '', subHead.dataset.folderSub || '');
+          return;
+        }
+        var catHead = e.target.closest('[data-folder-cat]');
+        if (catHead) {
+          toggleFolderCollapse(catHead.dataset.folderCat || '');
+          return;
+        }
         var lineToggle = e.target.closest('[data-line-toggle]');
         if (lineToggle) {
           toggleNoteLine(lineToggle.dataset.lineToggle, lineToggle.dataset.lineIdx);
@@ -1266,6 +1875,7 @@
           var n = S.Notes.toggle(t.dataset.toggle);
           if (n && n.done) {
             clearNoteAlarmSnooze(n.id);
+            clearNoteMidNotified(n.id);
           }
           TG.haptic(n && n.done ? 'success' : 'select');
           render();
@@ -1280,11 +1890,15 @@
           TG.confirm('Hapus catatan ini?', function (ok) {
             if (!ok) return;
             clearNoteAlarmSnooze(id);
+            clearNoteMidNotified(id);
             S.Notes.remove(id);
             if (editing === id) cancelEdit();
             render();
             if (_noteAlarmModal && _noteAlarmModal.parentNode) {
               renderNoteAlarmModalBody();
+            }
+            if (w.Sync && typeof w.Sync.push === 'function') {
+              try { w.Sync.push(); } catch (eSync) {}
             }
             TG.haptic('success');
             w.App.toast('Catatan dihapus');
@@ -1320,7 +1934,11 @@
 
   w.NotesUI = {
     init: init,
-    render: render,
+    render: function () {
+      refreshCategoryOptions();
+      render();
+    },
+    refreshCategories: refreshCategoryOptions,
     reset: cancelEdit,
     check: checkReminders,
     setPriority: setPriority,

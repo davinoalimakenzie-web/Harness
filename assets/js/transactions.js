@@ -1134,18 +1134,33 @@
     var dLater = new Date(Date.now() + 3600000);
     var defTime = String(dLater.getHours()).padStart(2, '0') + ':' + String(dLater.getMinutes()).padStart(2, '0');
 
+    var cats = (S.Notes && typeof S.Notes.categories === 'function') ? S.Notes.categories() : [];
+    var catOptionsHtml = '<option value="">Tanpa Kategori</option>' + cats.map(function (c) {
+      return '<option value="' + esc(c.name) + '">' + esc(c.name) + '</option>';
+    }).join('');
+
     var html =
       '<div class="qn-wrap">' +
         '<div class="fld">' +
           '<label for="qnText">Catatan / Pengingat *</label>' +
           '<textarea id="qnText" class="qn-textarea" maxlength="400" placeholder="Tulis catatan atau pengingat cepat..."></textarea>' +
         '</div>' +
+        '<div class="qn-cat-row">' +
+          '<div class="fld" style="margin:0;flex:1;min-width:0">' +
+            '<label for="qnCatSelect">Kategori</label>' +
+            '<select id="qnCatSelect" class="note-cat-select">' + catOptionsHtml + '</select>' +
+          '</div>' +
+          '<div class="fld" style="margin:0;flex:1;min-width:0">' +
+            '<label for="qnSubSelect">Sub Kategori</label>' +
+            '<select id="qnSubSelect" class="note-cat-select" disabled><option value="">Tanpa Sub Kategori</option></select>' +
+          '</div>' +
+        '</div>' +
         '<div class="qn-prio-row">' +
           '<span class="note-prio-lbl">Prioritas:</span>' +
           '<div class="note-prio-chips" id="qnPrioBar">' +
             '<button type="button" class="priority-chip prio-high" data-qnprio="high">🔴 High</button>' +
             '<button type="button" class="priority-chip prio-mid active" data-qnprio="mid">🟡 Mid</button>' +
-            '<button type="button" class="priority-chip prio-slow" data-qnprio="slow">🔵 Slow</button>' +
+            '<button type="button" class="priority-chip prio-low" data-qnprio="low">🔵 Low</button>' +
           '</div>' +
         '</div>' +
         '<div>' +
@@ -1165,6 +1180,8 @@
     w.App.sheet('📝 Catat Cepat (Noted)', html, function (body) {
       var q = function (sel) { return body.querySelector(sel); };
       var txtEl = q('#qnText');
+      var catEl = q('#qnCatSelect');
+      var subEl = q('#qnSubSelect');
       var errEl = q('#qnErr');
       var rmBtn = q('#qnToggleRemind');
       var rmBox = q('#qnRemindBox');
@@ -1174,6 +1191,22 @@
       var openTabBtn = q('#qnOpenTab');
       var prio = 'mid';
       var useRemind = false;
+
+      if (catEl && subEl) {
+        catEl.addEventListener('change', function () {
+          var selName = String(catEl.value || '').trim();
+          var found = cats.filter(function (c) { return c.name === selName; })[0];
+          var subHtml = '<option value="">Tanpa Sub Kategori</option>';
+          if (found && found.subs && found.subs.length) {
+            subHtml += found.subs.map(function (s) {
+              return '<option value="' + esc(s) + '">' + esc(s) + '</option>';
+            }).join('');
+          }
+          subEl.innerHTML = subHtml;
+          subEl.value = '';
+          subEl.disabled = !selName;
+        });
+      }
 
       function showQnErr(msg) {
         if (!errEl) return;
@@ -1235,12 +1268,16 @@
             if (txtEl) txtEl.focus();
             return;
           }
+          var selCat = catEl ? String(catEl.value || '').trim() : '';
+          var selSub = (selCat && subEl) ? String(subEl.value || '').trim() : '';
           var remindAt = (useRemind && rmDate && rmDate.value)
             ? (rmDate.value + 'T' + ((rmTime && rmTime.value) || '09:00'))
             : null;
           S.Notes.add({
             text: text,
             priority: prio,
+            category: selCat,
+            subcategory: selSub,
             remindAt: remindAt,
             repeat: 'none',
             leadMin: 0
@@ -1254,6 +1291,9 @@
           w.App.closeSheet();
           if (TG && TG.haptic) TG.haptic('success');
           toast('✓ Catatan disimpan ke Noted');
+          if (prio === 'high' && w.NotesUI && typeof w.NotesUI.check === 'function') {
+            setTimeout(function () { try { w.NotesUI.check(); } catch (eChk) {} }, 350);
+          }
         });
       }
     });

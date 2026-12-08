@@ -98,10 +98,11 @@
       settings: {
         name: 'Ali', rate: 50000, modal: 0,
         noteMax: 200,
-        categories: defaultCategories()
+        categories: defaultCategories(),
+        noteCategories: []
       },
       accounts: defaultAccounts(),
-      notes: [],      // {id, text, remindAt, repeat, leadMin, done, doneAt, createdAt, audioId, audioMeta}
+      notes: [],      // {id, text, category, subcategory, priority, remindAt, repeat, leadMin, done, doneAt, createdAt, updatedAt, audioId, audioMeta}
       txs: [],        // {id, account_id, category_id, type, group, sub, amount, transaction_date, note, created_at, deleted_at, idem_key}
       pool: [],       // transaksi dari chat bot yang menunggu menekan "Simpan" di dashboard
       pendingPush: [],// transaksi lokal yang belum terkirim ke server bot (sinkron)
@@ -253,6 +254,9 @@
     if (!Array.isArray(out.settings.categories) || !out.settings.categories.length) {
       out.settings.categories = defaultCategories();
     }
+    if (!Array.isArray(out.settings.noteCategories)) {
+      out.settings.noteCategories = [];
+    }
     out.settings.noteMax = out.settings.noteMax || 200;
 
     // Normalisasi akun
@@ -379,21 +383,114 @@
     }
   };
 
-  /* ---------------- Notes (fitur pengingat voice, tetap dipertahankan) ---------------- */
+  /* ---------------- Notes (fitur pengingat voice & kategori lipat) ---------------- */
+  function normalizeNoteCategoryList(rawList) {
+    var map = {};
+    var res = [];
+    function ensureCat(name) {
+      var nm = String(name || '').trim();
+      if (!nm) return null;
+      var k = nm.toLowerCase();
+      if (!map[k]) {
+        map[k] = { name: nm, subs: [], _subMap: {} };
+        res.push(map[k]);
+      }
+      return map[k];
+    }
+    (Array.isArray(rawList) ? rawList : []).forEach(function (c) {
+      var obj = typeof c === 'string' ? { name: c, subs: [] } : c;
+      if (!obj || !obj.name) return;
+      var entry = ensureCat(obj.name);
+      if (!entry) return;
+      (Array.isArray(obj.subs) ? obj.subs : []).forEach(function (s) {
+        var sn = String(typeof s === 'string' ? s : (s && s.name) || '').trim();
+        if (!sn) return;
+        var sk = sn.toLowerCase();
+        if (!entry._subMap[sk]) {
+          entry._subMap[sk] = true;
+          entry.subs.push(sn);
+        }
+      });
+    });
+    // Sertakan pula kategori/subkategori yang sudah menempel di catatan
+    (state.notes || []).forEach(function (n) {
+      if (!n || !n.category) return;
+      var entry = ensureCat(n.category);
+      if (entry && n.subcategory) {
+        var sn = String(n.subcategory).trim();
+        var sk = sn.toLowerCase();
+        if (sn && !entry._subMap[sk]) {
+          entry._subMap[sk] = true;
+          entry.subs.push(sn);
+        }
+      }
+    });
+    return res.map(function (c) { return { name: c.name, subs: c.subs.slice() }; });
+  }
+
   var Notes = {
     all: function () { return state.notes; },
+    categories: function () {
+      if (!state.settings) state.settings = { noteCategories: [] };
+      var norm = normalizeNoteCategoryList(state.settings.noteCategories);
+      return norm;
+    },
+    addCategory: function (name) {
+      var nm = String(name || '').trim();
+      if (!nm) return null;
+      if (!state.settings) state.settings = {};
+      var list = normalizeNoteCategoryList(state.settings.noteCategories);
+      var existing = list.filter(function (c) { return c.name.toLowerCase() === nm.toLowerCase(); })[0];
+      if (!existing) {
+        existing = { name: nm, subs: [] };
+        list.push(existing);
+      }
+      state.settings.noteCategories = list;
+      save();
+      return existing;
+    },
+    addSubcategory: function (catName, subName) {
+      var cn = String(catName || '').trim();
+      var sn = String(subName || '').trim();
+      if (!cn || !sn) return null;
+      if (!state.settings) state.settings = {};
+      var list = normalizeNoteCategoryList(state.settings.noteCategories);
+      var cat = list.filter(function (c) { return c.name.toLowerCase() === cn.toLowerCase(); })[0];
+      if (!cat) {
+        cat = { name: cn, subs: [] };
+        list.push(cat);
+      }
+      var hasSub = cat.subs.some(function (s) { return s.toLowerCase() === sn.toLowerCase(); });
+      if (!hasSub) cat.subs.push(sn);
+      state.settings.noteCategories = list;
+      save();
+      return cat;
+    },
     add: function (o) {
+      var nowIso = new Date().toISOString();
+      var prio = o && o.priority ? String(o.priority).toLowerCase() : 'mid';
+      if (prio === 'slow') prio = 'low';
       var n = Object.assign({
-        id: uid(), text: '', remindAt: null, repeat: 'none', leadMin: 5,
-        done: false, doneAt: null, createdAt: new Date().toISOString(),
+        id: uid(), text: '', category: '', subcategory: '', priority: prio,
+        remindAt: null, repeat: 'none', leadMin: 5,
+        done: false, doneAt: null, createdAt: nowIso, updatedAt: nowIso,
         audioId: null, audioMeta: null
       }, o);
+      if (String(n.priority || '').toLowerCase() === 'slow') n.priority = 'low';
+      n.category = String(n.category || '').trim();
+      n.subcategory = n.category ? String(n.subcategory || '').trim() : '';
       state.notes.unshift(n); save();
       return n;
     },
     update: function (id, patch) {
       var n = state.notes.filter(function (x) { return x.id === id; })[0];
-      if (n) { Object.assign(n, patch); save(); }
+      if (n) {
+        Object.assign(n, patch, { updatedAt: new Date().toISOString() });
+        if (String(n.priority || '').toLowerCase() === 'slow') n.priority = 'low';
+        if (n.category != null) n.category = String(n.category || '').trim();
+        if (n.subcategory != null) n.subcategory = n.category ? String(n.subcategory || '').trim() : '';
+        save();
+      }
       return n;
     },
     remove: function (id) {
@@ -405,8 +502,10 @@
     toggle: function (id) {
       var n = state.notes.filter(function (x) { return x.id === id; })[0];
       if (n) {
+        var nowIso = new Date().toISOString();
         n.done = !n.done;
-        n.doneAt = n.done ? new Date().toISOString() : null;
+        n.doneAt = n.done ? nowIso : null;
+        n.updatedAt = nowIso;
         if (n.done) {
           if (n.remindAt) n.remindAtSaved = n.remindAt;
           n.remindAt = null;
