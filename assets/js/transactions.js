@@ -1204,6 +1204,9 @@
       }
 
       if (txtEl) {
+        if (w.NotesUI && typeof w.NotesUI.bindChecklistInput === 'function') {
+          w.NotesUI.bindChecklistInput(txtEl);
+        }
         txtEl.addEventListener('input', clearQnErr);
         setTimeout(function () { try { txtEl.focus(); } catch (e) {} }, 120);
       }
@@ -1222,7 +1225,10 @@
 
       if (saveBtn) {
         saveBtn.addEventListener('click', function () {
-          var text = txtEl ? txtEl.value.trim() : '';
+          var rawVal = txtEl ? txtEl.value : '';
+          var text = (w.NotesUI && typeof w.NotesUI.normalizeChecklistText === 'function')
+            ? w.NotesUI.normalizeChecklistText(rawVal)
+            : rawVal.trim();
           if (!text) {
             showQnErr('Isi catatan wajib ditulis sebelum disimpan.');
             if (TG && TG.haptic) TG.haptic('warning');
