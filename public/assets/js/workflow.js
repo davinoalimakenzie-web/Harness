@@ -572,12 +572,12 @@
 
   function getEffectiveThp(s) {
     if (payrollData.thpLocked && payrollData.thpLockedAmount != null) {
-      return Math.max(0, Math.round(Number(payrollData.thpLockedAmount) || 0));
+      return Math.round(Number(payrollData.thpLockedAmount) || 0);
     }
     if (payrollData.thpManual !== null && payrollData.thpManual !== undefined && payrollData.thpManual !== '') {
-      return Math.max(0, Math.round(Number(payrollData.thpManual) || 0));
+      return Math.round(Number(payrollData.thpManual) || 0);
     }
-    return Math.max(0, Math.round((s && s.totalGajiBersih) || 0));
+    return Math.round((s && s.totalGajiBersih) || 0);
   }
 
   function syncThpUi(s) {
@@ -588,8 +588,12 @@
     var isLocked = !!payrollData.thpLocked;
     var hasManual = (payrollData.thpManual !== null && payrollData.thpManual !== undefined && payrollData.thpManual !== '');
     var val = getEffectiveThp(s);
+    var isNeg = !isLocked && val < 0;
 
-    if (wrap) wrap.classList.toggle('locked', isLocked);
+    if (wrap) {
+      wrap.classList.toggle('locked', isLocked);
+      wrap.classList.toggle('is-negative', isNeg);
+    }
     if (btnLock) {
       btnLock.classList.toggle('is-locked', isLocked);
       btnLock.setAttribute('aria-pressed', isLocked ? 'true' : 'false');
@@ -608,7 +612,7 @@
       if (isLocked) {
         noteEl.textContent = '🔒 Terkunci · masuk Gaji Intika & Dana Bank 10%';
       } else if (hasManual) {
-        noteEl.textContent = 'Manual · hitungan sistem ' + rupiah(s.totalGajiBersih);
+        noteEl.textContent = 'Manual (kosongkan untuk otomatis) · sistem ' + rupiah(s.totalGajiBersih);
       } else {
         noteEl.textContent = 'Otomatis · bisa diedit sebelum dikunci';
       }
@@ -1035,17 +1039,22 @@
       inThp.addEventListener('focus', function () {
         if (payrollData.thpLocked) return;
         var val = getEffectiveThp(calculateSummary());
-        this.value = val > 0 ? String(val) : '';
+        this.value = val !== 0 ? String(val) : '';
         try { this.select(); } catch (e) {}
       });
       inThp.addEventListener('input', function () {
         if (payrollData.thpLocked) return;
-        var digits = String(this.value || '').replace(/\D/g, '');
-        if (this.value !== digits) this.value = digits;
+        var raw = String(this.value || '').replace(/[^0-9-]/g, '');
+        var neg = raw.charAt(0) === '-' ? '-' : '';
+        var digits = raw.replace(/-/g, '');
+        var norm = neg + digits;
+        if (this.value !== norm) this.value = norm;
         if (digits === '') {
           payrollData.thpManual = null;
         } else {
-          payrollData.thpManual = parseInt(digits, 10) || 0;
+          var parsedVal = parseInt(norm, 10);
+          var autoNow = Math.round((calculateSummary() && calculateSummary().totalGajiBersih) || 0);
+          payrollData.thpManual = (isNaN(parsedVal) || parsedVal === autoNow) ? null : parsedVal;
         }
         saveMonthData();
         syncThpUi(calculateSummary());
@@ -1225,6 +1234,17 @@
         selectedDate = dt;
         saveMonthData();
         renderAll();
+      });
+    }
+
+    // Tombol Kembali ke Beranda (di sebelah kiri tab Absensi)
+    var btnBackHome = $('#wfBtnBackHome');
+    if (btnBackHome) {
+      btnBackHome.addEventListener('click', function () {
+        if (w.App && typeof w.App.go === 'function') {
+          w.App.go('home');
+        }
+        if (TG && TG.haptic) TG.haptic('select');
       });
     }
 

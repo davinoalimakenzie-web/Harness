@@ -404,6 +404,9 @@
   <section id="view-workflow" class="view fx-workflow">
     <!-- Sub-Nav Switcher Workflow -->
     <div class="wf-tabs-bar">
+      <button type="button" class="wf-back-btn" id="wfBtnBackHome" aria-label="Kembali ke Beranda" title="Kembali ke Beranda">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
+      </button>
       <button type="button" class="wf-tab-btn active" data-wftab="absensi">
         <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M19 3h-1V1h-2v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11zM7 10h5v5H7z"/></svg>
         <span>Absensi</span>
@@ -634,7 +637,7 @@
               <div class="wf-thp-right">
                 <div class="wf-thp-input-wrap" id="wfThpInputWrap">
                   <span class="wf-thp-rp">Rp</span>
-                  <input type="text" inputmode="numeric" id="wfInThp" class="wf-thp-input" value="0" aria-label="Nominal THP" title="Edit nominal THP sebelum dikunci">
+                  <input type="text" inputmode="text" id="wfInThp" class="wf-thp-input" value="0" aria-label="Nominal THP" title="Edit nominal THP sebelum dikunci">
                 </div>
                 <button type="button" class="wf-thp-lock-btn" id="wfBtnLockThp" aria-label="Kunci THP ke Cashflow Alima dan Dana Bank 10%" title="Kunci THP &amp; masukkan ke Cashflow Alima (Gaji Intika) + Kas Wajib 10%">
                   <svg class="wf-lock-svg unlocked" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
