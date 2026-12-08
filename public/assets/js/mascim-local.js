@@ -2606,31 +2606,139 @@
     db.parts = db.parts.filter(function (x) { return x.id !== partId; });
     recordDeletedId('deletedPartIds', partId);
 
+    // Bersihkan sisa entri batal-part lama bila ada
     var cfBatalId = 'cf-batal-part-' + partId;
     var bfBatalId = 'bf-batal-part-' + partId;
-
-    if (p.capitalCost > 0 && !db.cashflow.some(function (c) { return c && c.id === cfBatalId; })) {
-      addCashflowEntry({
-        id: cfBatalId,
-        orderId: order.id, entryType: 'Koreksi',
-        description: 'Batal modal ' + p.partName + ' — nota ' + refOf(order),
-        moneyIn: p.capitalCost, moneyOut: 0, entryDate: now
-      });
+    db.cashflow = db.cashflow.filter(function (c) {
+      if (c && c.id === cfBatalId) {
+        recordDeletedId('deletedCashflowIds', c.id);
+        return false;
+      }
+      return true;
+    });
+    db.bank = db.bank.filter(function (b) {
+      if (b && (b.id === bfBatalId || (b.partId && b.partId === partId))) {
+        recordDeletedId('deletedBankIds', b.id);
+        if (w.NavaBank && typeof w.NavaBank.remove === 'function') {
+          try { w.NavaBank.remove(b.id); } catch (eNbOld) {}
+        }
+        return false;
+      }
+      return true;
+    });
+    if (w.NavaBank && typeof w.NavaBank.remove === 'function') {
+      try { w.NavaBank.remove(bfBatalId); } catch (eNbOld2) {}
     }
-    if (p.fundingSource === 'Dana Bank' && p.capitalCost > 0) {
-      // Pastikan hanya membuat 1 pengembalian Dana Bank per partId (anti-double return)
-      var alreadyBatalBank = db.bank.some(function (b) {
-        return b && !b.reversedAt && (b.id === bfBatalId || (b.partId && b.partId === partId && b.moneyIn > 0));
+
+    // Cabut langsung entri Modal Sparepart di Mas Cim Cashflow (tanpa menciptakan entri Koreksi)
+    if (p.capitalCost > 0) {
+      var candCfs = db.cashflow.filter(function (c) {
+        if (!c || c.orderId !== order.id || c.entryType !== 'Modal Sparepart') return false;
+        if (c.moneyOut !== p.capitalCost) return false;
+        if (p.partName && String(c.description || '').indexOf(p.partName) === 0) return true;
+        return false;
       });
-      if (!alreadyBatalBank) {
-        addBankEntry({
-          id: bfBatalId,
-          partId: partId,
-          isPartCancel: true,
-          orderId: order.id,
-          description: 'Batal ' + p.partName,
-          moneyIn: p.capitalCost, moneyOut: 0, entryDate: now
+      if (!candCfs.length) {
+        candCfs = db.cashflow.filter(function (c) {
+          return c && c.orderId === order.id && c.entryType === 'Modal Sparepart' && c.moneyOut === p.capitalCost;
         });
+      }
+      var matchedCf = null;
+      if (candCfs.length === 1) {
+        matchedCf = candCfs[0];
+      } else if (candCfs.length > 1) {
+        var pTsCf = Date.parse(p.createdAt || '');
+        if (isFinite(pTsCf)) {
+          candCfs.sort(function (a, b) {
+            return Math.abs(Date.parse(a.createdAt || a.entryDate || '') - pTsCf) -
+                   Math.abs(Date.parse(b.createdAt || b.entryDate || '') - pTsCf);
+          });
+        }
+        matchedCf = candCfs[0];
+      }
+      if (matchedCf) {
+        db.cashflow = db.cashflow.filter(function (c) { return c && c.id !== matchedCf.id; });
+        recordDeletedId('deletedCashflowIds', matchedCf.id);
+      }
+    }
+
+    // Cabut langsung mutasi Beli Part di Dana Bank (tanpa memicu pengembalian ganda)
+    if (p.fundingSource === 'Dana Bank' && p.capitalCost > 0) {
+      var expBankDesc = 'Beli ' + p.partName + ' — nota ' + refOf(order);
+      var candBanks = db.bank.filter(function (b) {
+        if (!b || b.reversedAt || b.moneyOut !== p.capitalCost) return false;
+        if (b.orderId !== order.id) return false;
+        if (b.description === expBankDesc) return true;
+        if (p.partName && String(b.description || '').indexOf(p.partName) >= 0) return true;
+        return false;
+      });
+      if (!candBanks.length) {
+        candBanks = db.bank.filter(function (b) {
+          return b && !b.reversedAt && b.orderId === order.id && b.moneyOut === p.capitalCost;
+        });
+      }
+      var matchedBank = null;
+      if (candBanks.length === 1) {
+        matchedBank = candBanks[0];
+      } else if (candBanks.length > 1) {
+        var pTsBk = Date.parse(p.createdAt || '');
+        if (isFinite(pTsBk)) {
+          candBanks.sort(function (a, b) {
+            return Math.abs(Date.parse(a.createdAt || a.entryDate || '') - pTsBk) -
+                   Math.abs(Date.parse(b.createdAt || b.entryDate || '') - pTsBk);
+          });
+        }
+        matchedBank = candBanks[0];
+      }
+      if (matchedBank) {
+        db.bank = db.bank.filter(function (b) { return b && b.id !== matchedBank.id; });
+        recordDeletedId('deletedBankIds', matchedBank.id);
+        if (w.NavaBank && typeof w.NavaBank.remove === 'function') {
+          try { w.NavaBank.remove(matchedBank.id); } catch (eNbRem) {}
+        }
+      }
+
+      // Pastikan total pengembalian Dana Bank tidak melebihi sisa modal part aktif
+      var remUsed = db.parts.filter(function (x) {
+        return x && x.orderId === order.id && x.fundingSource === FUNDING_PART;
+      }).reduce(function (s, x) { return s + (x.capitalCost || 0); }, 0);
+      var curRet = db.bank.filter(function (b) {
+        return b && b.orderId === order.id && !b.reversedAt && !isPartCancelEntry(b);
+      }).reduce(function (s, b) { return s + (b.moneyIn || 0); }, 0);
+      if (curRet > remUsed) {
+        var exRet = curRet - remUsed;
+        for (var bi = db.bank.length - 1; bi >= 0 && exRet > 0; bi--) {
+          var br = db.bank[bi];
+          if (!br || br.orderId !== order.id || br.reversedAt || isPartCancelEntry(br) || !(br.moneyIn > 0)) continue;
+          if (br.moneyIn <= exRet) {
+            exRet -= br.moneyIn;
+            db.bank.splice(bi, 1);
+            recordDeletedId('deletedBankIds', br.id);
+            if (w.NavaBank && typeof w.NavaBank.remove === 'function') {
+              try { w.NavaBank.remove(br.id); } catch (eNbR2) {}
+            }
+          } else {
+            br.moneyIn -= exRet;
+            exRet = 0;
+            if (w.NavaBank && typeof w.NavaBank.remove === 'function') {
+              try { w.NavaBank.remove(br.id); } catch (eNbR3) {}
+            }
+            if (w.NavaBank && typeof w.NavaBank.add === 'function' && br.moneyIn > 0) {
+              try {
+                w.NavaBank.add({
+                  id: br.id,
+                  description: br.description,
+                  moneyIn: br.moneyIn,
+                  moneyOut: 0,
+                  date: String(br.entryDate || now).slice(0, 10),
+                  fund: 'darurat',
+                  kind: 'sparepart',
+                  isReturn: true
+                });
+              } catch (eNbR4) {}
+            }
+          }
+        }
       }
     }
     // Saat masih Progress atau Done (revisi nota), jasa memang sedang disesuaikan —
@@ -2835,15 +2943,20 @@
     var db = load();
     var row = db.payments.filter(function (x) { return x.id === paymentId; })[0];
     if (!row) throw notFound('Pembayaran tidak ditemukan');
-    var order = getOrder(row.orderId);
     db.payments = db.payments.filter(function (x) { return x.id !== paymentId; });
-    // Kembalikan uangnya sebagai Koreksi supaya saldo cashflow tetap benar
-    // tanpa menghapus riwayat.
-    addCashflowEntry({
-      orderId: order.id, entryType: 'Koreksi',
-      description: 'Batal pembayaran nota ' + refOf(order),
-      moneyIn: 0, moneyOut: row.amount, entryDate: nowIso()
-    });
+    recordDeletedId('deletedPaymentIds', paymentId);
+    // Cabut langsung entri pembayaran terkait di cashflow agar tidak meninggalkan entri Koreksi
+    var matchedCfPay = db.cashflow.filter(function (c) {
+      if (!c) return false;
+      if (c.paymentId && c.paymentId === paymentId) return true;
+      return c.orderId === row.orderId &&
+        (c.entryType === 'DP' || c.entryType === 'Pembayaran Servis' || c.entryType === 'Pelunasan') &&
+        c.moneyIn === row.amount;
+    })[0];
+    if (matchedCfPay) {
+      db.cashflow = db.cashflow.filter(function (c) { return c && c.id !== matchedCfPay.id; });
+      recordDeletedId('deletedCashflowIds', matchedCfPay.id);
+    }
     var o = db.orders.filter(function (x) { return x.id === row.orderId; })[0];
     // Pembayaran dibatalkan -> sisa tagihan berubah -> status jadi tidak pasti.
     markNggandul(o, 'Pembayaran ' + row.amount.toLocaleString('id-ID') +
@@ -3122,9 +3235,6 @@
     var db = load();
     var r = db.cashflow.filter(function (x) { return x && x.id === id; })[0];
     if (!r) throw notFound('Entri cashflow tidak ditemukan');
-    if (r.entryType === 'Koreksi') {
-      throw bad('Transaksi berstatus Koreksi hanya bisa diedit, tidak dihapus lewat menu ini.');
-    }
 
     var pinVal = String(body.owner_pin != null ? body.owner_pin : (body.pin != null ? body.pin : '')).trim();
     if (pinVal !== '1234') {
@@ -3138,13 +3248,44 @@
 
     var now = nowIso();
     var removedBankIds = [];
+    var removedAlimaTxIds = [];
+    var isKoreksiEntry = (r.entryType === 'Koreksi');
+
+    function removeBankById(bid) {
+      if (!bid) return;
+      recordDeletedId('deletedBankIds', bid);
+      if (removedBankIds.indexOf(bid) < 0) removedBankIds.push(bid);
+      if (w.NavaBank && typeof w.NavaBank.remove === 'function') {
+        try { w.NavaBank.remove(bid); } catch (eNb) {}
+      }
+    }
 
     function removeBankRow(b) {
       if (!b) return;
-      recordDeletedId('deletedBankIds', b.id);
-      removedBankIds.push(b.id);
-      if (w.NavaBank && typeof w.NavaBank.remove === 'function') {
-        try { w.NavaBank.remove(b.id); } catch (eNb) {}
+      removeBankById(b.id);
+    }
+
+    function revokeAlimaTxForOrder(orderId, extraTxId) {
+      var S = w.Store;
+      if (!S || !S.Tx || typeof S.Tx.all !== 'function') return;
+      var idemNew = orderId ? ('mascim-jasa:' + orderId) : '';
+      var idemOld = orderId ? ('mascim:' + orderId) : '';
+      var allTxs = S.Tx.all() || [];
+      allTxs.forEach(function (t) {
+        if (!t || t.deleted_at) return;
+        var matchOrder = orderId && (t.idem_key === idemNew || t.idem_key === idemOld);
+        var matchExtra = extraTxId && t.id === extraTxId;
+        if (matchOrder || matchExtra) {
+          try {
+            if (typeof S.Tx.remove === 'function') {
+              S.Tx.remove(t.id);
+              removedAlimaTxIds.push(t.id);
+            }
+          } catch (eRemTx) {}
+        }
+      });
+      if (typeof S.Tx.active === 'function' && w.NavaBank && typeof w.NavaBank.syncAutoWajib === 'function') {
+        try { w.NavaBank.syncAutoWajib(S.Tx.active()); } catch (eSyncW) {}
       }
     }
 
@@ -3152,7 +3293,7 @@
     db.cashflow = db.cashflow.filter(function (x) { return x && x.id !== id; });
     recordDeletedId('deletedCashflowIds', id);
 
-    // 2. Cabut mutasi terkait di Pembayaran, Sparepart, Order, Cashflow & Dana Bank
+    // 2. Cabut mutasi terkait di Pembayaran, Sparepart, Order, Cashflow Alima & Dana Bank
     if (r.entryType === 'Pembayaran Servis' || r.entryType === 'Pelunasan' || r.entryType === 'DP' || r.paymentId) {
       var matchedPay = null;
       if (r.paymentId) {
@@ -3320,6 +3461,80 @@
         }
         if (ordSp) ordSp.updatedAt = now;
       }
+    } else if (isKoreksiEntry) {
+      // Transaksi Koreksi dihapus: cabut mutasi terkait di Dana Bank & transaksi terkait di Cashflow Alima
+      var korRemoveSet = {};
+      if (String(r.id || '').indexOf('cf-batal-part-') === 0) {
+        var linkedPartId = String(r.id).slice('cf-batal-part-'.length);
+        var linkedBankId = 'bf-batal-part-' + linkedPartId;
+        db.bank.forEach(function (b) {
+          if (b && (b.id === linkedBankId || (b.partId && b.partId === linkedPartId))) {
+            korRemoveSet[b.id] = true;
+            removeBankRow(b);
+          }
+        });
+        removeBankById(linkedBankId);
+      }
+
+      if (r.bankId) {
+        db.bank.forEach(function (b) {
+          if (b && b.id === r.bankId) {
+            korRemoveSet[b.id] = true;
+            removeBankRow(b);
+          }
+        });
+        removeBankById(r.bankId);
+      }
+
+      // Cari mutasi Dana Bank tambahan berdasarkan orderId & riwayat nilai/keterangan asli (bila sempat diedit)
+      if (r.orderId && !Object.keys(korRemoveSet).length) {
+        var histFirst = (Array.isArray(r.editHistory) && r.editHistory.length) ? r.editHistory[0] : null;
+        var origDesc = histFirst && histFirst.prevDesc ? histFirst.prevDesc : (r.description || '');
+        var origIn = (histFirst && histFirst.prevIn != null) ? histFirst.prevIn : (r.moneyIn || 0);
+        var origOut = (histFirst && histFirst.prevOut != null) ? histFirst.prevOut : (r.moneyOut || 0);
+        var extPartName = '';
+        if (origDesc.indexOf('Batal modal ') === 0) {
+          extPartName = origDesc.slice('Batal modal '.length).split(' — nota ')[0].trim();
+        } else if (String(r.description || '').indexOf('Batal modal ') === 0) {
+          extPartName = String(r.description).slice('Batal modal '.length).split(' — nota ')[0].trim();
+        }
+        var rKorTs = Date.parse(r.createdAt || r.entryDate || '');
+        var candKorBank = db.bank.filter(function (b) {
+          if (!b || b.reversedAt || b.orderId !== r.orderId) return false;
+          if (b.isPartCancel) {
+            if (origIn > 0 && b.moneyIn === origIn) return true;
+            if (r.moneyIn > 0 && b.moneyIn === r.moneyIn) return true;
+            if (extPartName && String(b.description || '').indexOf('Batal ' + extPartName) === 0) return true;
+          }
+          if ((b.description === r.description || b.description === origDesc) &&
+              ((b.moneyIn === r.moneyIn && b.moneyOut === r.moneyOut) || (b.moneyIn === origIn && b.moneyOut === origOut))) {
+            return true;
+          }
+          return false;
+        });
+        if (candKorBank.length > 1 && isFinite(rKorTs)) {
+          candKorBank.sort(function (a, b) {
+            return Math.abs(Date.parse(a.createdAt || a.entryDate || '') - rKorTs) -
+                   Math.abs(Date.parse(b.createdAt || b.entryDate || '') - rKorTs);
+          });
+        }
+        if (candKorBank.length) {
+          korRemoveSet[candKorBank[0].id] = true;
+          removeBankRow(candKorBank[0]);
+        }
+      }
+
+      if (Object.keys(korRemoveSet).length) {
+        db.bank = db.bank.filter(function (b) { return !b || !korRemoveSet[b.id]; });
+      }
+
+      // Cabut transaksi terkait di Cashflow Alima (Store.Tx) + 10% Kas Wajib di Dana Bank
+      revokeAlimaTxForOrder(r.orderId, r.navaTxId);
+
+      if (r.orderId) {
+        var ordKor = db.orders.filter(function (o) { return o && o.id === r.orderId; })[0];
+        if (ordKor) ordKor.updatedAt = now;
+      }
     } else {
       // Transaksi manual / Out Bon / lainnya: cabut juga mutasi bank yang tertaut bila ada
       var matchedManualBank = db.bank.filter(function (b) {
@@ -3345,17 +3560,21 @@
       moneyOut: r.moneyOut || 0,
       reason: reason.slice(0, 200),
       removedBankCount: removedBankIds.length,
+      removedAlimaCount: removedAlimaTxIds.length,
       deletedAt: now
     });
     if (db.deletedCashflowAudit.length > 200) db.deletedCashflowAudit.length = 200;
 
     save();
 
-    if (r.orderId) {
+    if (r.orderId && !isKoreksiEntry) {
       try { syncJasaToNava(r.orderId); } catch (eSyncJasa) {}
     }
     if (w.TxUI && typeof w.TxUI.render === 'function') {
       try { w.TxUI.render(); } catch (eTx) {}
+    }
+    if (w.BankUI && typeof w.BankUI.render === 'function') {
+      try { w.BankUI.render(); } catch (eBankUi) {}
     }
     if (w.Sync && typeof w.Sync.schedulePush === 'function') {
       try { w.Sync.schedulePush(); } catch (ePush) {}
@@ -3365,6 +3584,7 @@
       ok: true,
       deletedId: id,
       removedBankIds: removedBankIds,
+      removedAlimaTxIds: removedAlimaTxIds,
       reason: reason.slice(0, 200)
     };
   }

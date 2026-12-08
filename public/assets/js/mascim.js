@@ -5270,7 +5270,6 @@
   }
 
   function cfRow(e) {
-    var isKoreksi = e.entryType === 'Koreksi';
     return '<div class="mc-row">' +
       '<div class="mc-row-l"><b>' + esc(e.entryType) + '</b><span>' + tgl(e.entryDate) +
         (e.description ? ' · ' + esc(e.description) : '') + '</span>' +
@@ -5282,16 +5281,14 @@
           (e.moneyOut ? '<b class="neg">-' + ringkas(e.moneyOut) + '</b>' : '') +
           '<span class="mc-bal">' + ringkas(e.running) + '</span>' +
         '</div>' +
-        (isKoreksi
-          ? '<button type="button" class="mc-cf-edit-btn" data-cf-edit="' + esc(e.id) + '" aria-label="Edit Koreksi">✎ Edit</button>'
-          : '<button type="button" class="mc-cf-del-btn" data-cf-del="' + esc(e.id) + '" aria-label="Hapus Transaksi">🗑 Hapus</button>') +
+        '<button type="button" class="mc-cf-del-btn" data-cf-del="' + esc(e.id) + '" aria-label="Hapus Transaksi">🗑 Hapus</button>' +
       '</div>' +
     '</div>';
   }
 
   function openDeleteCashflowSheet(entry) {
-    if (!entry || entry.entryType === 'Koreksi') {
-      alertErr('Transaksi Koreksi tidak dihapus dari sini — gunakan tombol Edit.');
+    if (!entry) {
+      alertErr('Entri cashflow tidak ditemukan.');
       return;
     }
     var nomText = entry.moneyIn
@@ -5313,7 +5310,7 @@
           '<div class="mc-cf-del-top"><b>' + esc(entry.entryType) + '</b><b class="' + (entry.moneyIn ? 'pos' : 'neg') + '">' + esc(nomText) + '</b></div>' +
           '<div class="mc-cf-del-meta">' + tgl(entry.entryDate) + (entry.description ? ' · ' + esc(entry.description) : '') + '</div>' +
         '</div>' +
-        '<p class="mc-warn" style="margin:0;">Menghapus transaksi ini akan <b>menghapus permanen</b> entri ini sekaligus <b>mencabut mutasi terkait</b> pada Cashflow dan Dana Bank.</p>' +
+        '<p class="mc-warn" style="margin:0;">Menghapus transaksi ini akan <b>menghapus permanen</b> entri ini sekaligus <b>mencabut mutasi terkait</b> pada Cashflow Mas Cim, Cashflow Alima, dan Dana Bank.</p>' +
         '<div>' +
           '<span class="mc-lbl">Pilih cepat alasan / keterangan (wajib):</span>' +
           '<div class="mc-reason-chips" id="cfDelChips">' + chipHtml + '</div>' +
@@ -5402,7 +5399,7 @@
         }).then(function () {
           tutupSheet();
           if (w.TG && w.TG.haptic) w.TG.haptic('success');
-          toast('Transaksi dihapus & mutasi Cashflow/Dana Bank dicabut');
+          toast('Transaksi dihapus & mutasi Cashflow Alima / Dana Bank dicabut');
           loadMoney();
           reload();
         }).catch(function (er) {
@@ -5412,177 +5409,6 @@
         });
       });
       body.appendChild(delBtn);
-    });
-  }
-
-  function openEditKoreksiSheet(entry) {
-    if (!entry || entry.entryType !== 'Koreksi') {
-      alertErr('Hanya transaksi berstatus Koreksi yang dapat diedit.');
-      return;
-    }
-    var curDir = (entry.moneyIn > 0 && !entry.moneyOut) ? 'in' : 'out';
-    var curAmt = curDir === 'in' ? (entry.moneyIn || 0) : (entry.moneyOut || 0);
-    var chips = [
-      'Salah nominal koreksi',
-      'Salah jenis Masuk / Keluar',
-      'Salah tulis keterangan',
-      'Penyesuaian saldo kas'
-    ];
-    var chipHtml = chips.map(function (c) {
-      return '<button type="button" class="mc-reason-chip" data-cfchip="' + esc(c) + '">' + esc(c) + '</button>';
-    }).join('');
-
-    var html =
-      '<div class="mc-pin-dialog">' +
-        '<p class="mc-hint" style="margin:0;">Hanya transaksi berstatus <b>Koreksi</b> yang dapat diedit. Perubahan wajib disertai alasan dan PIN Owner.</p>' +
-        '<div>' +
-          '<span class="mc-lbl">Jenis Koreksi *</span>' +
-          '<div class="mc-cf-dir-picks" id="cfKoreksiDir">' +
-            '<button type="button" class="mc-cf-dir-btn in' + (curDir === 'in' ? ' on' : '') + '" data-dir="in">+ Masuk</button>' +
-            '<button type="button" class="mc-cf-dir-btn out' + (curDir === 'out' ? ' on' : '') + '" data-dir="out">- Keluar</button>' +
-          '</div>' +
-        '</div>' +
-        '<label class="mc-field">' +
-          '<span class="mc-lbl">Nominal Koreksi (Rp) *</span>' +
-          '<div class="mc-calc-field">' +
-            '<input class="mc-inp" id="cfKoreksiAmt" inputmode="text" value="' + esc(String(curAmt || '')) + '" placeholder="0">' +
-            '<button type="button" class="mc-btn-calc" data-target="cfKoreksiAmt" title="Buka Kalkulator Cerdas">🧮</button>' +
-          '</div>' +
-        '</label>' +
-        '<label class="mc-field">' +
-          '<span class="mc-lbl">Keterangan Transaksi *</span>' +
-          '<input class="mc-inp" id="cfKoreksiDesc" maxlength="200" value="' + esc(entry.description || '') + '" placeholder="Contoh: Batal modal part — nota ...">' +
-        '</label>' +
-        '<div>' +
-          '<span class="mc-lbl">Pilih cepat alasan (wajib):</span>' +
-          '<div class="mc-reason-chips" id="cfKoreksiChips">' + chipHtml + '</div>' +
-        '</div>' +
-        '<label class="mc-field">' +
-          '<span class="mc-lbl">Alasan Edit Koreksi *</span>' +
-          '<textarea class="mc-inp" id="cfKoreksiReason" rows="2" placeholder="Tulis alasan edit transaksi koreksi (wajib diisi)..."></textarea>' +
-        '</label>' +
-        '<label class="mc-field">' +
-          '<span class="mc-lbl">PIN Owner (4 Digit) *</span>' +
-          '<input class="mc-inp mc-pin-inp" id="cfKoreksiPin" type="password" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="••••">' +
-        '</label>' +
-        '<p class="mc-warn" id="cfKoreksiErr" style="display:none;margin:0;"></p>' +
-      '</div>';
-
-    sheetOrWarn('Edit Transaksi Koreksi', html, function (body) {
-      var dirSel = curDir;
-      var amtInp = $('#cfKoreksiAmt', body);
-      var descInp = $('#cfKoreksiDesc', body);
-      var reasonInp = $('#cfKoreksiReason', body);
-      var pinInp = $('#cfKoreksiPin', body);
-      var errBox = $('#cfKoreksiErr', body);
-      var dirBtns = $$('#cfKoreksiDir [data-dir]', body);
-      var chipBtns = $$('[data-cfchip]', body);
-
-      if (amtInp) setupSmartCalcInput(amtInp, 'Nominal Koreksi');
-
-      function showErr(msg) {
-        if (!errBox) { alertErr(msg); return; }
-        errBox.textContent = msg;
-        errBox.style.display = 'block';
-      }
-      function clearErr() {
-        if (errBox) { errBox.style.display = 'none'; errBox.textContent = ''; }
-      }
-
-      dirBtns.forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          clearErr();
-          dirSel = btn.dataset.dir === 'in' ? 'in' : 'out';
-          dirBtns.forEach(function (x) { x.classList.toggle('on', x === btn); });
-          if (w.TG && w.TG.haptic) w.TG.haptic('select');
-        });
-      });
-
-      chipBtns.forEach(function (ch) {
-        ch.addEventListener('click', function () {
-          clearErr();
-          var label = ch.getAttribute('data-cfchip') || '';
-          var cur = reasonInp ? reasonInp.value.trim() : '';
-          var wasOn = ch.classList.contains('on');
-          chipBtns.forEach(function (x) { x.classList.remove('on'); });
-          if (!wasOn) {
-            ch.classList.add('on');
-            if (reasonInp) {
-              if (!cur || chips.indexOf(cur) >= 0) {
-                reasonInp.value = label;
-              } else if (cur.toLowerCase().indexOf(label.toLowerCase()) < 0) {
-                reasonInp.value = label + ' — ' + cur;
-              }
-            }
-          } else if (reasonInp && cur === label) {
-            reasonInp.value = '';
-          }
-          if (w.TG && w.TG.haptic) w.TG.haptic('select');
-        });
-      });
-
-      if (amtInp) amtInp.addEventListener('input', clearErr);
-      if (descInp) descInp.addEventListener('input', clearErr);
-      if (reasonInp) reasonInp.addEventListener('input', clearErr);
-      if (pinInp) pinInp.addEventListener('input', function () {
-        pinInp.value = String(pinInp.value || '').replace(/\D/g, '').slice(0, 4);
-        clearErr();
-      });
-
-      var saveBtn = document.createElement('button');
-      saveBtn.className = 'mc-primary';
-      saveBtn.style.marginTop = '8px';
-      saveBtn.textContent = 'Simpan Perubahan Koreksi';
-      saveBtn.addEventListener('click', function () {
-        if (saveBtn.disabled) return;
-        var amt = smartVal(amtInp ? amtInp.value : '');
-        var desc = descInp ? descInp.value.trim() : '';
-        var reason = reasonInp ? reasonInp.value.trim() : '';
-        var pin = pinInp ? String(pinInp.value || '').trim() : '';
-
-        if (!amt || amt <= 0) {
-          showErr('Nominal koreksi harus lebih dari 0.');
-          if (amtInp) amtInp.focus();
-          return;
-        }
-        if (!desc) {
-          showErr('Keterangan transaksi wajib diisi.');
-          if (descInp) descInp.focus();
-          return;
-        }
-        if (!reason) {
-          showErr('Alasan edit koreksi wajib diisi.');
-          if (reasonInp) reasonInp.focus();
-          return;
-        }
-        if (!/^\d{4}$/.test(pin) || pin !== '1234') {
-          showErr('PIN Owner salah. Masukkan 4 digit PIN Owner yang benar.');
-          if (pinInp) { pinInp.value = ''; pinInp.focus(); }
-          return;
-        }
-
-        clearErr();
-        saveBtn.disabled = true;
-        saveBtn.textContent = 'Menyimpan...';
-        api('PATCH', '/api/mascim/cashflow/' + encodeURIComponent(entry.id) + '/koreksi', {
-          direction: dirSel,
-          amount: amt,
-          description: desc,
-          reason: reason,
-          owner_pin: pin
-        }).then(function () {
-          tutupSheet();
-          if (w.TG && w.TG.haptic) w.TG.haptic('success');
-          toast('Transaksi Koreksi berhasil diperbarui');
-          loadMoney();
-          reload();
-        }).catch(function (er) {
-          saveBtn.disabled = false;
-          saveBtn.textContent = 'Simpan Perubahan Koreksi';
-          showErr((er && er.message) || 'Gagal memperbarui transaksi Koreksi.');
-        });
-      });
-      body.appendChild(saveBtn);
     });
   }
 
@@ -5613,15 +5439,6 @@
 
     var sEl = screen();
     if (sEl) {
-      Array.prototype.forEach.call(sEl.querySelectorAll('[data-cf-edit]'), function (btn) {
-        btn.addEventListener('click', function () {
-          var id = btn.dataset.cfEdit;
-          var list = (M.cf && M.cf.entries) || [];
-          var hit = list.filter(function (x) { return x && x.id === id; })[0];
-          if (!hit) { alertErr('Entri cashflow tidak ditemukan.'); return; }
-          openEditKoreksiSheet(hit);
-        });
-      });
       Array.prototype.forEach.call(sEl.querySelectorAll('[data-cf-del]'), function (btn) {
         btn.addEventListener('click', function () {
           var id = btn.dataset.cfDel;
