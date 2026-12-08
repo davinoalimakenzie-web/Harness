@@ -663,15 +663,37 @@
       <div class="compose card">
         <!-- Selector Skala Prioritas -->
         <div class="note-priority-bar" id="notePriorityBar">
-          <span class="note-prio-lbl">Skala Prioritas:</span>
+          <span class="note-prio-lbl">Prioritas:</span>
           <div class="note-prio-chips">
             <button type="button" class="priority-chip prio-high" data-prio="high">🔴 High</button>
             <button type="button" class="priority-chip prio-mid active" data-prio="mid">🟡 Mid</button>
-            <button type="button" class="priority-chip prio-slow" data-prio="slow">🔵 Slow</button>
+            <button type="button" class="priority-chip prio-low" data-prio="low">🔵 Low</button>
           </div>
         </div>
+        <div class="note-prio-hint" id="notePrioHint">🟡 Mid: Muncul notifikasi saja saat jatuh tempo, tanpa suara alarm</div>
 
-        <textarea id="noteText" rows="2" placeholder="Catatan cepat…"></textarea>
+        <!-- Selector Kategori & Sub Kategori -->
+        <div class="note-cat-row" id="noteCatRow">
+          <div class="note-cat-field">
+            <select id="noteCatSelect" class="note-cat-select" aria-label="Kategori Catatan" title="Pilih Kategori">
+              <option value="">Tanpa Kategori</option>
+            </select>
+            <button type="button" class="note-cat-add-btn" id="btnAddNoteCat" title="Tambah Kategori Baru" aria-label="Tambah Kategori Baru">＋</button>
+          </div>
+          <div class="note-cat-field">
+            <select id="noteSubSelect" class="note-cat-select" aria-label="Sub Kategori Catatan" title="Pilih Sub Kategori" disabled>
+              <option value="">Tanpa Sub Kategori</option>
+            </select>
+            <button type="button" class="note-cat-add-btn" id="btnAddNoteSub" title="Tambah Sub Kategori Baru" aria-label="Tambah Sub Kategori Baru">＋</button>
+          </div>
+        </div>
+        <div class="note-cat-inline hidden" id="noteCatInline">
+          <input type="text" id="noteCatInlineInput" class="note-cat-inline-input" maxlength="40" placeholder="Nama kategori baru...">
+          <button type="button" class="btn sm primary" id="btnNoteCatInlineSave">Simpan</button>
+          <button type="button" class="btn sm ghost" id="btnNoteCatInlineCancel">Batal</button>
+        </div>
+
+        <textarea id="noteText" rows="2" placeholder="Catatan cepat… (otomatis ada checkbox tiap baris)"></textarea>
 
         <div id="recBar" class="rec-bar hidden">
           <span class="rec-dot"></span>
@@ -772,9 +794,17 @@
         <button class="seg-btn active" data-f="all">Semua</button>
         <button class="seg-btn" data-f="prio-high">🔴 High</button>
         <button class="seg-btn" data-f="prio-mid">🟡 Mid</button>
-        <button class="seg-btn" data-f="prio-slow">🔵 Slow</button>
+        <button class="seg-btn" data-f="prio-low">🔵 Low</button>
         <button class="seg-btn" data-f="pending">Belum</button>
         <button class="seg-btn" data-f="done">Selesai</button>
+      </div>
+
+      <div class="note-tree-toolbar" id="noteTreeToolbar">
+        <span class="note-tree-summary" id="noteTreeSummary">Folder Catatan</span>
+        <div class="note-tree-btns">
+          <button type="button" class="note-tree-act" id="btnNoteExpandAll">Buka Semua</button>
+          <button type="button" class="note-tree-act" id="btnNoteCollapseAll">Lipat Semua</button>
+        </div>
       </div>
 
       <div id="noteList" class="list"></div>

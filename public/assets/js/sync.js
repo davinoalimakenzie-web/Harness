@@ -181,6 +181,39 @@
   }
 
   /* ------------------------------------------------------------
+     Helper Gabung Kategori Catatan (noteCategories)
+     ------------------------------------------------------------ */
+  function mergeNoteCategories(localList, remoteList) {
+    var byKey = {};
+    var res = [];
+    function ingest(list) {
+      (Array.isArray(list) ? list : []).forEach(function (c) {
+        var obj = typeof c === 'string' ? { name: c, subs: [] } : c;
+        if (!obj || !obj.name) return;
+        var nm = String(obj.name).trim();
+        if (!nm) return;
+        var k = nm.toLowerCase();
+        if (!byKey[k]) {
+          byKey[k] = { name: nm, subs: [], _s: {} };
+          res.push(byKey[k]);
+        }
+        (Array.isArray(obj.subs) ? obj.subs : []).forEach(function (s) {
+          var sn = String(s || '').trim();
+          if (!sn) return;
+          var sk = sn.toLowerCase();
+          if (!byKey[k]._s[sk]) {
+            byKey[k]._s[sk] = true;
+            byKey[k].subs.push(sn);
+          }
+        });
+      });
+    }
+    ingest(remoteList);
+    ingest(localList);
+    return res.map(function (c) { return { name: c.name, subs: c.subs }; });
+  }
+
+  /* ------------------------------------------------------------
      Helper Gabung Mas Cim (Orders, Parts, Payments, Cashflow, Bank)
      ------------------------------------------------------------ */
   function mergeMascim(localM, remoteM) {
@@ -405,17 +438,30 @@
         var hasLocalChanges = (merged.list.length !== localLen) || (merged.added > 0) || (merged.updated > 0);
         var hasRemoteChanges = (merged.list.length !== remoteLen) || (merged.added > 0);
 
-        if (hasLocalChanges) {
+        var mergedNotes = (remote.notes && remote.notes.length)
+          ? mergeNotes(store.state.notes || [], remote.notes)
+          : (store.state.notes || []);
+        var notesChanged = JSON.stringify(mergedNotes) !== JSON.stringify(store.state.notes || []);
+        var mergedNoteCats = mergeNoteCategories(
+          (store.state.settings && store.state.settings.noteCategories) || [],
+          remote.noteCategories || []
+        );
+        var noteCatsChanged = JSON.stringify(mergedNoteCats) !== JSON.stringify((store.state.settings && store.state.settings.noteCategories) || []);
+
+        if (hasLocalChanges || notesChanged || noteCatsChanged) {
           store.state.txs = merged.list;
           if (remote.notes && remote.notes.length) {
-            store.state.notes = mergeNotes(store.state.notes || [], remote.notes);
+            store.state.notes = mergedNotes;
           }
           if (remote.accounts && remote.accounts.length) {
             store.state.accounts = mergeAccounts(store.state.accounts || [], remote.accounts);
           }
+          if (!store.state.settings) store.state.settings = {};
           if (remote.categories && remote.categories.length) {
-            if (!store.state.settings) store.state.settings = {};
             store.state.settings.categories = mergeCategories(store.state.settings.categories || [], remote.categories);
+          }
+          if (noteCatsChanged) {
+            store.state.settings.noteCategories = mergedNoteCats;
           }
           try { store.saveNow(); } catch (e) {}
 
@@ -532,6 +578,7 @@
       notes: notes,
       accounts: accounts,
       categories: categories,
+      noteCategories: (store.state.settings && store.state.settings.noteCategories) || [],
       mascim: mascimData,
       bank: bankData
     };
