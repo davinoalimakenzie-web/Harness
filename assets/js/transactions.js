@@ -300,51 +300,97 @@
   }
 
   function sheetOutSDH() {
-    bankSheet('Out Kas Sedekah 🔒',
-      '<div style="background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.3);border-radius:10px;padding:10px 12px;margin-bottom:12px;">' +
-        '<span style="font-size:12px;font-weight:700;color:var(--danger);display:block;">⚠️ Akses Khusus Owner</span>' +
-        '<span style="font-size:11.5px;color:var(--text);display:block;margin-top:2px;">Pengeluaran dari <b>Kas Sedekah</b> hanya boleh dilakukan oleh Owner dengan memasukkan PIN.</span>' +
+    bankSheet('In/Out Kas Sedekah 🔒',
+      '<div style="background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.32);border-radius:10px;padding:10px 12px;margin-bottom:12px;">' +
+        '<span style="font-size:12px;font-weight:700;color:var(--warn);display:block;">🔒 Khusus Kas Sedekah · Akses PIN Owner</span>' +
+        '<span style="font-size:11.5px;color:var(--text);display:block;margin-top:2px;">Tambah (<b>In</b>) atau keluar (<b>Out</b>) manual hanya berlaku pada <b>Kas Sedekah</b> saja dan wajib menyertakan <b>PIN Owner</b> serta <b>Alasan / Keterangan</b>.</span>' +
       '</div>' +
-      '<label class="field"><span class="lbl">Keterangan Penyaluran / Keperluan *</span>' +
-      '<input type="text" id="nbSDHDesc" placeholder="Contoh: Sedekah Jumat / Santunan"></label>' +
-      '<label class="field"><span class="lbl">Nominal *</span>' +
+      '<div class="row-2" id="nbSDHDir" style="margin-bottom:10px;">' +
+        '<button type="button" class="chip on" data-sdhdir="in">＋ In Kas Sedekah</button>' +
+        '<button type="button" class="chip" data-sdhdir="out">－ Out Kas Sedekah</button>' +
+      '</div>' +
+      '<label class="field"><span class="lbl">Alasan / Keterangan *</span>' +
+      '<input type="text" id="nbSDHDesc" placeholder="Contoh: Tambah sedekah pribadi / Santunan Jumat"></label>' +
+      '<label class="field"><span class="lbl">Nominal (Rp) *</span>' +
       '<input type="number" id="nbSDHAmt" inputmode="numeric" placeholder="0"></label>' +
       '<label class="field"><span class="lbl">Tanggal</span>' +
       '<input id="nbSDHDate" type="date" value="' + S.todayStr() + '"></label>' +
       '<label class="field" style="margin-top:10px;"><span class="lbl">🔑 Kunci PIN Owner *</span>' +
-      '<input type="password" id="nbSDHPin" inputmode="numeric" maxlength="8" placeholder="Masukkan PIN Owner"></label>',
+      '<input type="password" id="nbSDHPin" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="Masukkan PIN Owner"></label>' +
+      '<p class="err hidden" id="nbSDHErr" style="margin-top:8px;font-size:12px;"></p>',
       function (body) {
+        var dir = 'in';
+        var descInp = body.querySelector('#nbSDHDesc');
+        var amtInp = body.querySelector('#nbSDHAmt');
+        var dateInp = body.querySelector('#nbSDHDate');
+        var pinInp = body.querySelector('#nbSDHPin');
+        var errEl = body.querySelector('#nbSDHErr');
+
+        function showSdhErr(msg) {
+          if (errEl) { errEl.textContent = msg; errEl.classList.remove('hidden'); }
+          if (w.App.toast) w.App.toast(msg);
+        }
+        function clearSdhErr() {
+          if (errEl) { errEl.textContent = ''; errEl.classList.add('hidden'); }
+        }
+
+        body.querySelectorAll('#nbSDHDir [data-sdhdir]').forEach(function (x) {
+          x.addEventListener('click', function () {
+            clearSdhErr();
+            dir = x.dataset.sdhdir === 'out' ? 'out' : 'in';
+            body.querySelectorAll('#nbSDHDir [data-sdhdir]').forEach(function (y) { y.classList.remove('on'); });
+            x.classList.add('on');
+            if (descInp) {
+              descInp.placeholder = dir === 'in'
+                ? 'Contoh: Tambah sedekah pribadi / Donasi masuk'
+                : 'Contoh: Sedekah Jumat / Santunan';
+            }
+          });
+        });
+
+        [descInp, amtInp, pinInp].forEach(function (inp) {
+          if (inp) inp.addEventListener('input', clearSdhErr);
+        });
+
         var btn = document.createElement('button');
         btn.className = 'btn primary block';
         btn.style.marginTop = '14px';
         btn.textContent = 'Verifikasi PIN & Simpan';
         btn.addEventListener('click', function () {
-          var desc = (body.querySelector('#nbSDHDesc').value || '').trim();
-          var amt = parseInt(String(body.querySelector('#nbSDHAmt').value).replace(/\D/g, ''), 10) || 0;
-          var pin = (body.querySelector('#nbSDHPin').value || '').trim();
+          var desc = (descInp && descInp.value ? descInp.value : '').trim();
+          var amt = parseInt(String(amtInp && amtInp.value ? amtInp.value : '').replace(/\D/g, ''), 10) || 0;
+          var pin = (pinInp && pinInp.value ? pinInp.value : '').trim();
 
-          if (!desc) { if (w.App.toast) w.App.toast('Keterangan wajib diisi'); return; }
-          if (amt <= 0) { if (w.App.toast) w.App.toast('Nominal harus lebih dari 0'); return; }
-          if (!pin) { if (w.App.toast) w.App.toast('PIN Owner wajib diisi'); return; }
+          if (!desc) { showSdhErr('Alasan / keterangan wajib diisi'); if (descInp) descInp.focus(); return; }
+          if (amt <= 0) { showSdhErr('Nominal harus lebih dari 0'); if (amtInp) amtInp.focus(); return; }
+          if (!pin) { showSdhErr('PIN Owner wajib diisi'); if (pinInp) pinInp.focus(); return; }
 
           if (pin !== getOwnerPin()) {
-            if (w.App.toast) w.App.toast('PIN Owner salah! Akses ditolak.');
+            showSdhErr('PIN Owner salah! Akses ditolak.');
+            if (pinInp) { pinInp.value = ''; pinInp.focus(); }
             return;
           }
 
           try {
             w.NavaBank.add({
-              description: 'Sedekah — ' + desc,
-              moneyIn: 0,
-              moneyOut: amt,
-              date: body.querySelector('#nbSDHDate').value || S.todayStr(),
-              fund: 'sdh'
+              description: (dir === 'in' ? 'In Sedekah — ' : 'Out Sedekah — ') + desc,
+              note: 'Alasan: ' + desc,
+              moneyIn: dir === 'in' ? amt : 0,
+              moneyOut: dir === 'out' ? amt : 0,
+              date: (dateInp && dateInp.value) || S.todayStr(),
+              fund: 'sdh',
+              kind: 'manual_sdh',
+              owner_pin: pin
             });
             w.App.closeSheet();
-            if (w.App.toast) w.App.toast('Pengeluaran Kas Sedekah berhasil dicatat');
+            if (w.App.toast) {
+              w.App.toast(dir === 'in'
+                ? 'Pemasukan Kas Sedekah berhasil dicatat'
+                : 'Pengeluaran Kas Sedekah berhasil dicatat');
+            }
             render();
           } catch (err) {
-            if (w.App.toast) w.App.toast(err.message);
+            showSdhErr(err.message);
           }
         });
         body.appendChild(btn);
