@@ -111,8 +111,9 @@
           return;
         }
 
-        var isReturn = (kind === 'sparepart' || kind === 'bon' || isReturnDesc(desc));
-        var isSDH = !isReturn && (e.fund === 'sdh' || descUpper.indexOf('(KAS SDH)') !== -1 || descUpper.indexOf('SDH') !== -1 || descUpper.indexOf('SEDEKAH') !== -1);
+        var isManualSDH = (kind === 'manual_sdh');
+        var isReturn = !isManualSDH && (kind === 'sparepart' || kind === 'bon' || isReturnDesc(desc));
+        var isSDH = isManualSDH || (!isReturn && (e.fund === 'sdh' || descUpper.indexOf('(KAS SDH)') !== -1 || descUpper.indexOf('SDH') !== -1 || descUpper.indexOf('SEDEKAH') !== -1));
         var entryId = e.id || uid();
         if (kind === 'wajib' && e.txId) {
           entryId = 'wajib_' + (isSDH ? 'sdh' : 'darurat') + '_' + e.txId;
@@ -244,17 +245,18 @@
       var mi = (e.moneyIn || 0);
       var mo = (e.moneyOut || 0);
       var descU = String(e.description || '').toUpperCase();
-      var isReturn = (e.kind === 'sparepart' || isReturnDesc(e.description));
+      var isManualSDH = (e.kind === 'manual_sdh');
+      var isReturn = !isManualSDH && (e.kind === 'sparepart' || e.kind === 'bon' || isReturnDesc(e.description));
       var isWajibDarurat = (e.kind === 'wajib' && (e.fund === 'darurat' || descU.indexOf('(KAS DARURAT)') !== -1 || descU.indexOf('5% (KAS DARURAT)') !== -1));
       var isWajibSedekah = (e.kind === 'wajib' && (e.fund === 'sdh' || descU.indexOf('SEDEKAH') !== -1 || descU.indexOf('SDH') !== -1));
 
       // Dana Masuk:
       // (1) Kas Darurat HANYA menerima: 50% saldo awal, pengembalian sparepart Mas Cim, dan 50% kas wajib (5%).
-      // (2) Kas Sedekah HANYA menerima: 50% saldo awal, dan 50% kas wajib (5%).
+      // (2) Kas Sedekah menerima: 50% saldo awal, 50% kas wajib (5%), serta input manual khusus Kas Sedekah (PIN Owner).
       if (mi > 0) {
         if (isReturn || isWajibDarurat) {
           inDarurat += mi;
-        } else if (isWajibSedekah || e.fund === 'sdh') {
+        } else if (isManualSDH || isWajibSedekah || e.fund === 'sdh') {
           inSDH += mi;
         }
       }
@@ -322,6 +324,21 @@
   // 2. Setoran otomatis / jalur manapun lainnya TIDAK BOLEH masuk ke Kas Darurat (masuk ke Kas SDH).
   // 3. Peminjaman modal sparepart Mascim keluar dari Kas Darurat.
   // 4. Out manual: Out Darurat dari Kas Darurat, Out Kas SDH via PIN dari Kas SDH.
+  function getBankOwnerPin() {
+    var pin = '1234';
+    try {
+      var raw = w.localStorage ? w.localStorage.getItem('nava_ronce_data_v2') : null;
+      if (raw) {
+        var d = JSON.parse(raw);
+        if (d && Array.isArray(d.users)) {
+          var o = d.users.filter(function (u) { return u && u.role === 'owner'; })[0];
+          if (o && o.pin) pin = String(o.pin).trim();
+        }
+      }
+    } catch (ePin) {}
+    return pin || '1234';
+  }
+
   function add(rec) {
     var d = load();
     rec = rec || {};
@@ -340,10 +357,11 @@
     var date = String(rec.date || todayStr()).slice(0, 10);
     var note = String(rec.note || '').slice(0, 200);
     var kind = rec.kind === 'wajib' ? 'wajib' : (rec.kind || 'manual');
+    var pinGiven = String(rec.owner_pin != null ? rec.owner_pin : (rec.pin != null ? rec.pin : '')).trim();
 
     // DANA MASUK (INFLOW)
     if (mi > 0) {
-      var isReturn = (kind === 'sparepart' || kind === 'bon' || isReturnDesc(desc) || rec.isReturn);
+      var isReturn = (kind === 'sparepart' || kind === 'bon' || (kind !== 'manual_sdh' && rec.fund !== 'sdh' && isReturnDesc(desc)) || rec.isReturn);
       if (isReturn) {
         // (1) Pengembalian sparepart Mas Cim masuk 100% ke Kas Darurat
         var eReturn = {
@@ -412,8 +430,31 @@
         return eDarurat;
       }
 
-      // (3) Tidak ada setoran umum / manual lainnya ke Dana Bank
-      throw new Error('Tidak ada setoran manual ke Dana Bank. Dana masuk hanya melalui Setoran Kas Wajib 10% dan Pengembalian Modal.');
+      // (3) Input manual Dana Masuk HANYA diperbolehkan untuk Kas Sedekah (PIN Owner + alasan/keterangan)
+      if (rec.fund === 'sdh') {
+        if (!desc.trim()) {
+          throw new Error('Alasan / keterangan wajib diisi');
+        }
+        if (!pinGiven || pinGiven !== getBankOwnerPin()) {
+          throw new Error('PIN Owner salah! Akses ditolak.');
+        }
+        var eInSDH = {
+          id: rec.id || uid(),
+          description: desc,
+          moneyIn: mi,
+          moneyOut: 0,
+          date: date,
+          note: note,
+          kind: 'manual_sdh',
+          fund: 'sdh'
+        };
+        d.entries.push(eInSDH);
+        save();
+        return eInSDH;
+      }
+
+      // (4) Kas Darurat tetap tidak menerima setoran manual umum
+      throw new Error('Input manual hanya diperbolehkan pada Kas Sedekah saja (dengan PIN Owner).');
     }
 
     // DANA KELUAR (OUTFLOW)
@@ -422,9 +463,16 @@
     var bd = getBreakdown(d);
 
     if (fund === 'sdh') {
+      if (!desc.trim()) {
+        throw new Error('Alasan / keterangan wajib diisi');
+      }
+      if (!pinGiven || pinGiven !== getBankOwnerPin()) {
+        throw new Error('PIN Owner salah! Akses ditolak.');
+      }
       if (mo > bd.sdh.available) {
         throw new Error('Kas Sedekah tidak cukup. Tersisa ' + fmtIDR(bd.sdh.available));
       }
+      kind = 'manual_sdh';
     } else {
       // Kas Darurat: untuk pinjaman otomatis sparepart Mascim, catat peminjaman tanpa memblokir servis
       if (kind !== 'sparepart' && !rec.allowNegative && mo > bd.darurat.available) {

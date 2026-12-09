@@ -2968,12 +2968,37 @@
   /* ------------------------------------------------------------
      Cashflow
      ------------------------------------------------------------ */
+  function getLocalOwnerPin() {
+    var pin = '1234';
+    try {
+      var raw = w.localStorage ? w.localStorage.getItem('nava_ronce_data_v2') : null;
+      if (raw) {
+        var d = JSON.parse(raw);
+        if (d && Array.isArray(d.users)) {
+          var o = d.users.filter(function (u) { return u && u.role === 'owner'; })[0];
+          if (o && o.pin) pin = String(o.pin).trim();
+        }
+      }
+    } catch (ePin) {}
+    return pin || '1234';
+  }
+
   function addCashflowEntry(e) {
     var db = load();
     var mi = Number(e.money_in || (e.moneyIn || 0)) || 0;
     var mo = Number(e.money_out || (e.moneyOut || 0)) || 0;
     if (!Number.isInteger(mi) || !Number.isInteger(mo) || mi < 0 || mo < 0) throw bad('Nominal cashflow harus angka bulat >= 0');
     if (mi === 0 && mo === 0) throw bad('Minimal satu sisi nominal harus berisi');
+    var eType = e.entry_type || e.entryType || 'Pengeluaran Lain';
+    var orderIdVal = e.service_order_id || e.orderId || null;
+    var rawReason = String(e.reason != null ? e.reason : (e.description != null ? e.description : '')).trim();
+    if (!orderIdVal && (eType === 'Out/Modal/Tool' || eType === 'Out / Bon')) {
+      if (!rawReason) throw bad('Alasan / keterangan wajib diisi.');
+      var pinVal = String(e.owner_pin != null ? e.owner_pin : (e.pin != null ? e.pin : '')).trim();
+      if (!pinVal || pinVal !== getLocalOwnerPin()) {
+        throw bad('PIN Owner salah. Masukkan PIN Owner yang benar untuk transaksi Out/Modal/Tool.');
+      }
+    }
     var date = e.entry_date || e.entryDate || nowIso();
     date = new Date(date).toISOString();
     if (isNaN(Date.parse(date))) throw bad('Tanggal tidak valid');
@@ -2984,12 +3009,14 @@
     var existCf = db.cashflow.filter(function (x) { return x && x.id === id; })[0];
     if (existCf) return { id: existCf.id, moneyIn: existCf.moneyIn, moneyOut: existCf.moneyOut, entryDate: existCf.entryDate };
     db.cashflow.push({
-      id: id, orderId: e.service_order_id || e.orderId || null,
+      id: id, orderId: orderIdVal,
       paymentId: e.paymentId || null,
-      entryType: e.entry_type || e.entryType || 'Pengeluaran Lain',
-      description: String(e.description == null ? '' : e.description).slice(0, 200),
+      entryType: eType,
+      description: String(e.description == null ? rawReason : e.description).slice(0, 200),
+      reason: rawReason.slice(0, 200),
       moneyIn: mi, moneyOut: mo, entryDate: date, createdAt: nowIso(), reversedAt: null
     });
+    save();
     return { id: id, moneyIn: mi, moneyOut: mo, entryDate: date };
   }
 
@@ -3114,7 +3141,7 @@
     // "Saat belum lunas, nilai DP tercantum di tombol DP dan menambah di Uang Masuk. Saat pelunasan nota, DP tergabung dengan sisa pelunasan, ditarik dari tombol DP serta Uang Masuk, lalu terjadi pelunasan seperti biasa (tombol DP hanya mencatat DP dari nota yang BELUM lunas)."
     var totalMoneyIn = pelunasanLunas + dpUnpaid;
     var partModal = bt('Modal Sparepart', 'out') - bt('Koreksi', 'in');
-    var otherExpense = bt('Pengeluaran Lain', 'out') + bt('Out / Bon', 'out');
+    var otherExpense = bt('Pengeluaran Lain', 'out') + bt('Out / Bon', 'out') + bt('Out/Modal/Tool', 'out');
     var netAfterPartOutBon = totalMoneyIn - partModal - otherExpense;
 
     return {
@@ -3949,6 +3976,7 @@
       ym: currentYM,
       masukHariIni: masukHariIni, proses: proses, selesai: selesai,
       cancel: cancel, nggandul: nggandul,
+      totalGarapan: orders.length,
       doneDiambil: doneDiambil,
       cancelDiambil: cancelDiambil,
       returnCount: returnCount,

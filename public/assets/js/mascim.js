@@ -850,6 +850,11 @@
   */
   function nggantungCard(d) {
     var total = d.nggantung || 0;
+    var totalGarapan = d.totalGarapan != null
+      ? d.totalGarapan
+      : ((d.proses || 0) + (d.selesai || 0) + (d.doneDiambil || 0) +
+         (d.cancel || 0) + (d.cancelDiambil || 0) +
+         (d.returnCount || 0) + (d.returnDiambilCount || 0));
     var extraChips = '';
     if (d.returnCount && d.returnCount > 0) {
       extraChips += '<span class="mc-ngg-sub" data-mv="list" data-status="Return">Retur ' + d.returnCount + '</span>';
@@ -857,10 +862,13 @@
     if (d.returnDiambilCount && d.returnDiambilCount > 0) {
       extraChips += '<span class="mc-ngg-sub" data-mv="list" data-status="Return Diambil">R. Diambil ' + d.returnDiambilCount + '</span>';
     }
-    return '<div class="mc-nggcnt' + (total ? ' on' : '') + '" data-mv="list" data-status="Nggandul"' +
+    return '<button type="button" class="mc-total-pool" data-mv="list" data-status=""' +
+      ' aria-label="Total Garapan: ' + totalGarapan + ' nota">' +
+      '<b>' + totalGarapan + '</b><span>Total Garapan</span>' +
+    '</button>' +
+    '<div class="mc-nggcnt' + (total ? ' on' : '') + '" data-mv="list" data-status="Nggandul"' +
       ' role="button" aria-label="Nggandul: ' + total + ' nota">' +
-      '<div class="mc-nggcnt-l" data-mv="list" data-status="Nggandul"><b>' + total + '</b><span>Nggandul</span>' +
-        '<em>Total garapan yang masih Progress, Cancel, Done' + (d.returnCount > 0 ? ', atau Return' : '') + '</em></div>' +
+      '<div class="mc-nggcnt-l" data-mv="list" data-status="Nggandul"><b>' + total + '</b><span>Nggandul</span></div>' +
       '<div class="mc-nggcnt-r">' +
         '<span class="mc-ngg-sub" data-mv="list" data-status="Progress">Progress ' + (d.proses || 0) + '</span>' +
         '<span class="mc-ngg-sub" data-mv="list" data-status="Done">Done ' + (d.selesai || 0) + '</span>' +
@@ -5215,17 +5223,17 @@
     html += '<div class="mc-money"><div><span>Uang Masuk</span><b class="pos">' + rupiah(moneyIn) + '</b></div>' +
       '<div><span>Modal Sparepart</span><b class="neg">' + rupiah(partModal) + '</b></div></div>';
 
-    // Baris 2: Out / Bon & QRIS / TF (posisi di atas Total setelah Part/Out/Bon)
-    html += '<div class="mc-money"><div><span>Out / Bon</span><b class="neg">' + rupiah(otherExpense) + '</b></div>' +
+    // Baris 2: Out/Modal/Tool & QRIS / TF (posisi di atas Total setelah Part/Out/Modal)
+    html += '<div class="mc-money"><div><span>Out/Modal/Tool</span><b class="neg">' + rupiah(otherExpense) + '</b></div>' +
       '<div><span>QRIS / TF</span><b class="pos" style="color:#38bdf8;">' + rupiah(qrisTf) + '</b></div></div>';
 
-    // Baris 3: Tombol/Kartu DP & Total setelah Part/Out/Bon
+    // Baris 3: Tombol/Kartu DP & Total setelah Part/Out/Modal
     html += '<div class="mc-money"><div id="cfBtnDp" style="cursor:pointer;" title="Klik untuk lihat rincian DP nota belum lunas">' +
       '<span style="display:flex;align-items:center;justify-content:space-between;">DP <small style="font-size:9.5px;color:#94a3b8;cursor:pointer;">(Belum Lunas) ℹ️</small></span>' +
       '<b class="pos" style="color:#f59e0b;">' + rupiah(dpUnpaid) + '</b></div>' +
-      '<div><span>Total setelah Part/Out/Bon</span><b class="' + (totalSetelah >= 0 ? 'pos' : 'neg') + '">' + rupiah(totalSetelah) + '</b></div></div>';
+      '<div><span>Total setelah Part/Out/Modal</span><b class="' + (totalSetelah >= 0 ? 'pos' : 'neg') + '">' + rupiah(totalSetelah) + '</b></div></div>';
 
-    html += '<button class="mc-primary sm" id="cfAdd" style="margin-top:8px;">+ Out / Bon</button>';
+    html += '<button class="mc-primary sm" id="cfAdd" style="margin-top:8px;">+ Out/Modal/Tool</button>';
 
     html += '<div class="mc-count">' + d.entries.length + ' transaksi</div>';
     html += d.entries.length ? d.entries.map(cfRow).join('') : '<p class="mc-empty">Belum ada transaksi pada bulan ini.</p>';
@@ -5452,40 +5460,148 @@
 
     var add = $('#cfAdd');
     if (add) add.addEventListener('click', function () {
-      sheetOrWarn('Out / Bon',
-        '<label class="mc-field"><span class="mc-lbl">Keterangan *</span>' +
-        '<input class="mc-inp" id="exDesc" placeholder="Contoh: Bensin antar / Beli konsumsi"></label>' +
-        '<label class="mc-field"><span class="mc-lbl">Nominal (Rp) *</span>' +
-        '<div class="mc-calc-field">' +
-          '<input class="mc-inp" id="exAmt" inputmode="text" placeholder="0">' +
-          '<button type="button" class="mc-btn-calc" data-target="exAmt" title="Buka Kalkulator Cerdas">🧮</button>' +
-        '</div>' +
-        '</label>' +
-        '<label class="mc-field"><span class="mc-lbl">Tanggal</span>' +
-        '<input class="mc-inp" id="exDate" type="date" value="' + hariIni() + '"></label>',
+      var expectedPin = '1234';
+      try {
+        var rawRonce = w.localStorage ? w.localStorage.getItem('nava_ronce_data_v2') : null;
+        if (rawRonce) {
+          var parsedRonce = JSON.parse(rawRonce);
+          if (parsedRonce && Array.isArray(parsedRonce.users)) {
+            var ownerU = parsedRonce.users.filter(function (u) { return u && u.role === 'owner'; })[0];
+            if (ownerU && ownerU.pin) expectedPin = String(ownerU.pin).trim();
+          }
+        }
+      } catch (ePin) {}
+
+      var reasonChips = [
+        'Beli modal / tool servis',
+        'Bensin antar / operasional',
+        'Bon teknisi',
+        'Konsumsi / kebutuhan toko'
+      ];
+      var chipsHtml = reasonChips.map(function (c) {
+        return '<button type="button" class="mc-reason-chip" data-exchip="' + esc(c) + '">' + esc(c) + '</button>';
+      }).join('');
+
+      sheetOrWarn('Out/Modal/Tool 🔒',
+        '<div class="mc-pin-dialog">' +
+          '<p class="mc-warn" style="margin:0;">Transaksi <b>Out/Modal/Tool</b> dilindungi keamanan <b>PIN Owner</b> dan wajib disertai alasan / keterangan.</p>' +
+          '<div>' +
+            '<span class="mc-lbl">Pilih cepat alasan / keterangan (wajib):</span>' +
+            '<div class="mc-reason-chips" id="exReasonChips">' + chipsHtml + '</div>' +
+          '</div>' +
+          '<label class="mc-field"><span class="mc-lbl">Alasan / Keterangan *</span>' +
+          '<input class="mc-inp" id="exDesc" placeholder="Contoh: Beli lem LCD / Bensin antar / Bon teknisi"></label>' +
+          '<label class="mc-field"><span class="mc-lbl">Nominal (Rp) *</span>' +
+          '<div class="mc-calc-field">' +
+            '<input class="mc-inp" id="exAmt" inputmode="text" placeholder="0">' +
+            '<button type="button" class="mc-btn-calc" data-target="exAmt" title="Buka Kalkulator Cerdas">🧮</button>' +
+          '</div>' +
+          '</label>' +
+          '<label class="mc-field"><span class="mc-lbl">Tanggal</span>' +
+          '<input class="mc-inp" id="exDate" type="date" value="' + hariIni() + '"></label>' +
+          '<label class="mc-field"><span class="mc-lbl">🔑 PIN Owner (4 Digit) *</span>' +
+          '<input class="mc-inp mc-pin-inp" id="exPin" type="password" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="••••"></label>' +
+          '<p class="mc-warn" id="exErr" style="display:none;margin:0;"></p>' +
+        '</div>',
         function (body) {
+          var descInp = $('#exDesc', body);
           var amtInp = $('#exAmt', body);
-          if (amtInp) setupSmartCalcInput(amtInp, 'Nominal Out / Bon');
+          var dateInp = $('#exDate', body);
+          var pinInp = $('#exPin', body);
+          var errBox = $('#exErr', body);
+          var chipEls = $$('[data-exchip]', body);
+
+          function showExErr(msg) {
+            if (!errBox) { alertErr(msg); return; }
+            errBox.textContent = msg;
+            errBox.style.display = 'block';
+          }
+          function clearExErr() {
+            if (errBox) { errBox.style.display = 'none'; errBox.textContent = ''; }
+          }
+
+          chipEls.forEach(function (ch) {
+            ch.addEventListener('click', function () {
+              clearExErr();
+              var label = ch.getAttribute('data-exchip') || '';
+              var cur = descInp ? descInp.value.trim() : '';
+              var wasOn = ch.classList.contains('on');
+              chipEls.forEach(function (x) { x.classList.remove('on'); });
+              if (!wasOn) {
+                ch.classList.add('on');
+                if (descInp) {
+                  if (!cur || reasonChips.indexOf(cur) >= 0) {
+                    descInp.value = label;
+                  } else if (cur.toLowerCase().indexOf(label.toLowerCase()) < 0) {
+                    descInp.value = label + ' — ' + cur;
+                  }
+                }
+              } else if (descInp && cur === label) {
+                descInp.value = '';
+              }
+              if (w.TG && w.TG.haptic) w.TG.haptic('select');
+            });
+          });
+
+          if (descInp) descInp.addEventListener('input', clearExErr);
+          if (amtInp) {
+            setupSmartCalcInput(amtInp, 'Nominal Out/Modal/Tool');
+            amtInp.addEventListener('input', clearExErr);
+          }
+          if (pinInp) pinInp.addEventListener('input', function () {
+            pinInp.value = String(pinInp.value || '').replace(/\D/g, '').slice(0, 4);
+            clearExErr();
+          });
+
           var b = document.createElement('button');
           b.className = 'mc-primary';
           b.style.marginTop = '12px';
-          b.textContent = 'Simpan';
+          b.textContent = 'Verifikasi PIN & Simpan';
           b.addEventListener('click', function () {
             if (b.disabled) return;
-            var descInp = $('#exDesc', body);
-            var dateInp = $('#exDate', body);
             var desc = (descInp && descInp.value ? descInp.value : '').trim();
             var amt = smartVal(amtInp ? amtInp.value : '');
-            if (!desc) { alertErr('Keterangan wajib diisi'); return; }
-            if (amt <= 0) { alertErr('Nominal harus lebih dari 0'); return; }
+            var pin = pinInp ? String(pinInp.value || '').trim() : '';
+
+            if (!desc) {
+              showExErr('Alasan / keterangan wajib diisi.');
+              if (descInp) descInp.focus();
+              return;
+            }
+            if (amt <= 0) {
+              showExErr('Nominal harus lebih dari 0.');
+              if (amtInp) amtInp.focus();
+              return;
+            }
+            if (!/^\d{4}$/.test(pin) || pin !== expectedPin) {
+              showExErr('PIN Owner salah. Masukkan 4 digit PIN Owner yang benar.');
+              if (pinInp) { pinInp.value = ''; pinInp.focus(); }
+              return;
+            }
+
+            clearExErr();
             var date = (dateInp && dateInp.value) || hariIni();
             b.disabled = true;
-            tutupSheet();
+            b.textContent = 'Menyimpan...';
             api('POST', '/api/mascim/cashflow', {
-              entry_type: 'Out / Bon', description: desc,
-              money_in: 0, money_out: amt, entry_date: date + 'T00:00:00.000Z',
-            }).then(function () { toast('Tercatat'); loadMoney(); reload(); })
-              .catch(function (e) { alertErr(e.message); });
+              entry_type: 'Out/Modal/Tool',
+              description: desc,
+              reason: desc,
+              owner_pin: pin,
+              money_in: 0,
+              money_out: amt,
+              entry_date: date + 'T00:00:00.000Z'
+            }).then(function () {
+              tutupSheet();
+              if (w.TG && w.TG.haptic) w.TG.haptic('success');
+              toast('Transaksi Out/Modal/Tool tercatat');
+              loadMoney();
+              reload();
+            }).catch(function (e) {
+              b.disabled = false;
+              b.textContent = 'Verifikasi PIN & Simpan';
+              showExErr((e && e.message) || 'Gagal menyimpan Out/Modal/Tool.');
+            });
           });
           body.appendChild(b);
         });
