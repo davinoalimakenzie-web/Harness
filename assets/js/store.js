@@ -93,17 +93,18 @@
 
   function defaultTargetFinancial() {
     return {
+      ratiosVersion: 2,
       ownerName: 'Tuan Ali',
       activeHimaTargetId: 'tgt-pendidikan',
       emergencyTargetId: 'tgt-darurat',
       annualSupportReservePct: 25,
       updatedAt: '',
       splitRatios: {
-        harian: 60,
+        harian: 55,
         anak: 15,
         support: 15,
         takTerduga: 5,
-        darurat: 5
+        darurat: 10
       },
       deletedTargetIds: [],
       targets: [
@@ -140,7 +141,21 @@
   function normalizeTargetFinancial(raw) {
     var def = defaultTargetFinancial();
     var src = (raw && typeof raw === 'object') ? raw : {};
+    var ratiosVersion = Number(src.ratiosVersion) || 1;
     var ratios = Object.assign({}, def.splitRatios, src.splitRatios || {});
+    var rH = ratios.harian != null ? Math.max(0, Math.round(Number(ratios.harian) || 0)) : def.splitRatios.harian;
+    var rA = ratios.anak != null ? Math.max(0, Math.round(Number(ratios.anak) || 0)) : def.splitRatios.anak;
+    var rS = ratios.support != null ? Math.max(0, Math.round(Number(ratios.support) || 0)) : def.splitRatios.support;
+    var rT = ratios.takTerduga != null ? Math.max(0, Math.round(Number(ratios.takTerduga) || 0)) : def.splitRatios.takTerduga;
+    var rD = ratios.darurat != null ? Math.max(0, Math.round(Number(ratios.darurat) || 0)) : def.splitRatios.darurat;
+    // Migrasi otomatis dari aturan bawaan lama (60/15/15/5/5) ke aturan revisi (55/15/15/5/10 Kas Wajib)
+    if (ratiosVersion < 2 && rH === 60 && rA === 15 && rS === 15 && rT === 5 && rD === 5) {
+      rH = def.splitRatios.harian;
+      rA = def.splitRatios.anak;
+      rS = def.splitRatios.support;
+      rT = def.splitRatios.takTerduga;
+      rD = def.splitRatios.darurat;
+    }
     var delMap = {};
     var delIds = [];
     (Array.isArray(src.deletedTargetIds) ? src.deletedTargetIds : []).forEach(function (id) {
@@ -183,17 +198,18 @@
     var reservePct = Number(src.annualSupportReservePct);
     if (!isFinite(reservePct) || reservePct < 0 || reservePct > 80) reservePct = def.annualSupportReservePct;
     return {
+      ratiosVersion: 2,
       ownerName: String(src.ownerName || def.ownerName).trim().slice(0, 40) || def.ownerName,
       activeHimaTargetId: activeHima,
       emergencyTargetId: 'tgt-darurat',
       annualSupportReservePct: Math.round(reservePct),
       updatedAt: String(src.updatedAt || ''),
       splitRatios: {
-        harian: Math.max(0, Math.round(Number(ratios.harian) || 60)),
-        anak: Math.max(0, Math.round(Number(ratios.anak) || 15)),
-        support: Math.max(0, Math.round(Number(ratios.support) || 15)),
-        takTerduga: Math.max(0, Math.round(Number(ratios.takTerduga) || 5)),
-        darurat: Math.max(0, Math.round(Number(ratios.darurat) || 5))
+        harian: rH,
+        anak: rA,
+        support: rS,
+        takTerduga: rT,
+        darurat: rD
       },
       deletedTargetIds: delIds,
       targets: normTargets

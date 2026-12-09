@@ -138,16 +138,34 @@
     var activeHimaTarget = rep.targets.filter(function (t) { return t.isActiveHimaReceiver; })[0];
     var activeHimaName = activeHimaTarget ? activeHimaTarget.name : 'Pendidikan Anak';
 
-    // 1. Arus Masuk & Routing Otomatis
+    // 1. Arus Masuk & Routing Otomatis (Berdasarkan All Pemasukan)
+    var splitLabel = r.harian + '/' + r.anak + '/' + r.support + '/' + r.takTerduga + '/' + r.darurat + '%';
     var incomeHtml = '' +
       '<section class="tf-section">' +
         '<div class="tf-sec-head">' +
           '<div>' +
             '<h2>Arus Masuk &amp; Routing Otomatis</h2>' +
-            '<p class="tf-sec-sub">Sinkron Cashflow Alima · Sistem Bagi Otomatis Aktif</p>' +
+            '<p class="tf-sec-sub">Sinkron Cashflow Alima · Routing Berdasarkan All Pemasukan</p>' +
           '</div>' +
         '</div>' +
         '<div class="tf-stack">' +
+          '<div class="tf-card tf-route-card">' +
+            '<div class="tf-route-main">' +
+              '<div class="tf-route-title">' +
+                '<strong>All Pemasukan (Total Masuk)</strong>' +
+                '<span class="tf-inline-amt tf-in">' + rp(inc.total) + '</span>' +
+              '</div>' +
+              '<div class="tf-inline-subs">' +
+                '<span>Ali: ' + rpCompact(inc.ali) + '</span>' +
+                '<span aria-hidden="true">·</span>' +
+                '<span>Hima: ' + rpCompact(inc.hima) + '</span>' +
+                '<span aria-hidden="true">·</span>' +
+                '<span>Rejeki: ' + rpCompact(inc.rejeki) + '</span>' +
+              '</div>' +
+            '</div>' +
+            '<div class="tf-route-arrow tf-arrow-violet">→ Auto-Split Baku (' + splitLabel + ')</div>' +
+          '</div>' +
+
           '<div class="tf-card tf-route-card">' +
             '<div class="tf-route-main">' +
               '<div class="tf-route-title">' +
@@ -162,7 +180,7 @@
                 '<span>Jastip: ' + rpCompact(inc.aliSubs['Jastip'] || 0) + '</span>' +
               '</div>' +
             '</div>' +
-            '<div class="tf-route-arrow tf-arrow-violet">→ Auto-Split Baku (' + r.harian + '/' + r.anak + '/' + r.support + '/' + r.takTerduga + '/' + r.darurat + '%)</div>' +
+            '<div class="tf-route-arrow tf-arrow-cyan">→ Gabung All Pemasukan (' + splitLabel + ')</div>' +
           '</div>' +
 
           '<div class="tf-card tf-route-card">' +
@@ -177,7 +195,7 @@
                 '<span>Roncelia: ' + rpCompact(inc.himaSubs['Roncelia'] || 0) + '</span>' +
               '</div>' +
             '</div>' +
-            '<div class="tf-route-arrow tf-arrow-cyan">→ 100% Kunci Target (' + esc(activeHimaName) + ')</div>' +
+            '<div class="tf-route-arrow tf-arrow-cyan">→ Gabung All Pemasukan (' + splitLabel + ')</div>' +
           '</div>' +
 
           '<div class="tf-card tf-route-card">' +
@@ -190,7 +208,7 @@
                 '<span>Input Langsung (Wajib Keterangan)</span>' +
               '</div>' +
             '</div>' +
-            '<div class="tf-route-arrow tf-arrow-amber">→ 50% ' + esc(activeHimaName) + ' + 50% Dana Darurat</div>' +
+            '<div class="tf-route-arrow tf-arrow-amber">→ Gabung All Pemasukan (' + splitLabel + ')</div>' +
           '</div>' +
         '</div>' +
       '</section>';
@@ -274,7 +292,7 @@
             '</div>' +
           '</div>' +
 
-          // Out Tak Terduga (5%) & Dana Darurat (5%)
+          // Out Tak Terduga (5%) & Kas Wajib (10%: Darurat 5% + Sedekah 5%)
           '<div class="tf-split-2">' +
             '<div class="tf-card tf-mini-bucket">' +
               '<strong>Out Tak Terduga (' + b.takTerduga.ratio + '%)</strong>' +
@@ -282,9 +300,9 @@
               '<div class="tf-inline-subs">Pagu ' + rpCompact(b.takTerduga.allocated) + ' · Terpakai ' + rpCompact(b.takTerduga.spent) + '</div>' +
             '</div>' +
             '<div class="tf-card tf-mini-bucket">' +
-              '<strong>Dana Darurat (' + b.darurat.ratio + '%)</strong>' +
-              '<div class="tf-mini-val tf-nums tf-ok">' + rp(b.darurat.totalLockedThisMonth) + '</div>' +
-              '<div class="tf-inline-subs">Auto-Lock Tabungan Bulan Ini</div>' +
+              '<strong>Kas Wajib (' + b.kasWajib.ratio + '%)</strong>' +
+              '<div class="tf-mini-val tf-nums tf-ok">' + rp(b.kasWajib.totalLockedThisMonth) + '</div>' +
+              '<div class="tf-inline-subs">Darurat ' + b.kasWajib.daruratRatio + '%: ' + rpCompact(b.kasWajib.daruratAmount) + ' · Sedekah ' + b.kasWajib.sedekahRatio + '%: ' + rpCompact(b.kasWajib.sedekahAmount) + '</div>' +
             '</div>' +
           '</div>' +
         '</div>' +
@@ -306,7 +324,7 @@
         simBanner = '<div class="tf-sim-notice tf-sim-warn">' +
           'Simulasi Defisit Bulan Lalu: -' + rpCompact(rep.simulations.prevDeficitAmount) +
           ' → Proyeksi penutupan dari sisa Out Harian (' + rpCompact(rep.simulations.coveredByHarian) +
-          ') &amp; Rejeki Tak Terduga (' + rpCompact(rep.simulations.coveredByRejeki) + ') tanpa mutasi saldo.' +
+          ') &amp; Out Tak Terduga (' + rpCompact(rep.simulations.coveredByTakTerduga) + ') tanpa mutasi saldo.' +
         '</div>';
       } else if (t.sweepSimBonus > 0) {
         simBanner = '<div class="tf-sim-notice tf-sim-info">' +
@@ -322,7 +340,8 @@
               '<span class="tf-target-ico" style="background:' + barColor + '20;color:' + barColor + ';">' + esc(t.icon) + '</span>' +
               '<div>' +
                 '<div class="tf-target-name">' + esc(t.name) +
-                  (t.isActiveHimaReceiver ? ' <span class="tf-rec-tag">· Penerima 100% Hima</span>' : '') +
+                  (t.isDarurat ? ' <span class="tf-rec-tag">· ' + b.kasWajib.daruratRatio + '% Kas Wajib</span>' : '') +
+                  (t.isActiveHimaReceiver ? ' <span class="tf-rec-tag">· Target Prioritas</span>' : '') +
                 '</div>' +
                 '<div class="tf-target-amt tf-nums"><b>' + rp(t.savedAmount) + '</b> <span>/ ' + rp(t.targetAmount) + '</span></div>' +
               '</div>' +
@@ -338,11 +357,14 @@
     // 4. Saran Sistem Closed-Loop (Read-Only Advisory)
     var advisories = [];
     if (b.harian.isOverMonth) {
-      advisories.push('Pos Out Harian melampaui pagu ' + b.harian.ratio + '% (' + rp(b.harian.spent) + ' / ' + rp(b.harian.allocated) + '). Disarankan menahan pengeluaran harian hingga awal bulan depan tanpa menyentuh pos Anak atau Dana Darurat.');
+      advisories.push('Pos Out Harian melampaui pagu ' + b.harian.ratio + '% (' + rp(b.harian.spent) + ' / ' + rp(b.harian.allocated) + '). Disarankan menahan pengeluaran harian hingga awal bulan depan tanpa menyentuh pos Anak atau Kas Wajib.');
     } else if (b.harian.isOverToday) {
       advisories.push('Belanja Out Harian hari ini melampaui limit (' + rp(b.harian.todaySpent) + ' > ' + rp(b.harian.dailyLimitToday) + '). Disarankan menjaga belanja besok maksimal ' + rp(b.harian.tomorrowLimit) + '/hari agar tetap seimbang.');
     } else if (b.harian.allocated > 0) {
       advisories.push('Pagar Out Harian aman: jatah belanja hari ini maksimal ' + rp(b.harian.dailyLimitToday) + '/hari.');
+    }
+    if (b.kasWajib.totalLockedThisMonth > 0) {
+      advisories.push('Kas Wajib (' + b.kasWajib.ratio + '% dari All Pemasukan) sebesar ' + rp(b.kasWajib.totalLockedThisMonth) + ' terbagi otomatis menjadi Dana Darurat ' + rp(b.kasWajib.daruratAmount) + ' (' + b.kasWajib.daruratRatio + '%) dan Kas Sedekah ' + rp(b.kasWajib.sedekahAmount) + ' (' + b.kasWajib.sedekahRatio + '%).');
     }
     if (b.anak.autoSweepSim > 0) {
       advisories.push('Terdapat sisa operasional Kebutuhan Anak ' + rp(b.anak.autoSweepSim) + ' yang berpotensi mempercepat target ' + esc(activeHimaName) + '.');
@@ -409,7 +431,7 @@
             '<div class="tf-kpi-cell"><span>Proyeksi Limit Besok</span><strong class="tf-nums">' + rp(b.harian.tomorrowLimit) + '</strong></div>' +
           '</div>' +
           (b.harian.isOverToday
-            ? '<div class="tf-sim-notice tf-sim-warn">Pengeluaran hari ini melampaui limit sebesar ' + rp(b.harian.overTodayAmount) + '. Jatah besok menyusut otomatis tanpa mengambil pos Anak atau Dana Darurat.</div>'
+            ? '<div class="tf-sim-notice tf-sim-warn">Pengeluaran hari ini melampaui limit sebesar ' + rp(b.harian.overTodayAmount) + '. Jatah besok menyusut otomatis tanpa mengambil pos Anak atau Kas Wajib.</div>'
             : '<div class="tf-sim-notice tf-sim-ok">Status: ' + esc(b.harian.statusText) + '. Sisa saldo bulan berjalan: ' + rp(b.harian.remaining) + '.</div>') +
           '<div class="tf-subhead">Rincian Per Sub-Kategori</div>' +
           '<div class="tf-kv-row"><span>Belanja Dapur</span><strong class="tf-nums">' + rp(b.harian.subs['Belanja Dapur'] || 0) + '</strong></div>' +
@@ -435,17 +457,19 @@
           esc(activeHimaTarget ? activeHimaTarget.name : 'Pendidikan Anak') + ' tanpa memindahkan saldo Cashflow Alima.</div>' +
         '</div>' +
 
-        // 3. Support Bulanan & Buffer Tahunan + Out Tak Terduga
+        // 3. Support Bulanan, Bemper Tak Terduga, & Kas Wajib 10%
         '<div class="tf-card">' +
-          '<div class="tf-sec-head tight"><div><h2>Buffer Support Bulanan (' + b.support.ratio + '%) &amp; Bemper (' + b.takTerduga.ratio + '%)</h2><p class="tf-sec-sub">Penahan tagihan tahunan Pajak &amp; Servis Motor agar target tidak tergerus</p></div></div>' +
+          '<div class="tf-sec-head tight"><div><h2>Support Bulanan (' + b.support.ratio + '%), Bemper (' + b.takTerduga.ratio + '%), &amp; Kas Wajib (' + b.kasWajib.ratio + '%)</h2><p class="tf-sec-sub">Penahan tagihan tahunan Pajak/Servis &amp; pengaman Kas Wajib (Darurat + Sedekah)</p></div></div>' +
           '<div class="tf-kpi-strip">' +
             '<div class="tf-kpi-cell"><span>Pagu Bulanan</span><strong class="tf-nums">' + rp(b.support.allocated) + '</strong></div>' +
             '<div class="tf-kpi-cell"><span>Tahan Buffer (' + b.support.annualReservePct + '%)</span><strong class="tf-nums tf-cyan">' + rp(b.support.annualHold) + '</strong></div>' +
-            '<div class="tf-kpi-cell"><span>Akumulasi Buffer</span><strong class="tf-nums">' + rp(sim.annualBufferBalance) + '</strong></div>' +
+            '<div class="tf-kpi-cell"><span>Kas Wajib (' + b.kasWajib.ratio + '%)</span><strong class="tf-nums tf-ok">' + rp(b.kasWajib.totalLockedThisMonth) + '</strong></div>' +
           '</div>' +
           '<div class="tf-kv-row"><span>Tagihan Tahunan (Pajak &amp; Servis Motor)</span><strong class="tf-nums">' + rp(b.support.annualSpent) + '</strong></div>' +
           '<div class="tf-kv-row"><span>Tagihan Rutin (Bensin, Kesehatan, Listrik, Wifi/Kuota)</span><strong class="tf-nums">' + rp(b.support.routineSpent) + '</strong></div>' +
           '<div class="tf-kv-row"><span>Bemper Out Tak Terduga (' + b.takTerduga.ratio + '%)</span><strong class="tf-nums ' + (b.takTerduga.bumperOverflow > 0 ? 'tf-danger' : 'tf-ok') + '">' + rp(b.takTerduga.spent) + ' / ' + rp(b.takTerduga.allocated) + '</strong></div>' +
+          '<div class="tf-kv-row"><span>Kas Wajib — Dana Darurat (' + b.kasWajib.daruratRatio + '%)</span><strong class="tf-nums tf-cyan">' + rp(b.kasWajib.daruratAmount) + '</strong></div>' +
+          '<div class="tf-kv-row"><span>Kas Wajib — Kas Sedekah (' + b.kasWajib.sedekahRatio + '%)</span><strong class="tf-nums tf-ok">' + rp(b.kasWajib.sedekahAmount) + '</strong></div>' +
         '</div>' +
       '</div>';
   }
@@ -495,7 +519,7 @@
     return '' +
       '<div class="tf-stack">' +
         '<div class="tf-card">' +
-          '<div class="tf-sec-head tight"><div><h2>Penerima 100% Income Hima &amp; 50% Rejeki</h2><p class="tf-sec-sub">Pilih satu target aktif yang menerima kunci arus masuk Hima</p></div></div>' +
+          '<div class="tf-sec-head tight"><div><h2>Target Prioritas Utama (Simulasi Auto-Sweep)</h2><p class="tf-sec-sub">Pilih satu target tujuan untuk simulasi percepatan dari sisa pos operasional</p></div></div>' +
           '<div class="tf-chip-wrap">' + selectorBtns + '</div>' +
         '</div>' +
         '<div class="tf-sec-head">' +
@@ -558,13 +582,13 @@
             '<label class="tf-fld"><span>Nama Pemilik (Sapaan)</span><input type="text" id="tfProfName" maxlength="40" value="' + esc(rep.ownerName) + '"></label>' +
             '<label class="tf-fld"><span>Buffer Tahunan Support Bulanan (%)</span><input type="number" id="tfProfReserve" min="0" max="80" value="' + rep.reservePct + '"></label>' +
           '</div>' +
-          '<div class="tf-subhead">Porsi Auto-Split Income Ali (Total harus 100%)</div>' +
+          '<div class="tf-subhead">Porsi Auto-Split All Pemasukan (Total harus 100%)</div>' +
           '<div class="tf-ratio-grid">' +
             '<label class="tf-fld"><span>Out Harian</span><input type="number" id="tfRatioHarian" min="0" max="100" value="' + r.harian + '"></label>' +
             '<label class="tf-fld"><span>Kebutuhan Anak</span><input type="number" id="tfRatioAnak" min="0" max="100" value="' + r.anak + '"></label>' +
             '<label class="tf-fld"><span>Support Bulanan</span><input type="number" id="tfRatioSupport" min="0" max="100" value="' + r.support + '"></label>' +
             '<label class="tf-fld"><span>Tak Terduga</span><input type="number" id="tfRatioTakTerduga" min="0" max="100" value="' + r.takTerduga + '"></label>' +
-            '<label class="tf-fld"><span>Dana Darurat</span><input type="number" id="tfRatioDarurat" min="0" max="100" value="' + r.darurat + '"></label>' +
+            '<label class="tf-fld"><span>Kas Wajib (Darurat + Sedekah)</span><input type="number" id="tfRatioDarurat" min="0" max="100" value="' + r.darurat + '"></label>' +
           '</div>' +
           '<button type="button" class="tf-cta-btn" id="tfBtnSaveProfile" style="margin-top:12px;">Simpan Pengaturan</button>' +
         '</div>' +
@@ -627,28 +651,20 @@
     var splitDetail = '';
 
     if (item.type === 'in') {
-      if (item.sourceOrBucket === 'income_ali') {
-        splitDetail =
-          '<div class="tf-qtx-preview" style="margin-top:10px;">' +
-            '<b>Saran Distribusi Auto-Split Income Ali:</b><br>' +
-            '· Out Harian (' + r.harian + '%): ' + rp(item.amount * r.harian / 100) + '<br>' +
-            '· Kebutuhan Anak (' + r.anak + '%): ' + rp(item.amount * r.anak / 100) + '<br>' +
-            '· Support Bulanan (' + r.support + '%): ' + rp(item.amount * r.support / 100) + '<br>' +
-            '· Out Tak Terduga (' + r.takTerduga + '%): ' + rp(item.amount * r.takTerduga / 100) + '<br>' +
-            '· Dana Darurat (' + r.darurat + '%): ' + rp(item.amount * r.darurat / 100) +
-          '</div>';
-      } else if (item.sourceOrBucket === 'income_hima') {
-        splitDetail =
-          '<div class="tf-qtx-preview" style="margin-top:10px;">' +
-            '<b>Saran Routing Income Hima:</b> 100% (' + rp(item.amount) + ') disarankan dikunci penuh ke target <b>' + esc(activeHimaName) + '</b>.' +
-          '</div>';
-      } else {
-        var half = Math.round(item.amount / 2);
-        splitDetail =
-          '<div class="tf-qtx-preview" style="margin-top:10px;">' +
-            '<b>Saran Split Rejeki Tak Terduga (50/50):</b> ' + rp(half) + ' ke <b>' + esc(activeHimaName) + '</b> dan ' + rp(item.amount - half) + ' ke <b>Dana Darurat</b>.' +
-          '</div>';
-      }
+      var kasWajibAmt = Math.round(item.amount * r.darurat / 100);
+      var daruratPart = Math.round(kasWajibAmt / 2);
+      var sedekahPart = Math.max(0, kasWajibAmt - daruratPart);
+      var halfPct = Math.round((r.darurat / 2) * 10) / 10;
+      var otherHalfPct = Math.round((r.darurat - halfPct) * 10) / 10;
+      splitDetail =
+        '<div class="tf-qtx-preview" style="margin-top:10px;">' +
+          '<b>Saran Distribusi Auto-Split All Pemasukan:</b><br>' +
+          '· Out Harian (' + r.harian + '%): ' + rp(item.amount * r.harian / 100) + '<br>' +
+          '· Kebutuhan Anak (' + r.anak + '%): ' + rp(item.amount * r.anak / 100) + '<br>' +
+          '· Support Bulanan (' + r.support + '%): ' + rp(item.amount * r.support / 100) + '<br>' +
+          '· Out Tak Terduga (' + r.takTerduga + '%): ' + rp(item.amount * r.takTerduga / 100) + '<br>' +
+          '· Kas Wajib (' + r.darurat + '%): ' + rp(kasWajibAmt) + ' (Darurat ' + halfPct + '%: ' + rp(daruratPart) + ' + Sedekah ' + otherHalfPct + '%: ' + rp(sedekahPart) + ')' +
+        '</div>';
     } else {
       splitDetail =
         '<div class="tf-qtx-preview" style="margin-top:10px;">' +
@@ -810,13 +826,13 @@
         return;
       }
 
-      // Set Active Hima Target
+      // Set Active Priority Target
       var himaBtn = target.closest('[data-tf-sethima]');
       if (himaBtn && S && S.TargetConfig) {
         S.TargetConfig.setActiveHima(himaBtn.dataset.tfSethima);
         if (TG && TG.haptic) TG.haptic('success');
         render();
-        toast('Target penerima 100% Income Hima diperbarui', 'ok');
+        toast('Target prioritas utama diperbarui', 'ok');
         return;
       }
 
@@ -887,7 +903,7 @@
 
       if (target.closest('#tfBtnResetDefault') && w.App && w.App.sheet) {
         w.App.sheet('Reset Aturan Bawaan?', '' +
-          '<p class="muted" style="margin-top:0;">Kembalikan rasio auto-split (60/15/15/5/5%), buffer tahunan 25%, dan target bawaan? Transaksi Cashflow Alima tidak akan tersentuh.</p>' +
+          '<p class="muted" style="margin-top:0;">Kembalikan rasio auto-split All Pemasukan (55/15/15/5/10% dengan Kas Wajib Darurat 5% + Sedekah 5%), buffer tahunan 25%, dan target bawaan? Transaksi Cashflow Alima tidak akan tersentuh.</p>' +
           '<div class="row-2" style="margin-top:14px;">' +
             '<button type="button" class="btn ghost" data-close>Batal</button>' +
             '<button type="button" class="btn danger" id="tfConfirmReset">Ya, Reset</button>' +

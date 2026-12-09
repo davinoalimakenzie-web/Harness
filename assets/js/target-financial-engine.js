@@ -1,8 +1,9 @@
 /* =========================================================
    target-financial-engine.js — Mesin Kalkulasi & Simulasi Closed-Loop
    - Membaca transaksi aktif Cashflow Alima secara murni (read-only)
-   - Menghitung Auto-Split Income Ali (60/15/15/5/5%),
-     100% Income Hima -> Target Aktif, dan 50/50 Rejeki Tak Terduga
+   - Menghitung Auto-Split All Pemasukan (55/15/15/5/10%):
+     Out Harian 55%, Kebutuhan Anak 15%, Support Bulanan 15%,
+     Out Tak Terduga 5%, Kas Wajib 10% (Darurat 5% + Sedekah 5%)
    - Menghitung Pagar Pengaman Limit Harian (Anti-Bocor Out Harian)
    - Menghasilkan simulasi non-destruktif untuk Auto-Sweep Anak,
      Buffer Pajak/Servis Support Bulanan, & Rebalance Defisit
@@ -149,21 +150,24 @@
   }
 
   function normalizeRatios(raw) {
-    var r = Object.assign({ harian: 60, anak: 15, support: 15, takTerduga: 5, darurat: 5 }, raw || {});
+    var r = Object.assign({ harian: 55, anak: 15, support: 15, takTerduga: 5, darurat: 10 }, raw || {});
     var sum = (Number(r.harian) || 0) + (Number(r.anak) || 0) + (Number(r.support) || 0) +
               (Number(r.takTerduga) || 0) + (Number(r.darurat) || 0);
-    if (sum <= 0) return { harian: 60, anak: 15, support: 15, takTerduga: 5, darurat: 5 };
+    if (sum <= 0) {
+      return { harian: 55, anak: 15, support: 15, takTerduga: 5, darurat: 10, kasWajib: 10 };
+    }
+    var harian = Math.round((Number(r.harian) || 0) * 100 / sum);
+    var anak = Math.round((Number(r.anak) || 0) * 100 / sum);
+    var support = Math.round((Number(r.support) || 0) * 100 / sum);
+    var takTerduga = Math.round((Number(r.takTerduga) || 0) * 100 / sum);
+    var kasWajib = Math.max(0, 100 - (harian + anak + support + takTerduga));
     return {
-      harian: Math.round((Number(r.harian) || 0) * 100 / sum),
-      anak: Math.round((Number(r.anak) || 0) * 100 / sum),
-      support: Math.round((Number(r.support) || 0) * 100 / sum),
-      takTerduga: Math.round((Number(r.takTerduga) || 0) * 100 / sum),
-      darurat: Math.max(0, 100 - (
-        Math.round((Number(r.harian) || 0) * 100 / sum) +
-        Math.round((Number(r.anak) || 0) * 100 / sum) +
-        Math.round((Number(r.support) || 0) * 100 / sum) +
-        Math.round((Number(r.takTerduga) || 0) * 100 / sum)
-      ))
+      harian: harian,
+      anak: anak,
+      support: support,
+      takTerduga: takTerduga,
+      darurat: kasWajib,
+      kasWajib: kasWajib
     };
   }
 
@@ -213,19 +217,22 @@
       }
     });
 
-    // 1. Auto-split Income Ali (60 / 15 / 15 / 5 / 5)
-    var budgetHarian = Math.round(incAli * ratios.harian / 100);
-    var budgetAnak = Math.round(incAli * ratios.anak / 100);
-    var budgetSupport = Math.round(incAli * ratios.support / 100);
-    var budgetTakTerduga = Math.round(incAli * ratios.takTerduga / 100);
-    var lockDaruratAli = Math.max(0, incAli - (budgetHarian + budgetAnak + budgetSupport + budgetTakTerduga));
+    // 1. Auto-split All Pemasukan (Income Ali + Income Hima + Rejeki Tak Terduga)
+    //    Baku: 55% Out Harian / 15% Anak / 15% Support / 5% Tak Terduga / 10% Kas Wajib (5% Darurat + 5% Sedekah)
+    var totalIncome = incAli + incHima + incRejeki;
+    var budgetHarian = Math.round(totalIncome * ratios.harian / 100);
+    var budgetAnak = Math.round(totalIncome * ratios.anak / 100);
+    var budgetSupport = Math.round(totalIncome * ratios.support / 100);
+    var budgetTakTerduga = Math.round(totalIncome * ratios.takTerduga / 100);
+    var lockKasWajib = Math.max(0, totalIncome - (budgetHarian + budgetAnak + budgetSupport + budgetTakTerduga));
 
-    // 2. Income Hima (100% Target Aktif) & Rejeki Tak Terduga (50/50)
-    var lockHimaActive = incHima;
-    var rejekiToActive = Math.round(incRejeki * 0.5);
-    var rejekiToDarurat = incRejeki - rejekiToActive;
+    // 2. Pembagian Kas Wajib 10% -> Darurat 5% + Sedekah 5%
+    var kasDaruratAmount = Math.round(lockKasWajib / 2);
+    var kasSedekahAmount = Math.max(0, lockKasWajib - kasDaruratAmount);
+    var daruratHalfRatio = Math.round((ratios.darurat / 2) * 10) / 10;
+    var sedekahHalfRatio = Math.round((ratios.darurat - daruratHalfRatio) * 10) / 10;
 
-    // 3. Pagar Pengaman Harian (Anti-Bocor Out Harian 60%)
+    // 3. Pagar Pengaman Harian (Anti-Bocor Out Harian 55%)
     var daysInfo = remainingDaysInfo(ym, todayStr);
     var todaySpentHarian = daysInfo.periodState === 'current' ? (harianByDate[todayStr] || 0) : 0;
     var spentBeforeToday = outHarian - todaySpentHarian;
@@ -243,7 +250,7 @@
     var isOverToday = overTodayAmount > 0;
     var isOverMonthHarian = remainingHarian < 0;
 
-    var harianStatus = 'Belum Ada Pemasukan Ali';
+    var harianStatus = 'Belum Ada Pemasukan';
     var harianTone = 'muted';
     if (budgetHarian > 0 || outHarian > 0) {
       if (isOverMonthHarian) {
@@ -287,13 +294,12 @@
         ali: incAli,
         hima: incHima,
         rejeki: incRejeki,
-        total: incAli + incHima + incRejeki,
+        total: totalIncome,
         aliSubs: aliSubs,
         himaSubs: himaSubs,
-        rejekiToActive: rejekiToActive,
-        rejekiToDarurat: rejekiToDarurat,
-        lockHimaActive: lockHimaActive,
-        lockDaruratAli: lockDaruratAli
+        lockKasWajib: lockKasWajib,
+        kasDaruratAmount: kasDaruratAmount,
+        kasSedekahAmount: kasSedekahAmount
       },
       buckets: {
         harian: {
@@ -349,11 +355,17 @@
           count: takTerdugaCount,
           bumperOverflow: bumperOverflow
         },
-        darurat: {
+        kasWajib: {
           ratio: ratios.darurat,
-          fromAli: lockDaruratAli,
-          fromRejeki: rejekiToDarurat,
-          totalLockedThisMonth: lockDaruratAli + rejekiToDarurat
+          daruratRatio: daruratHalfRatio,
+          sedekahRatio: sedekahHalfRatio,
+          daruratAmount: kasDaruratAmount,
+          sedekahAmount: kasSedekahAmount,
+          totalLockedThisMonth: lockKasWajib
+        },
+        darurat: {
+          ratio: daruratHalfRatio,
+          totalLockedThisMonth: kasDaruratAmount
         }
       },
       opsAllocated: opsAllocated,
@@ -394,7 +406,7 @@
     }).sort();
 
     var cumDaruratFlow = 0;
-    var cumActiveHimaFlow = 0;
+    var cumSedekahFlow = 0;
     var cumAnakSweepSim = 0;
     var cumSupportHold = 0;
     var cumSupportAnnualSpent = 0;
@@ -402,8 +414,8 @@
 
     ymListUpToSelected.forEach(function (ym) {
       var m = (ym === selectedYM) ? current : ((ym === prevYM) ? prev : computeMonthSummary(classified, ym, ratios, reservePct, todayStr));
-      cumDaruratFlow += m.buckets.darurat.totalLockedThisMonth;
-      cumActiveHimaFlow += (m.income.lockHimaActive + m.income.rejekiToActive);
+      cumDaruratFlow += m.buckets.kasWajib.daruratAmount;
+      cumSedekahFlow += m.buckets.kasWajib.sedekahAmount;
       cumAnakSweepSim += m.buckets.anak.autoSweepSim;
       cumSupportHold += m.buckets.support.annualHold;
       cumSupportAnnualSpent += m.buckets.support.annualSpent;
@@ -414,16 +426,14 @@
     var prevDeficitAmount = prev.opsNet < 0 ? Math.abs(prev.opsNet) : 0;
     var coveredByHarian = current.buckets.harian.remaining > 0 ? Math.min(prevDeficitAmount, current.buckets.harian.remaining) : 0;
     var remAfterHarian = Math.max(0, prevDeficitAmount - coveredByHarian);
-    var coveredByRejeki = Math.min(remAfterHarian, current.income.rejekiToActive);
-    var uncoveredPrevDeficit = Math.max(0, remAfterHarian - coveredByRejeki);
+    var coveredByTakTerduga = current.buckets.takTerduga.remaining > 0 ? Math.min(remAfterHarian, current.buckets.takTerduga.remaining) : 0;
+    var uncoveredPrevDeficit = Math.max(0, remAfterHarian - coveredByTakTerduga);
 
     var targetCards = targetsCfg.map(function (t) {
       var isDarurat = (t.kind === 'emergency' || t.id === 'tgt-darurat');
       var isHimaActive = (t.id === activeHimaId);
-      var routedFlow = isDarurat ? cumDaruratFlow : (isHimaActive ? cumActiveHimaFlow : 0);
-      var thisMonthFlow = isDarurat
-        ? current.buckets.darurat.totalLockedThisMonth
-        : (isHimaActive ? (current.income.lockHimaActive + current.income.rejekiToActive) : 0);
+      var routedFlow = isDarurat ? cumDaruratFlow : 0;
+      var thisMonthFlow = isDarurat ? current.buckets.kasWajib.daruratAmount : 0;
       var saved = Math.max(0, Math.round(Number(t.baseSaved) || 0) + routedFlow);
       var goal = Math.max(0, Math.round(Number(t.targetAmount) || 0));
       var pct = goal > 0 ? Math.min(100, Math.round(saved * 100 / goal)) : (saved > 0 ? 100 : 0);
@@ -489,7 +499,7 @@
         id: 'harian-over-month',
         tone: 'danger',
         title: 'Pos Out Harian Over Budget',
-        detail: 'Pengeluaran Out Harian bulan ini melampaui pagu 60%. Pagar otomatis menahan pengambilan dari pos Anak & Darurat.'
+        detail: 'Pengeluaran Out Harian bulan ini melampaui pagu ' + current.buckets.harian.ratio + '%. Pagar otomatis menahan pengambilan dari pos Anak & Kas Wajib.'
       });
     } else if (current.buckets.harian.isOverToday) {
       alerts.push({
@@ -506,15 +516,15 @@
         tone: 'warn',
         title: 'Simulasi Penutupan Defisit Bulan Lalu',
         detail: 'Bulan lalu tercatat defisit operasional Rp ' + fmtNum(prevDeficitAmount) +
-          '. Disimulasikan tertutup dari sisa Out Harian & 50% Rejeki Tak Terduga.'
+          '. Disimulasikan tertutup dari sisa Out Harian & Bemper Out Tak Terduga.'
       });
     }
     if (current.buckets.takTerduga.bumperOverflow > 0) {
       alerts.push({
         id: 'bumper-overflow',
         tone: 'danger',
-        title: 'Bemper Out Tak Terduga (5%) Terlampaui',
-        detail: 'Pengeluaran tak terduga melebihi buffer 5% sebesar Rp ' + fmtNum(current.buckets.takTerduga.bumperOverflow) + '.'
+        title: 'Bemper Out Tak Terduga (' + current.buckets.takTerduga.ratio + '%) Terlampaui',
+        detail: 'Pengeluaran tak terduga melebihi buffer ' + current.buckets.takTerduga.ratio + '% sebesar Rp ' + fmtNum(current.buckets.takTerduga.bumperOverflow) + '.'
       });
     }
     if (current.buckets.anak.autoSweepSim > 0) {
@@ -523,7 +533,7 @@
         tone: 'ok',
         title: 'Simulasi Auto-Sweep Kebutuhan Anak',
         detail: 'Sisa saldo operasional anak Rp ' + fmtNum(current.buckets.anak.autoSweepSim) +
-          ' siap disimulasikan masuk ke target pendidikan di akhir bulan.'
+          ' siap disimulasikan masuk ke target prioritas di akhir bulan.'
       });
     }
 
@@ -537,14 +547,7 @@
     }).map(function (c) {
       var routingTag = '';
       if (c.kind === 'in') {
-        if (c.source === 'income_ali') {
-          routingTag = 'Auto-Split ' + ratios.harian + '/' + ratios.anak + '/' + ratios.support + '/' + ratios.takTerduga + '/' + ratios.darurat + '%';
-        } else if (c.source === 'income_hima') {
-          var hTarget = targetCards.filter(function (x) { return x.isActiveHimaReceiver; })[0];
-          routingTag = '100% Kunci → ' + (hTarget ? hTarget.name : 'Target Aktif');
-        } else {
-          routingTag = '50% Target Aktif + 50% Dana Darurat';
-        }
+        routingTag = 'Auto-Split All Pemasukan (' + ratios.harian + '/' + ratios.anak + '/' + ratios.support + '/' + ratios.takTerduga + '/' + ratios.darurat + '%)';
       } else {
         if (c.bucket === 'out_harian') routingTag = 'Pos Out Harian (' + ratios.harian + '%) · ' + c.subKey;
         else if (c.bucket === 'kebutuhan_anak') routingTag = 'Pos Kebutuhan Anak (' + ratios.anak + '%) · ' + c.subKey;
@@ -582,10 +585,11 @@
       simulations: {
         prevDeficitAmount: prevDeficitAmount,
         coveredByHarian: coveredByHarian,
-        coveredByRejeki: coveredByRejeki,
+        coveredByTakTerduga: coveredByTakTerduga,
         uncoveredPrevDeficit: uncoveredPrevDeficit,
         monthAnakSweepSim: current.buckets.anak.autoSweepSim,
         cumAnakSweepSim: cumAnakSweepSim,
+        cumSedekahFlow: cumSedekahFlow,
         annualBufferBalance: Math.max(0, cumSupportHold - cumSupportAnnualSpent),
         cumSupportHold: cumSupportHold,
         cumSupportAnnualSpent: cumSupportAnnualSpent
