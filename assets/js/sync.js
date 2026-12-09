@@ -214,6 +214,51 @@
   }
 
   /* ------------------------------------------------------------
+     Helper Gabung Target Financial (targetFinancial)
+     ------------------------------------------------------------ */
+  function mergeTargetFinancial(localTF, remoteTF) {
+    if (!remoteTF) return localTF;
+    if (!localTF) return remoteTF;
+    var normFn = (w.Store && typeof w.Store.normalizeTargetFinancial === 'function')
+      ? w.Store.normalizeTargetFinancial
+      : function (x) { return x; };
+    var l = normFn(localTF);
+    var r = normFn(remoteTF);
+    var delMap = {};
+    (l.deletedTargetIds || []).concat(r.deletedTargetIds || []).forEach(function (id) {
+      if (id) delMap[id] = true;
+    });
+    var byId = {};
+    var mergedTargets = [];
+    (r.targets || []).forEach(function (t) {
+      if (!t || !t.id || delMap[t.id]) return;
+      var copy = Object.assign({}, t);
+      byId[t.id] = copy;
+      mergedTargets.push(copy);
+    });
+    (l.targets || []).forEach(function (t) {
+      if (!t || !t.id || delMap[t.id]) return;
+      var match = byId[t.id];
+      if (!match) {
+        var copy = Object.assign({}, t);
+        byId[t.id] = copy;
+        mergedTargets.push(copy);
+      } else {
+        var lt = t.updatedAt || '';
+        var rt = match.updatedAt || '';
+        if (lt >= rt) Object.assign(match, t);
+      }
+    });
+    var lUpd = l.updatedAt || '';
+    var rUpd = r.updatedAt || '';
+    var winner = (lUpd >= rUpd) ? l : r;
+    return normFn(Object.assign({}, winner, {
+      deletedTargetIds: Object.keys(delMap),
+      targets: mergedTargets
+    }));
+  }
+
+  /* ------------------------------------------------------------
      Helper Gabung Mas Cim (Orders, Parts, Payments, Cashflow, Bank)
      ------------------------------------------------------------ */
   function mergeMascim(localM, remoteM) {
@@ -447,8 +492,11 @@
           remote.noteCategories || []
         );
         var noteCatsChanged = JSON.stringify(mergedNoteCats) !== JSON.stringify((store.state.settings && store.state.settings.noteCategories) || []);
+        var localTF = (store.state.settings && store.state.settings.targetFinancial) || null;
+        var mergedTF = remote.targetFinancial ? mergeTargetFinancial(localTF, remote.targetFinancial) : localTF;
+        var tfChanged = !!(remote.targetFinancial && JSON.stringify(mergedTF) !== JSON.stringify(localTF));
 
-        if (hasLocalChanges || notesChanged || noteCatsChanged) {
+        if (hasLocalChanges || notesChanged || noteCatsChanged || tfChanged) {
           store.state.txs = merged.list;
           if (remote.notes && remote.notes.length) {
             store.state.notes = mergedNotes;
@@ -463,11 +511,15 @@
           if (noteCatsChanged) {
             store.state.settings.noteCategories = mergedNoteCats;
           }
+          if (tfChanged && mergedTF) {
+            store.state.settings.targetFinancial = mergedTF;
+          }
           try { store.saveNow(); } catch (e) {}
 
           // Refresh UI
           try { if (w.TxUI && typeof w.TxUI.render === 'function') w.TxUI.render(); } catch (e) {}
           try { if (w.NotesUI && typeof w.NotesUI.render === 'function') w.NotesUI.render(); } catch (e) {}
+          try { if (w.TargetUI && typeof w.TargetUI.render === 'function') w.TargetUI.render(); } catch (e) {}
         }
 
         // Gabung Mas Cim jika tersedia
@@ -579,6 +631,7 @@
       accounts: accounts,
       categories: categories,
       noteCategories: (store.state.settings && store.state.settings.noteCategories) || [],
+      targetFinancial: (store.state.settings && store.state.settings.targetFinancial) || null,
       mascim: mascimData,
       bank: bankData
     };

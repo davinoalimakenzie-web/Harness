@@ -1,0 +1,609 @@
+/* =========================================================
+   target-financial-engine.js — Mesin Kalkulasi & Simulasi Closed-Loop
+   - Membaca transaksi aktif Cashflow Alima secara murni (read-only)
+   - Menghitung Auto-Split Income Ali (60/15/15/5/5%),
+     100% Income Hima -> Target Aktif, dan 50/50 Rejeki Tak Terduga
+   - Menghitung Pagar Pengaman Limit Harian (Anti-Bocor Out Harian)
+   - Menghasilkan simulasi non-destruktif untuk Auto-Sweep Anak,
+     Buffer Pajak/Servis Support Bulanan, & Rebalance Defisit
+   ========================================================= */
+(function (w) {
+  'use strict';
+
+  function normStr(s) {
+    return String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  }
+
+  function daysInMonth(ym) {
+    var parts = String(ym || '').split('-');
+    var y = parseInt(parts[0], 10);
+    var m = parseInt(parts[1], 10);
+    if (!y || !m || m < 1 || m > 12) return 30;
+    return new Date(Date.UTC(y, m, 0)).getUTCDate();
+  }
+
+  function shiftYM(ym, delta) {
+    var parts = String(ym || '').split('-');
+    var y = parseInt(parts[0], 10) || 2026;
+    var m = parseInt(parts[1], 10) || 1;
+    var d = new Date(Date.UTC(y, m - 1 + delta, 1));
+    return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0');
+  }
+
+  function monthsDiff(fromYM, toYM) {
+    if (!/^\d{4}-\d{2}$/.test(fromYM) || !/^\d{4}-\d{2}$/.test(toYM)) return 0;
+    var fy = parseInt(fromYM.slice(0, 4), 10);
+    var fm = parseInt(fromYM.slice(5, 7), 10);
+    var ty = parseInt(toYM.slice(0, 4), 10);
+    var tm = parseInt(toYM.slice(5, 7), 10);
+    return (ty - fy) * 12 + (tm - fm);
+  }
+
+  function remainingDaysInfo(ym, todayStr) {
+    var totalDays = daysInMonth(ym);
+    var todayYM = String(todayStr || '').slice(0, 7);
+    if (ym < todayYM) {
+      return {
+        totalDays: totalDays,
+        dayOfMonth: totalDays,
+        remainingDays: 1,
+        tomorrowDays: 0,
+        periodState: 'past'
+      };
+    }
+    if (ym > todayYM) {
+      return {
+        totalDays: totalDays,
+        dayOfMonth: 0,
+        remainingDays: totalDays,
+        tomorrowDays: Math.max(1, totalDays - 1),
+        periodState: 'future'
+      };
+    }
+    var dom = Math.min(totalDays, Math.max(1, parseInt(String(todayStr || '').slice(8, 10), 10) || 1));
+    var rem = Math.max(1, totalDays - dom + 1);
+    var tmr = Math.max(0, totalDays - dom);
+    return {
+      totalDays: totalDays,
+      dayOfMonth: dom,
+      remainingDays: rem,
+      tomorrowDays: tmr,
+      periodState: 'current'
+    };
+  }
+
+  function classifyTx(tx) {
+    if (!tx || tx.deleted_at) return null;
+    var amt = Math.max(0, Math.round(Number(tx.amount) || 0));
+    if (!amt) return null;
+    var g = normStr(tx.group);
+    var sub = normStr(tx.sub);
+    var dt = String(tx.transaction_date || tx.date || '').slice(0, 10);
+    var ym = dt.slice(0, 7);
+
+    if (tx.type === 'in') {
+      if (g === 'income ali' || sub === 'gaji intika' || sub === 'service hp' || sub === 'servis hp' || sub === 'jastip') {
+        var aliSub = 'Lainnya';
+        if (sub.indexOf('gaji') >= 0) aliSub = 'Gaji Intika';
+        else if (sub.indexOf('servi') >= 0) aliSub = 'Service HP';
+        else if (sub.indexOf('jastip') >= 0) aliSub = 'Jastip';
+        else if (tx.sub) aliSub = tx.sub;
+        return { kind: 'in', source: 'income_ali', subKey: aliSub, amount: amt, date: dt, ym: ym, tx: tx };
+      }
+      if (g === 'income hima' || sub === 'riasan' || sub === 'rias' || sub === 'roncelia' || sub === 'ronce') {
+        var himaSub = 'Lainnya';
+        if (sub.indexOf('rias') >= 0) himaSub = 'Riasan';
+        else if (sub.indexOf('ronce') >= 0) himaSub = 'Roncelia';
+        else if (tx.sub) himaSub = tx.sub;
+        return { kind: 'in', source: 'income_hima', subKey: himaSub, amount: amt, date: dt, ym: ym, tx: tx };
+      }
+      return {
+        kind: 'in',
+        source: 'rejeki',
+        subKey: tx.sub || tx.note || tx.group || 'Rejeki Tak Terduga',
+        amount: amt,
+        date: dt,
+        ym: ym,
+        tx: tx
+      };
+    }
+
+    // Expense (out)
+    if (g === 'out harian' || sub === 'belanja dapur' || sub === 'out ali' || sub === 'out hima') {
+      var hSub = 'Lainnya';
+      if (sub.indexOf('dapur') >= 0) hSub = 'Belanja Dapur';
+      else if (sub.indexOf('ali') >= 0) hSub = 'Out Ali';
+      else if (sub.indexOf('hima') >= 0) hSub = 'Out Hima';
+      else if (tx.sub) hSub = tx.sub;
+      return { kind: 'out', bucket: 'out_harian', subKey: hSub, amount: amt, date: dt, ym: ym, tx: tx };
+    }
+    if (g === 'kebutuhan anak' || sub === 'daffa' || sub === 'vino' || sub === 'theo') {
+      var aSub = 'Lainnya';
+      if (sub.indexOf('daffa') >= 0) aSub = 'Daffa';
+      else if (sub.indexOf('vino') >= 0) aSub = 'Vino';
+      else if (sub.indexOf('theo') >= 0) aSub = 'Theo';
+      else if (tx.sub) aSub = tx.sub;
+      return { kind: 'out', bucket: 'kebutuhan_anak', subKey: aSub, amount: amt, date: dt, ym: ym, tx: tx };
+    }
+    if (g === 'support bulanan' || sub === 'pajak' || sub === 'bensin' || sub === 'kesehatan' ||
+        sub === 'servis motor' || sub === 'token listrik' || sub === 'kuota' || sub === 'wifi/kuota') {
+      var sSub = 'Lainnya';
+      if (sub.indexOf('pajak') >= 0) sSub = 'Pajak';
+      else if (sub.indexOf('bensin') >= 0) sSub = 'Bensin';
+      else if (sub.indexOf('kesehatan') >= 0) sSub = 'Kesehatan';
+      else if (sub.indexOf('servis') >= 0) sSub = 'Servis Motor';
+      else if (sub.indexOf('token') >= 0 || sub.indexOf('listrik') >= 0) sSub = 'Token Listrik';
+      else if (sub.indexOf('kuota') >= 0 || sub.indexOf('wifi') >= 0) sSub = 'Wifi/Kuota';
+      else if (tx.sub) sSub = tx.sub;
+      return { kind: 'out', bucket: 'support_bulanan', subKey: sSub, amount: amt, date: dt, ym: ym, tx: tx };
+    }
+    return {
+      kind: 'out',
+      bucket: 'out_tak_terduga',
+      subKey: tx.sub || tx.note || tx.group || 'Out Tak Terduga',
+      amount: amt,
+      date: dt,
+      ym: ym,
+      tx: tx
+    };
+  }
+
+  function normalizeRatios(raw) {
+    var r = Object.assign({ harian: 60, anak: 15, support: 15, takTerduga: 5, darurat: 5 }, raw || {});
+    var sum = (Number(r.harian) || 0) + (Number(r.anak) || 0) + (Number(r.support) || 0) +
+              (Number(r.takTerduga) || 0) + (Number(r.darurat) || 0);
+    if (sum <= 0) return { harian: 60, anak: 15, support: 15, takTerduga: 5, darurat: 5 };
+    return {
+      harian: Math.round((Number(r.harian) || 0) * 100 / sum),
+      anak: Math.round((Number(r.anak) || 0) * 100 / sum),
+      support: Math.round((Number(r.support) || 0) * 100 / sum),
+      takTerduga: Math.round((Number(r.takTerduga) || 0) * 100 / sum),
+      darurat: Math.max(0, 100 - (
+        Math.round((Number(r.harian) || 0) * 100 / sum) +
+        Math.round((Number(r.anak) || 0) * 100 / sum) +
+        Math.round((Number(r.support) || 0) * 100 / sum) +
+        Math.round((Number(r.takTerduga) || 0) * 100 / sum)
+      ))
+    };
+  }
+
+  function computeMonthSummary(classifiedList, ym, ratios, reservePct, todayStr) {
+    var incAli = 0, incHima = 0, incRejeki = 0;
+    var aliSubs = { 'Gaji Intika': 0, 'Service HP': 0, 'Jastip': 0, 'Lainnya': 0 };
+    var himaSubs = { 'Riasan': 0, 'Roncelia': 0, 'Lainnya': 0 };
+
+    var outHarian = 0, outAnak = 0, outSupport = 0, outTakTerduga = 0;
+    var harianSubs = { 'Belanja Dapur': 0, 'Out Ali': 0, 'Out Hima': 0, 'Lainnya': 0 };
+    var anakSubs = { 'Daffa': 0, 'Vino': 0, 'Theo': 0, 'Lainnya': 0 };
+    var supportSubs = { 'Pajak': 0, 'Bensin': 0, 'Kesehatan': 0, 'Servis Motor': 0, 'Token Listrik': 0, 'Wifi/Kuota': 0, 'Lainnya': 0 };
+
+    var harianCount = 0, anakCount = 0, supportCount = 0, takTerdugaCount = 0;
+    var harianByDate = {};
+
+    classifiedList.forEach(function (c) {
+      if (c.ym !== ym) return;
+      if (c.kind === 'in') {
+        if (c.source === 'income_ali') {
+          incAli += c.amount;
+          aliSubs[c.subKey] = (aliSubs[c.subKey] || 0) + c.amount;
+        } else if (c.source === 'income_hima') {
+          incHima += c.amount;
+          himaSubs[c.subKey] = (himaSubs[c.subKey] || 0) + c.amount;
+        } else {
+          incRejeki += c.amount;
+        }
+      } else {
+        if (c.bucket === 'out_harian') {
+          outHarian += c.amount;
+          harianCount++;
+          harianSubs[c.subKey] = (harianSubs[c.subKey] || 0) + c.amount;
+          harianByDate[c.date] = (harianByDate[c.date] || 0) + c.amount;
+        } else if (c.bucket === 'kebutuhan_anak') {
+          outAnak += c.amount;
+          anakCount++;
+          anakSubs[c.subKey] = (anakSubs[c.subKey] || 0) + c.amount;
+        } else if (c.bucket === 'support_bulanan') {
+          outSupport += c.amount;
+          supportCount++;
+          supportSubs[c.subKey] = (supportSubs[c.subKey] || 0) + c.amount;
+        } else {
+          outTakTerduga += c.amount;
+          takTerdugaCount++;
+        }
+      }
+    });
+
+    // 1. Auto-split Income Ali (60 / 15 / 15 / 5 / 5)
+    var budgetHarian = Math.round(incAli * ratios.harian / 100);
+    var budgetAnak = Math.round(incAli * ratios.anak / 100);
+    var budgetSupport = Math.round(incAli * ratios.support / 100);
+    var budgetTakTerduga = Math.round(incAli * ratios.takTerduga / 100);
+    var lockDaruratAli = Math.max(0, incAli - (budgetHarian + budgetAnak + budgetSupport + budgetTakTerduga));
+
+    // 2. Income Hima (100% Target Aktif) & Rejeki Tak Terduga (50/50)
+    var lockHimaActive = incHima;
+    var rejekiToActive = Math.round(incRejeki * 0.5);
+    var rejekiToDarurat = incRejeki - rejekiToActive;
+
+    // 3. Pagar Pengaman Harian (Anti-Bocor Out Harian 60%)
+    var daysInfo = remainingDaysInfo(ym, todayStr);
+    var todaySpentHarian = daysInfo.periodState === 'current' ? (harianByDate[todayStr] || 0) : 0;
+    var spentBeforeToday = outHarian - todaySpentHarian;
+    var poolEnteringToday = budgetHarian - spentBeforeToday;
+    var dailyLimitToday = daysInfo.periodState === 'future'
+      ? Math.round(budgetHarian / Math.max(1, daysInfo.totalDays))
+      : Math.max(0, Math.round(poolEnteringToday / Math.max(1, daysInfo.remainingDays)));
+    var remainingHarian = budgetHarian - outHarian;
+    var tomorrowLimit = daysInfo.tomorrowDays > 0
+      ? Math.max(0, Math.round(remainingHarian / daysInfo.tomorrowDays))
+      : Math.max(0, remainingHarian);
+    var overTodayAmount = (daysInfo.periodState === 'current')
+      ? Math.max(0, todaySpentHarian - dailyLimitToday)
+      : 0;
+    var isOverToday = overTodayAmount > 0;
+    var isOverMonthHarian = remainingHarian < 0;
+
+    var harianStatus = 'Belum Ada Pemasukan Ali';
+    var harianTone = 'muted';
+    if (budgetHarian > 0 || outHarian > 0) {
+      if (isOverMonthHarian) {
+        harianStatus = 'Over Budget Bulan Ini';
+        harianTone = 'danger';
+      } else if (isOverToday) {
+        harianStatus = 'Melebihi Limit · Jatah Besok Menyusut';
+        harianTone = 'warn';
+      } else {
+        harianStatus = 'Aman Belanja';
+        harianTone = 'ok';
+      }
+    }
+
+    // 4. Kebutuhan Anak (15%) & Simulasi Auto-Sweep
+    var remainingAnak = budgetAnak - outAnak;
+    var anakSweepSim = Math.max(0, remainingAnak);
+    var anakDeficit = Math.max(0, -remainingAnak);
+
+    // 5. Support Bulanan (15%) & Buffer Tahunan (Pajak + Servis Motor)
+    var annualHold = Math.round(budgetSupport * reservePct / 100);
+    var monthlyRoutineCap = Math.max(0, budgetSupport - annualHold);
+    var annualSpent = (supportSubs['Pajak'] || 0) + (supportSubs['Servis Motor'] || 0);
+    var routineSpent = outSupport - annualSpent;
+    var remainingSupport = budgetSupport - outSupport;
+    var bufferIntact = remainingSupport >= annualHold || annualSpent > 0;
+
+    // 6. Out Tak Terduga (5%) sebagai bemper pertama
+    var remainingTakTerduga = budgetTakTerduga - outTakTerduga;
+    var bumperOverflow = Math.max(0, -remainingTakTerduga);
+
+    // Total surplus / defisit operasional bulan ini (untuk simulasi rebalance bulan berikutnya)
+    var opsAllocated = budgetHarian + budgetAnak + budgetSupport + budgetTakTerduga;
+    var opsSpent = outHarian + outAnak + outSupport + outTakTerduga;
+    var opsNet = opsAllocated - opsSpent;
+
+    return {
+      ym: ym,
+      daysInfo: daysInfo,
+      income: {
+        ali: incAli,
+        hima: incHima,
+        rejeki: incRejeki,
+        total: incAli + incHima + incRejeki,
+        aliSubs: aliSubs,
+        himaSubs: himaSubs,
+        rejekiToActive: rejekiToActive,
+        rejekiToDarurat: rejekiToDarurat,
+        lockHimaActive: lockHimaActive,
+        lockDaruratAli: lockDaruratAli
+      },
+      buckets: {
+        harian: {
+          ratio: ratios.harian,
+          allocated: budgetHarian,
+          spent: outHarian,
+          remaining: remainingHarian,
+          pct: budgetHarian > 0 ? Math.min(999, Math.round(outHarian * 100 / budgetHarian)) : (outHarian > 0 ? 100 : 0),
+          count: harianCount,
+          subs: harianSubs,
+          byDate: harianByDate,
+          todaySpent: todaySpentHarian,
+          dailyLimitToday: dailyLimitToday,
+          tomorrowLimit: tomorrowLimit,
+          overTodayAmount: overTodayAmount,
+          isOverToday: isOverToday,
+          isOverMonth: isOverMonthHarian,
+          statusText: harianStatus,
+          tone: harianTone
+        },
+        anak: {
+          ratio: ratios.anak,
+          allocated: budgetAnak,
+          spent: outAnak,
+          remaining: remainingAnak,
+          pct: budgetAnak > 0 ? Math.min(999, Math.round(outAnak * 100 / budgetAnak)) : (outAnak > 0 ? 100 : 0),
+          count: anakCount,
+          subs: anakSubs,
+          autoSweepSim: anakSweepSim,
+          deficit: anakDeficit
+        },
+        support: {
+          ratio: ratios.support,
+          allocated: budgetSupport,
+          spent: outSupport,
+          remaining: remainingSupport,
+          pct: budgetSupport > 0 ? Math.min(999, Math.round(outSupport * 100 / budgetSupport)) : (outSupport > 0 ? 100 : 0),
+          count: supportCount,
+          subs: supportSubs,
+          annualReservePct: reservePct,
+          annualHold: annualHold,
+          monthlyRoutineCap: monthlyRoutineCap,
+          annualSpent: annualSpent,
+          routineSpent: routineSpent,
+          bufferIntact: bufferIntact
+        },
+        takTerduga: {
+          ratio: ratios.takTerduga,
+          allocated: budgetTakTerduga,
+          spent: outTakTerduga,
+          remaining: remainingTakTerduga,
+          pct: budgetTakTerduga > 0 ? Math.min(999, Math.round(outTakTerduga * 100 / budgetTakTerduga)) : (outTakTerduga > 0 ? 100 : 0),
+          count: takTerdugaCount,
+          bumperOverflow: bumperOverflow
+        },
+        darurat: {
+          ratio: ratios.darurat,
+          fromAli: lockDaruratAli,
+          fromRejeki: rejekiToDarurat,
+          totalLockedThisMonth: lockDaruratAli + rejekiToDarurat
+        }
+      },
+      opsAllocated: opsAllocated,
+      opsSpent: opsSpent,
+      opsNet: opsNet
+    };
+  }
+
+  function analyze(txs, config, selectedYM, todayStr) {
+    todayStr = todayStr || (w.Store && w.Store.todayStr ? w.Store.todayStr() : new Date().toISOString().slice(0, 10));
+    selectedYM = /^\d{4}-\d{2}$/.test(String(selectedYM || '')) ? selectedYM : todayStr.slice(0, 7);
+
+    var cfg = (config && typeof config === 'object') ? config : {};
+    var ratios = normalizeRatios(cfg.splitRatios);
+    var reservePct = Math.max(0, Math.min(80, Math.round(Number(cfg.annualSupportReservePct != null ? cfg.annualSupportReservePct : 25))));
+    var targetsCfg = Array.isArray(cfg.targets) ? cfg.targets : [];
+    var activeHimaId = cfg.activeHimaTargetId || 'tgt-pendidikan';
+
+    var classified = [];
+    var allYMsMap = {};
+    allYMsMap[selectedYM] = true;
+    var prevYM = shiftYM(selectedYM, -1);
+    allYMsMap[prevYM] = true;
+
+    (txs || []).forEach(function (tx) {
+      var c = classifyTx(tx);
+      if (!c) return;
+      classified.push(c);
+      if (c.ym) allYMsMap[c.ym] = true;
+    });
+
+    var current = computeMonthSummary(classified, selectedYM, ratios, reservePct, todayStr);
+    var prev = computeMonthSummary(classified, prevYM, ratios, reservePct, todayStr);
+
+    // Hitung akumulasi saldo target dari seluruh bulan <= selectedYM
+    var ymListUpToSelected = Object.keys(allYMsMap).filter(function (ym) {
+      return ym <= selectedYM;
+    }).sort();
+
+    var cumDaruratFlow = 0;
+    var cumActiveHimaFlow = 0;
+    var cumAnakSweepSim = 0;
+    var cumSupportHold = 0;
+    var cumSupportAnnualSpent = 0;
+    var activeMonthsWithSavings = 0;
+
+    ymListUpToSelected.forEach(function (ym) {
+      var m = (ym === selectedYM) ? current : ((ym === prevYM) ? prev : computeMonthSummary(classified, ym, ratios, reservePct, todayStr));
+      cumDaruratFlow += m.buckets.darurat.totalLockedThisMonth;
+      cumActiveHimaFlow += (m.income.lockHimaActive + m.income.rejekiToActive);
+      cumAnakSweepSim += m.buckets.anak.autoSweepSim;
+      cumSupportHold += m.buckets.support.annualHold;
+      cumSupportAnnualSpent += m.buckets.support.annualSpent;
+      if (m.income.total > 0) activeMonthsWithSavings++;
+    });
+
+    // Hitung simulasi defisit bulan lalu
+    var prevDeficitAmount = prev.opsNet < 0 ? Math.abs(prev.opsNet) : 0;
+    var coveredByHarian = current.buckets.harian.remaining > 0 ? Math.min(prevDeficitAmount, current.buckets.harian.remaining) : 0;
+    var remAfterHarian = Math.max(0, prevDeficitAmount - coveredByHarian);
+    var coveredByRejeki = Math.min(remAfterHarian, current.income.rejekiToActive);
+    var uncoveredPrevDeficit = Math.max(0, remAfterHarian - coveredByRejeki);
+
+    var targetCards = targetsCfg.map(function (t) {
+      var isDarurat = (t.kind === 'emergency' || t.id === 'tgt-darurat');
+      var isHimaActive = (t.id === activeHimaId);
+      var routedFlow = isDarurat ? cumDaruratFlow : (isHimaActive ? cumActiveHimaFlow : 0);
+      var thisMonthFlow = isDarurat
+        ? current.buckets.darurat.totalLockedThisMonth
+        : (isHimaActive ? (current.income.lockHimaActive + current.income.rejekiToActive) : 0);
+      var saved = Math.max(0, Math.round(Number(t.baseSaved) || 0) + routedFlow);
+      var goal = Math.max(0, Math.round(Number(t.targetAmount) || 0));
+      var pct = goal > 0 ? Math.min(100, Math.round(saved * 100 / goal)) : (saved > 0 ? 100 : 0);
+      var remainingToGoal = Math.max(0, goal - saved);
+
+      var monthlyPace = thisMonthFlow > 0
+        ? thisMonthFlow
+        : (Math.round(Number(t.monthlyPlan) || 0) || (activeMonthsWithSavings > 0 ? Math.round(routedFlow / activeMonthsWithSavings) : 0));
+
+      var estMonthsLeft = remainingToGoal === 0
+        ? 0
+        : (monthlyPace > 0 ? Math.ceil(remainingToGoal / monthlyPace) : null);
+
+      var deadlineMonths = t.deadlineYM ? monthsDiff(selectedYM, t.deadlineYM) : null;
+      var statusText = 'Aman';
+      var statusTone = 'ok';
+      if (remainingToGoal === 0 && goal > 0) {
+        statusText = 'Tercapai';
+        statusTone = 'ok';
+      } else if (deadlineMonths != null && estMonthsLeft != null && estMonthsLeft > Math.max(1, deadlineMonths)) {
+        statusText = 'Perlu Akselerasi';
+        statusTone = 'warn';
+      } else if (monthlyPace <= 0) {
+        statusText = 'Menunggu Setoran';
+        statusTone = 'muted';
+      }
+
+      // Simulasi tambahan (hanya tampilan, tidak mengubah saldo riil):
+      var sweepSimBonus = (!isDarurat && isHimaActive) ? cumAnakSweepSim : 0;
+
+      return {
+        id: t.id,
+        name: t.name,
+        icon: t.icon,
+        kind: t.kind,
+        color: t.color,
+        lockedCore: !!t.lockedCore,
+        isDarurat: isDarurat,
+        isActiveHimaReceiver: isHimaActive,
+        targetAmount: goal,
+        baseSaved: Math.round(Number(t.baseSaved) || 0),
+        routedFlow: routedFlow,
+        savedAmount: saved,
+        remainingToGoal: remainingToGoal,
+        pct: pct,
+        thisMonthFlow: thisMonthFlow,
+        monthlyPlan: Math.round(Number(t.monthlyPlan) || 0),
+        monthlyPace: monthlyPace,
+        estMonthsLeft: estMonthsLeft,
+        deadlineYM: t.deadlineYM || '',
+        deadlineMonths: deadlineMonths,
+        statusText: statusText,
+        statusTone: statusTone,
+        sweepSimBonus: sweepSimBonus,
+        simulatedTotalWithSweep: saved + sweepSimBonus
+      };
+    });
+
+    // Kumpulkan Peringatan Aktif (untuk tombol Lonceng / Notifikasi di header)
+    var alerts = [];
+    if (current.buckets.harian.isOverMonth) {
+      alerts.push({
+        id: 'harian-over-month',
+        tone: 'danger',
+        title: 'Pos Out Harian Over Budget',
+        detail: 'Pengeluaran Out Harian bulan ini melampaui pagu 60%. Pagar otomatis menahan pengambilan dari pos Anak & Darurat.'
+      });
+    } else if (current.buckets.harian.isOverToday) {
+      alerts.push({
+        id: 'harian-over-today',
+        tone: 'warn',
+        title: 'Limit Harian Hari Ini Terlampaui',
+        detail: 'Belanja hari ini melebihi limit harian. Jatah harian besok otomatis menyusut menjadi Rp ' +
+          fmtNum(current.buckets.harian.tomorrowLimit) + '/hari.'
+      });
+    }
+    if (prevDeficitAmount > 0) {
+      alerts.push({
+        id: 'prev-deficit',
+        tone: 'warn',
+        title: 'Simulasi Penutupan Defisit Bulan Lalu',
+        detail: 'Bulan lalu tercatat defisit operasional Rp ' + fmtNum(prevDeficitAmount) +
+          '. Disimulasikan tertutup dari sisa Out Harian & 50% Rejeki Tak Terduga.'
+      });
+    }
+    if (current.buckets.takTerduga.bumperOverflow > 0) {
+      alerts.push({
+        id: 'bumper-overflow',
+        tone: 'danger',
+        title: 'Bemper Out Tak Terduga (5%) Terlampaui',
+        detail: 'Pengeluaran tak terduga melebihi buffer 5% sebesar Rp ' + fmtNum(current.buckets.takTerduga.bumperOverflow) + '.'
+      });
+    }
+    if (current.buckets.anak.autoSweepSim > 0) {
+      alerts.push({
+        id: 'anak-sweep-sim',
+        tone: 'ok',
+        title: 'Simulasi Auto-Sweep Kebutuhan Anak',
+        detail: 'Sisa saldo operasional anak Rp ' + fmtNum(current.buckets.anak.autoSweepSim) +
+          ' siap disimulasikan masuk ke target pendidikan di akhir bulan.'
+      });
+    }
+
+    // Riwayat bulan terpilih lengkap dengan label routing Closed-Loop
+    var monthTxs = classified.filter(function (c) {
+      return c.ym === selectedYM;
+    }).sort(function (a, b) {
+      var da = a.date + (a.tx.created_at || '');
+      var db = b.date + (b.tx.created_at || '');
+      return db.localeCompare(da);
+    }).map(function (c) {
+      var routingTag = '';
+      if (c.kind === 'in') {
+        if (c.source === 'income_ali') {
+          routingTag = 'Auto-Split ' + ratios.harian + '/' + ratios.anak + '/' + ratios.support + '/' + ratios.takTerduga + '/' + ratios.darurat + '%';
+        } else if (c.source === 'income_hima') {
+          var hTarget = targetCards.filter(function (x) { return x.isActiveHimaReceiver; })[0];
+          routingTag = '100% Kunci → ' + (hTarget ? hTarget.name : 'Target Aktif');
+        } else {
+          routingTag = '50% Target Aktif + 50% Dana Darurat';
+        }
+      } else {
+        if (c.bucket === 'out_harian') routingTag = 'Pos Out Harian (' + ratios.harian + '%) · ' + c.subKey;
+        else if (c.bucket === 'kebutuhan_anak') routingTag = 'Pos Kebutuhan Anak (' + ratios.anak + '%) · ' + c.subKey;
+        else if (c.bucket === 'support_bulanan') routingTag = 'Pos Support Bulanan (' + ratios.support + '%) · ' + c.subKey;
+        else routingTag = 'Bemper Out Tak Terduga (' + ratios.takTerduga + '%)';
+      }
+      return {
+        id: c.tx.id,
+        type: c.kind,
+        sourceOrBucket: c.kind === 'in' ? c.source : c.bucket,
+        group: c.tx.group,
+        sub: c.tx.sub,
+        subKey: c.subKey,
+        note: c.tx.note || '',
+        amount: c.amount,
+        date: c.date,
+        routingTag: routingTag,
+        raw: c.tx
+      };
+    });
+
+    return {
+      selectedYM: selectedYM,
+      prevYM: prevYM,
+      todayStr: todayStr,
+      ratios: ratios,
+      reservePct: reservePct,
+      ownerName: cfg.ownerName || 'Tuan Ali',
+      activeHimaTargetId: activeHimaId,
+      month: current,
+      prevMonth: prev,
+      targets: targetCards,
+      alerts: alerts,
+      history: monthTxs,
+      simulations: {
+        prevDeficitAmount: prevDeficitAmount,
+        coveredByHarian: coveredByHarian,
+        coveredByRejeki: coveredByRejeki,
+        uncoveredPrevDeficit: uncoveredPrevDeficit,
+        monthAnakSweepSim: current.buckets.anak.autoSweepSim,
+        cumAnakSweepSim: cumAnakSweepSim,
+        annualBufferBalance: Math.max(0, cumSupportHold - cumSupportAnnualSpent),
+        cumSupportHold: cumSupportHold,
+        cumSupportAnnualSpent: cumSupportAnnualSpent
+      }
+    };
+  }
+
+  function fmtNum(n) {
+    return Math.round(Number(n) || 0).toLocaleString('id-ID');
+  }
+
+  w.TargetEngine = {
+    classifyTx: classifyTx,
+    daysInMonth: daysInMonth,
+    shiftYM: shiftYM,
+    remainingDaysInfo: remainingDaysInfo,
+    normalizeRatios: normalizeRatios,
+    analyze: analyze,
+    fmtNum: fmtNum
+  };
+})(window);

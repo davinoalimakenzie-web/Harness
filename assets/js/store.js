@@ -91,6 +91,115 @@
     });
   }
 
+  function defaultTargetFinancial() {
+    return {
+      ownerName: 'Tuan Ali',
+      activeHimaTargetId: 'tgt-pendidikan',
+      emergencyTargetId: 'tgt-darurat',
+      annualSupportReservePct: 25,
+      updatedAt: '',
+      splitRatios: {
+        harian: 60,
+        anak: 15,
+        support: 15,
+        takTerduga: 5,
+        darurat: 5
+      },
+      deletedTargetIds: [],
+      targets: [
+        {
+          id: 'tgt-darurat',
+          name: 'Dana Darurat',
+          icon: '🛡️',
+          kind: 'emergency',
+          targetAmount: 30000000,
+          baseSaved: 0,
+          monthlyPlan: 1500000,
+          deadlineYM: '',
+          color: 'cyan',
+          lockedCore: true,
+          updatedAt: ''
+        },
+        {
+          id: 'tgt-pendidikan',
+          name: 'Pendidikan Anak',
+          icon: '🎓',
+          kind: 'goal',
+          targetAmount: 50000000,
+          baseSaved: 0,
+          monthlyPlan: 1500000,
+          deadlineYM: '2029-12',
+          color: 'violet',
+          lockedCore: true,
+          updatedAt: ''
+        }
+      ]
+    };
+  }
+
+  function normalizeTargetFinancial(raw) {
+    var def = defaultTargetFinancial();
+    var src = (raw && typeof raw === 'object') ? raw : {};
+    var ratios = Object.assign({}, def.splitRatios, src.splitRatios || {});
+    var delMap = {};
+    var delIds = [];
+    (Array.isArray(src.deletedTargetIds) ? src.deletedTargetIds : []).forEach(function (id) {
+      if (id && !delMap[id]) { delMap[id] = true; delIds.push(id); }
+    });
+    var list = Array.isArray(src.targets) && src.targets.length ? src.targets : def.targets;
+    var seen = {};
+    var normTargets = [];
+    list.forEach(function (t, idx) {
+      if (!t || typeof t !== 'object') return;
+      var id = String(t.id || ('tgt-' + uid()));
+      if (seen[id]) return;
+      seen[id] = true;
+      normTargets.push({
+        id: id,
+        name: String(t.name || ('Target ' + (idx + 1))).trim().slice(0, 60),
+        icon: String(t.icon || (id === 'tgt-darurat' ? '🛡️' : '🎯')).slice(0, 8),
+        kind: t.kind === 'emergency' || id === 'tgt-darurat' ? 'emergency' : 'goal',
+        targetAmount: Math.max(0, Math.round(Number(t.targetAmount) || 0)),
+        baseSaved: Math.max(0, Math.round(Number(t.baseSaved) || 0)),
+        monthlyPlan: Math.max(0, Math.round(Number(t.monthlyPlan) || 0)),
+        deadlineYM: /^\d{4}-\d{2}$/.test(String(t.deadlineYM || '')) ? String(t.deadlineYM) : '',
+        color: ['cyan', 'violet', 'emerald', 'amber', 'sky'].indexOf(t.color) >= 0 ? t.color : (id === 'tgt-darurat' ? 'cyan' : 'violet'),
+        lockedCore: !!(t.lockedCore || id === 'tgt-darurat' || id === 'tgt-pendidikan'),
+        updatedAt: String(t.updatedAt || '')
+      });
+    });
+    // Pastikan target inti selalu ada jika belum terhapus secara sengaja
+    def.targets.forEach(function (dt) {
+      if (!seen[dt.id]) {
+        seen[dt.id] = true;
+        normTargets.push(Object.assign({}, dt));
+      }
+    });
+    var activeHima = String(src.activeHimaTargetId || def.activeHimaTargetId);
+    if (!seen[activeHima] || activeHima === 'tgt-darurat') {
+      var firstGoal = normTargets.filter(function (x) { return x.id !== 'tgt-darurat'; })[0];
+      activeHima = firstGoal ? firstGoal.id : def.activeHimaTargetId;
+    }
+    var reservePct = Number(src.annualSupportReservePct);
+    if (!isFinite(reservePct) || reservePct < 0 || reservePct > 80) reservePct = def.annualSupportReservePct;
+    return {
+      ownerName: String(src.ownerName || def.ownerName).trim().slice(0, 40) || def.ownerName,
+      activeHimaTargetId: activeHima,
+      emergencyTargetId: 'tgt-darurat',
+      annualSupportReservePct: Math.round(reservePct),
+      updatedAt: String(src.updatedAt || ''),
+      splitRatios: {
+        harian: Math.max(0, Math.round(Number(ratios.harian) || 60)),
+        anak: Math.max(0, Math.round(Number(ratios.anak) || 15)),
+        support: Math.max(0, Math.round(Number(ratios.support) || 15)),
+        takTerduga: Math.max(0, Math.round(Number(ratios.takTerduga) || 5)),
+        darurat: Math.max(0, Math.round(Number(ratios.darurat) || 5))
+      },
+      deletedTargetIds: delIds,
+      targets: normTargets
+    };
+  }
+
   /* ---------------- Defaults ---------------- */
   function defaults() {
     return {
@@ -99,7 +208,8 @@
         name: 'Ali', rate: 50000, modal: 0,
         noteMax: 200,
         categories: defaultCategories(),
-        noteCategories: []
+        noteCategories: [],
+        targetFinancial: defaultTargetFinancial()
       },
       accounts: defaultAccounts(),
       notes: [],      // {id, text, category, subcategory, priority, remindAt, repeat, leadMin, done, doneAt, createdAt, updatedAt, audioId, audioMeta}
@@ -257,6 +367,7 @@
     if (!Array.isArray(out.settings.noteCategories)) {
       out.settings.noteCategories = [];
     }
+    out.settings.targetFinancial = normalizeTargetFinancial(out.settings.targetFinancial);
     out.settings.noteMax = out.settings.noteMax || 200;
 
     // Normalisasi akun
@@ -1267,6 +1378,72 @@
     }
   };
 
+  /* ---------------- Target Financial Config ---------------- */
+  var TargetConfig = {
+    get: function () {
+      if (!state.settings) state.settings = {};
+      state.settings.targetFinancial = normalizeTargetFinancial(state.settings.targetFinancial);
+      return state.settings.targetFinancial;
+    },
+    save: function (patch) {
+      var cur = TargetConfig.get();
+      var next = Object.assign({}, cur, patch || {}, { updatedAt: new Date().toISOString() });
+      state.settings.targetFinancial = normalizeTargetFinancial(next);
+      save();
+      return state.settings.targetFinancial;
+    },
+    upsertTarget: function (item) {
+      var cur = TargetConfig.get();
+      var nowIso = new Date().toISOString();
+      var list = cur.targets.slice();
+      var id = item && item.id ? String(item.id) : ('tgt-' + uid());
+      var idx = list.findIndex(function (t) { return t.id === id; });
+      var existing = idx >= 0 ? list[idx] : null;
+      var nextObj = {
+        id: id,
+        name: String((item && item.name) || (existing && existing.name) || 'Target Baru').trim().slice(0, 60),
+        icon: String((item && item.icon) || (existing && existing.icon) || '🎯').slice(0, 8),
+        kind: id === 'tgt-darurat' ? 'emergency' : 'goal',
+        targetAmount: Math.max(0, Math.round(Number(item && item.targetAmount != null ? item.targetAmount : (existing ? existing.targetAmount : 0)) || 0)),
+        baseSaved: Math.max(0, Math.round(Number(item && item.baseSaved != null ? item.baseSaved : (existing ? existing.baseSaved : 0)) || 0)),
+        monthlyPlan: Math.max(0, Math.round(Number(item && item.monthlyPlan != null ? item.monthlyPlan : (existing ? existing.monthlyPlan : 0)) || 0)),
+        deadlineYM: item && item.deadlineYM !== undefined ? String(item.deadlineYM || '') : (existing ? existing.deadlineYM : ''),
+        color: (item && item.color) || (existing && existing.color) || 'violet',
+        lockedCore: existing ? !!existing.lockedCore : false,
+        updatedAt: nowIso
+      };
+      if (idx >= 0) list[idx] = nextObj;
+      else list.push(nextObj);
+      cur.deletedTargetIds = (cur.deletedTargetIds || []).filter(function (x) { return x !== id; });
+      return TargetConfig.save({ targets: list, deletedTargetIds: cur.deletedTargetIds });
+    },
+    removeTarget: function (id) {
+      var cur = TargetConfig.get();
+      var target = cur.targets.filter(function (t) { return t.id === id; })[0];
+      if (!target || target.lockedCore || id === 'tgt-darurat' || id === 'tgt-pendidikan') {
+        return { ok: false, msg: 'Target inti bawaan tidak bisa dihapus, namun nominal & detailnya bisa diedit' };
+      }
+      var nextTargets = cur.targets.filter(function (t) { return t.id !== id; });
+      var delIds = (cur.deletedTargetIds || []).slice();
+      if (delIds.indexOf(id) < 0) delIds.push(id);
+      var nextHima = cur.activeHimaTargetId === id ? 'tgt-pendidikan' : cur.activeHimaTargetId;
+      TargetConfig.save({ targets: nextTargets, deletedTargetIds: delIds, activeHimaTargetId: nextHima });
+      return { ok: true };
+    },
+    setActiveHima: function (id) {
+      var cur = TargetConfig.get();
+      if (!cur.targets.some(function (t) { return t.id === id; })) return cur;
+      return TargetConfig.save({ activeHimaTargetId: id });
+    },
+    reset: function () {
+      var fresh = defaultTargetFinancial();
+      fresh.updatedAt = new Date().toISOString();
+      state.settings.targetFinancial = fresh;
+      save();
+      return state.settings.targetFinancial;
+    }
+  };
+
   /* ---------------- Import / Export ---------------- */
   var Data = {
     exportJSON: function () {
@@ -1449,6 +1626,7 @@
     smartCalc: smartCalc,
     isLockedIncomeSub: isLockedIncomeSub,
     Notes: Notes, Tx: Tx, Pool: Pool, Groups: Groups, Accounts: Accounts,
-    Settings: Settings, Data: Data, AudioDB: AudioDB
+    Settings: Settings, TargetConfig: TargetConfig, Data: Data, AudioDB: AudioDB,
+    normalizeTargetFinancial: normalizeTargetFinancial
   };
 })(window);
