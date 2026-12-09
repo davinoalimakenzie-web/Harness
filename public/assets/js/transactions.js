@@ -866,6 +866,11 @@
     renderHistory();
     renderRecap();
     renderBankView();
+    try {
+      if (w.TargetUI && typeof w.TargetUI.render === 'function' && w.App && w.App.view === 'target') {
+        w.TargetUI.render();
+      }
+    } catch (e) {}
   }
 
   /* =========================================================

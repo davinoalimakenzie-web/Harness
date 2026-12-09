@@ -20,6 +20,7 @@
     notes:   ['Workflow', 'Absensi, Payroll Gaji & Catatan Prioritas'],
     ronce:   ['Kalkulator', 'Ronce, Servis HP & Riasan'],
     fbpp:    ['AutoPostFB', 'Jadwal posting grup Facebook'],
+    target:  ['Target Financial', 'Sistem Target Tertutup (Closed-Loop)'],
     mascim:  ['Mas cim', 'Service HP']
   };
 
@@ -91,9 +92,10 @@
          full screen dan tidak ada tombol pengganggu. Pakai tombol kembali
          (back) Telegram untuk berpindah. */
       var navbawah = $('.tabbar');
-      if (navbawah) navbawah.style.display = (v === 'ronce' || isWorkflow || v === 'fbpp') ? 'none' : '';
+      if (navbawah) navbawah.style.display = (v === 'ronce' || isWorkflow || v === 'fbpp' || v === 'target') ? 'none' : '';
       if (w.document.body) {
         w.document.body.classList.toggle('wf-standalone-mode', isWorkflow);
+        w.document.body.classList.toggle('tf-standalone-mode', v === 'target');
       }
       if (v === 'workflow') {
         if (w.WorkflowUI && w.WorkflowUI.setTab) w.WorkflowUI.setTab('absensi');
@@ -101,6 +103,9 @@
       } else if (v === 'notes') {
         if (w.WorkflowUI && w.WorkflowUI.setTab) w.WorkflowUI.setTab('noted');
         if (w.NotesUI && w.NotesUI.render) w.NotesUI.render();
+      }
+      if (v === 'target' && w.TargetUI && w.TargetUI.onShow) {
+        w.TargetUI.onShow();
       }
       if (v === 'more') {
         refreshMore();
@@ -554,6 +559,7 @@
       var txDetail = $('#txDetail');
       if (txDetail && !txDetail.classList.contains('hidden')) { w.TxUI.closeDetail(); return; }
       if (!$('#sheet').classList.contains('hidden')) { closeSheet(); return; }
+      if (App.view === 'target') { App.go('more'); return; }
       if (App.view !== 'home') App.go('home');
       else TG.wa.close();
     });
@@ -562,6 +568,7 @@
     try { if (w.WorkflowUI && w.WorkflowUI.init) w.WorkflowUI.init(); } catch (e) { console.error('WorkflowUI init error:', e); }
     try { if (w.NotesUI && w.NotesUI.init) w.NotesUI.init(); } catch (e) { console.error('NotesUI init error:', e); }
     try { if (w.TxUI && w.TxUI.init) w.TxUI.init(); } catch (e) { console.error('TxUI init error:', e); }
+    try { if (w.TargetUI && w.TargetUI.init) w.TargetUI.init(); } catch (e) { console.error('TargetUI init error:', e); }
     try { if (w.CalcUI && w.CalcUI.init) w.CalcUI.init(); } catch (e) { console.error('CalcUI init error:', e); }
     try { if (w.MascimUI && w.MascimUI.init) w.MascimUI.init(); } catch (e) { console.error('MascimUI init error:', e); }
     try { if (w.Ronce && w.Ronce.init) w.Ronce.init(); } catch (e) { console.error('Ronce init error:', e); }
