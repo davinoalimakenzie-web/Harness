@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#517da2">
 <meta name="robots" content="noindex, nofollow">
 <title>Nota Service — Mas Cim Service HP</title>
-<link rel="stylesheet" href="assets/css/style.css?v=20261022c">
+<link rel="stylesheet" href="assets/css/style.css?v=20261210a">
 </head>
 <body>
 
@@ -39,7 +39,7 @@
   </div>
 </div>
 
-<script src="assets/js/mascim-local.js?v=20261202a"></script>
+<script src="assets/js/mascim-local.js?v=20261210a"></script>
 <script src="assets/js/supabase.js?v=20261017s"></script>
 <script>
 (function () {
@@ -167,23 +167,63 @@
      biaya, dan tanggal terima. Tidak ada garansi, tidak ada metode/status
      pembayaran — semuanya memang belum ada dan belum boleh keluar. */
   function htmlReceipt(n) {
+    var compItems = String(n.complaint || '')
+      .split(/[\n,]+/)
+      .map(function (x) { return x.trim(); })
+      .filter(Boolean);
+    var compTagsHtml = compItems.length
+      ? compItems.map(function (item) {
+          return '<span class="mc-rcpt-tag issue"><i>&bull;</i>' + esc(item) + '</span>';
+        }).join('')
+      : '<span class="mc-rcpt-empty">Belum dicatat</span>';
+
+    var condItemsStd = ['Sim Card', 'Sim Tray', 'Memory Card', 'Battery', 'Back Case', 'Case'];
+    var condLowerList = condItemsStd.map(function (x) { return x.toLowerCase(); });
+    var rawCond = String(n.intakeCondition || '').trim();
+    var rawCondParts = rawCond ? rawCond.split(/[\n,]+/).map(function (x) { return x.trim(); }).filter(Boolean) : [];
+    var rawCondLower = rawCond.toLowerCase();
+    var condGridHtml = condItemsStd.map(function (item) {
+      var hasItem = rawCondLower.indexOf(item.toLowerCase()) >= 0;
+      return '<div class="mc-rcpt-cond-item' + (hasItem ? ' on' : '') + '">' +
+        '<i>' + (hasItem ? '&#10003;' : '&mdash;') + '</i>' +
+        '<span>' + esc(item) + '</span>' +
+      '</div>';
+    }).join('');
+    var customCondParts = rawCondParts.filter(function (part) {
+      return condLowerList.indexOf(part.toLowerCase()) < 0;
+    });
+    var dpVal = Number(n.dp) || 0;
+
     var h = '<div class="mc-note-doc">';
     h += '<div class="mc-note-doc-head">' +
       '<div><span>Tanda Terima Unit</span><b>' + esc(n.ref || '-') + '</b></div>' +
+      '<div class="mc-rcpt-badge">TANDA TERIMA &middot; INPUT</div>' +
       '</div>';
 
     h += '<div class="mc-sec">Pelanggan &amp; Unit</div>' +
       kv('Nama', n.customerName || '-') +
       kv('Unit', n.device || '-') +
-      (n.whatsapp ? kv('WhatsApp', waSamar(n.whatsapp)) : '');
+      (n.whatsapp ? kv('WhatsApp', waSamar(n.whatsapp)) : '') +
+      kv('Tanggal Terima', n.receivedAt ? tgl(n.receivedAt) : '-');
 
     h += '<div class="mc-sec">Kendala &amp; Kondisi Unit</div>' +
-      kv('Kendala', n.complaint || 'Belum dicatat') +
-      kv('Kondisi Kelengkapan', n.intakeCondition || 'Belum dicatat');
+      '<div class="mc-rcpt-card">' +
+        '<div class="mc-rcpt-block">' +
+          '<div class="mc-rcpt-lbl">Kendala Unit (Kerusakan)</div>' +
+          '<div class="mc-rcpt-tags">' + compTagsHtml + '</div>' +
+        '</div>' +
+        '<div class="mc-rcpt-block">' +
+          '<div class="mc-rcpt-lbl">Kondisi &amp; Kelengkapan Unit</div>' +
+          '<div class="mc-rcpt-cond-grid">' + condGridHtml + '</div>' +
+          (customCondParts.length
+            ? '<div class="mc-rcpt-note">Catatan kondisi: <b>' + esc(customCondParts.join(', ')) + '</b></div>'
+            : '') +
+        '</div>' +
+      '</div>';
 
     h += '<div class="mc-sec">Estimasi Biaya</div>' +
       '<div class="mc-money big"><div><span>Estimasi Total Biaya</span><b>' + rupiah(n.totalCost) + '</b></div></div>' +
-      kv('Tanggal Terima', n.receivedAt ? tgl(n.receivedAt) : '-');
+      (dpVal > 0 ? '<div class="mc-money"><div><span>Uang Muka / DP</span><b class="pos">' + rupiah(dpVal) + '</b></div></div>' : '');
 
     if (n.pusatTelp) {
       h += '<div class="mc-sec">Kontak</div>' +

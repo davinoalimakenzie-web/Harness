@@ -2096,9 +2096,12 @@ select.mc-inp{ appearance:none; }
   flex:0 0 16px; width:16px; height:16px; accent-color:var(--mc-grn); cursor:pointer; margin:1px 0 0;
 }
 .mc-cond-item span{
-  font-weight:500; min-width:0; word-break:break-word; overflow-wrap:anywhere;
+  font-weight:500; min-width:0; word-break:normal; overflow-wrap:break-word;
 }
 .mc-complaint-grid{ margin-bottom:8px; }
+.mc-complaint-grid .mc-cond-item:first-child{
+  grid-column:1 / -1; padding-bottom:2px; border-bottom:1px dashed rgba(255,255,255,.07);
+}
 
 
 .mc-sec{ font-size:12px; color:var(--mc-txt2); text-transform:uppercase;
@@ -2783,6 +2786,84 @@ select.mc-inp{ appearance:none; }
 .mc-note-doc-date{ text-align:right; }
 .mc-note-doc-date b{ font-size:13px; color:var(--mc-txt); font-weight:600; }
 .mc-note-doc .mc-money.big b{ font-size:21px; }
+
+/* ---- Kartu Detail Tanda Terima (Kendala & Kelengkapan) & Gate Progress ---- */
+.mc-rcpt-badge{
+  align-self:center; font-size:10.5px; font-weight:700; letter-spacing:.5px;
+  padding:4px 9px; border-radius:8px; white-space:nowrap;
+  background:rgba(31,191,107,.12); border:1px solid rgba(31,191,107,.35);
+  color:var(--mc-grn);
+}
+.mc-rcpt-card{
+  background:var(--mc-bg); border:1px solid var(--mc-line);
+  border-radius:12px; padding:12px; margin-bottom:6px;
+  display:flex; flex-direction:column; gap:12px;
+}
+.mc-rcpt-block + .mc-rcpt-block{
+  padding-top:10px; border-top:1px dashed var(--mc-line);
+}
+.mc-rcpt-lbl{
+  font-size:11px; font-weight:700; color:var(--mc-txt2);
+  text-transform:uppercase; letter-spacing:.5px; margin-bottom:7px;
+}
+.mc-rcpt-tags{
+  display:flex; flex-wrap:wrap; gap:6px;
+}
+.mc-rcpt-tag{
+  display:inline-flex; align-items:flex-start; gap:6px;
+  padding:6px 10px; border-radius:8px; font-size:12.5px; font-weight:600;
+  line-height:1.35; text-transform:none;
+}
+.mc-rcpt-tag.issue{
+  background:rgba(240,140,53,.10); border:1px solid rgba(240,140,53,.32);
+  color:#ffd6ad;
+}
+.mc-rcpt-tag.issue i{ font-style:normal; color:var(--mc-org); font-weight:800; }
+.mc-rcpt-empty{ font-size:12.5px; color:var(--mc-txt2); font-style:italic; text-transform:none; }
+.mc-rcpt-cond-grid{
+  display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:6px;
+}
+.mc-rcpt-cond-item{
+  display:flex; align-items:center; gap:7px;
+  padding:6px 9px; border-radius:8px;
+  background:rgba(255,255,255,.02); border:1px solid var(--mc-line);
+  font-size:12px; color:var(--mc-txt2); min-width:0;
+}
+.mc-rcpt-cond-item i{ font-style:normal; font-weight:700; opacity:.7; flex:0 0 auto; }
+.mc-rcpt-cond-item span{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.mc-rcpt-cond-item.on{
+  background:rgba(31,191,107,.10); border-color:rgba(31,191,107,.35);
+  color:var(--mc-txt); font-weight:600;
+}
+.mc-rcpt-cond-item.on i{ color:var(--mc-grn); opacity:1; }
+.mc-rcpt-note{
+  margin-top:8px; padding:7px 10px; border-radius:8px;
+  background:rgba(255,255,255,.03); border:1px solid var(--mc-line);
+  font-size:12px; color:var(--mc-txt2); text-transform:none; line-height:1.4;
+}
+.mc-rcpt-note b{ color:var(--mc-txt); font-weight:600; }
+
+.mc-receipt-gate{
+  display:flex; align-items:flex-start; gap:8px;
+  padding:9px 11px; border-radius:10px; font-size:12px; line-height:1.45;
+  margin-bottom:8px; text-transform:none;
+}
+.mc-receipt-gate.pending{
+  background:rgba(240,140,53,.10); border:1px solid rgba(240,140,53,.35);
+  color:#ffd6ad;
+}
+.mc-receipt-gate.ok{
+  background:rgba(31,191,107,.12); border:1px solid rgba(31,191,107,.38);
+  color:#c8f7dc;
+}
+.mc-save-locked{
+  opacity:.58; border-style:dashed !important; color:var(--mc-txt2) !important;
+}
+@keyframes mcPulseRing{
+  0%,100%{ box-shadow:0 0 0 0 rgba(31,191,107,.65); }
+  50%{ box-shadow:0 0 0 6px rgba(31,191,107,0); }
+}
+.mc-pulse{ animation:mcPulseRing .65s ease-in-out 2; }
 
 /* Area cetak: disembunyikan di layar, hanya muncul saat dialog cetak. */
 .mc-print{ display:none; }
