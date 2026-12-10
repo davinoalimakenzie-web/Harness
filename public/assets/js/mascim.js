@@ -143,8 +143,22 @@
     return d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) +
       ' ' + d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
   }
-  function hariIni() { return new Date().toISOString().slice(0, 10); }
-  function bulanIni() { return new Date().toISOString().slice(0, 8) + '01'; }
+  function hariIni() { return (w.Store && w.Store.todayStr) ? w.Store.todayStr() : new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10); }
+  function bulanIni() { return hariIni().slice(0, 8) + '01'; }
+  function toWibYMD(raw) {
+    var s = String(raw || '');
+    if (!s) return '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    var ms = Date.parse(s);
+    if (isNaN(ms)) return s.slice(0, 10);
+    return new Date(ms + 7 * 3600000).toISOString().slice(0, 10);
+  }
+  function ymBounds(ym) {
+    var clean = (ym && /^\d{4}-\d{2}$/.test(ym)) ? ym : hariIni().slice(0, 7);
+    var p = clean.split('-');
+    var lastDay = new Date(Date.UTC(parseInt(p[0], 10), parseInt(p[1], 10), 0)).getUTCDate();
+    return { from: clean + '-01', to: clean + '-' + String(lastDay).padStart(2, '0') };
+  }
   function ymOf(dateStr) { return String(dateStr || hariIni()).slice(0, 7); }
   function monthLabel(ym) {
     if (w.Store && w.Store.monthLabel) return w.Store.monthLabel(ym);
@@ -647,7 +661,7 @@
         '<div class="mc-sec">5 Servis Terbaru</div>' +
         (d.recent && d.recent.length
           ? d.recent.map(orderCard).join('')
-          : '<p class="mc-empty">Belum ada servis. Tekan <b>Input</b> untuk mulai.</p>') +
+          : '<p class="mc-empty">Belum ada garapan pada ' + esc(monthLabel(ymCurrent)) + '. Tekan <b>Input</b> untuk mulai.</p>') +
       '</div>';
   }
 
@@ -985,14 +999,13 @@
 
     // Inisialisasi default filter jika belum ada
     if (!M.bbFilter) {
-      var t = new Date();
-      var todayStr = t.toISOString().slice(0, 10);
-      var firstDayStr = todayStr.slice(0, 8) + '01';
+      var activeYm = M.dashYM || ymOf(hariIni());
+      var bounds = ymBounds(activeYm);
       M.bbFilter = {
-        fromActive: !M.status,
-        from: firstDayStr,
-        toActive: !M.status,
-        to: todayStr,
+        fromActive: true,
+        from: bounds.from,
+        toActive: true,
+        to: bounds.to,
         technician: '',
         status: M.status || '',
         payment: '',
@@ -1001,10 +1014,6 @@
     }
     if (M.status !== undefined && M.status !== null) {
       M.bbFilter.status = M.status;
-      if (M.status) {
-        M.bbFilter.fromActive = false;
-        M.bbFilter.toActive = false;
-      }
     }
 
     var allOrders = M.list || [];
@@ -1012,7 +1021,7 @@
 
     // Filter daftar garapan
     var filtered = allOrders.filter(function (o) {
-      var dStr = (o.receivedAt || o.createdAt || '').slice(0, 10);
+      var dStr = toWibYMD(o.receivedAt || o.createdAt);
       if (bf.fromActive && bf.from && dStr && dStr < bf.from) return false;
       if (bf.toActive && bf.to && dStr && dStr > bf.to) return false;
       if (bf.technician) {
@@ -5800,15 +5809,13 @@
           M.bbFilter.noteNo = val;
           render();
         } else {
-          // Standby (kolom kosong): reset menampilkan semua garapan yang terfilter bulan ini
-          var tNow = new Date();
-          var todayStr = tNow.toISOString().slice(0, 10);
-          var firstDayStr = todayStr.slice(0, 8) + '01';
+          // Standby (kolom kosong): reset menampilkan semua garapan yang terfilter bulan aktif
+          var resetBounds = ymBounds(M.dashYM || ymOf(hariIni()));
           M.bbFilter = {
             fromActive: true,
-            from: firstDayStr,
+            from: resetBounds.from,
             toActive: true,
-            to: todayStr,
+            to: resetBounds.to,
             technician: '',
             status: '',
             payment: '',
@@ -5826,33 +5833,19 @@
         M.view = v;
         // Kartu status juga menentukan tab atau filter tujuan.
         if (t.dataset.mtab) M.tab = t.dataset.mtab;
-        // dicek dengan 'in', bukan nilai nonempty: tombol "Semua" mengirim
-        // data-status="" supaya filter justru DILEPAS. Versi lama memakai
-        // if (t.dataset.status) yang kosong berarti tidak dijalankan, jadi
-        // filter lama tidak pernah bisa dilepas dari layar.
         if ('status' in t.dataset) {
           M.status = t.dataset.status || '';
-          var tNow = new Date();
-          var todayStr = tNow.toISOString().slice(0, 10);
-          var firstDayStr = todayStr.slice(0, 8) + '01';
-          if (!M.bbFilter) {
-            M.bbFilter = {
-              fromActive: !M.status,
-              from: firstDayStr,
-              toActive: !M.status,
-              to: todayStr,
-              technician: '',
-              status: M.status,
-              payment: '',
-              noteNo: ''
-            };
-          } else {
-            M.bbFilter.status = M.status;
-            if (M.status) {
-              M.bbFilter.fromActive = false;
-              M.bbFilter.toActive = false;
-            }
-          }
+          var dashBounds = ymBounds(M.dashYM || ymOf(hariIni()));
+          M.bbFilter = {
+            fromActive: true,
+            from: dashBounds.from,
+            toActive: true,
+            to: dashBounds.to,
+            technician: (M.bbFilter && M.bbFilter.technician) || '',
+            status: M.status,
+            payment: (M.bbFilter && M.bbFilter.payment) || '',
+            noteNo: ''
+          };
         }
         if (v === 'form') { M.draft = blankDraft(); M.editing = null; render(); }
         else if (v === 'list') {

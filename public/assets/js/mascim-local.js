@@ -3924,26 +3924,34 @@
     return rows.map(function (o) { return computeOrder(o); });
   }
 
+  function toWibYMD(raw) {
+    var s = String(raw || '');
+    if (!s) return '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    var ms = Date.parse(s);
+    if (isNaN(ms)) return s.slice(0, 10);
+    return new Date(ms + 7 * 3600000).toISOString().slice(0, 10);
+  }
+
   function dashboard(q) {
     q = q || {};
     var db = load();
-    var today = new Date().toISOString().slice(0, 10);
+    var today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
     var currentYM = (q.ym && /^\d{4}-\d{2}$/.test(q.ym)) ? q.ym : today.slice(0, 7);
+    var ymParts = currentYM.split('-');
+    var lastDay = new Date(Date.UTC(parseInt(ymParts[0], 10), parseInt(ymParts[1], 10), 0)).getUTCDate();
     var monthStart = currentYM + '-01';
-    var monthEnd = currentYM + '-31';
+    var monthEnd = currentYM + '-' + String(lastDay).padStart(2, '0');
 
-    var orders = db.orders.filter(function (o) { return !o.deletedAt && o.serviceStatus !== 'Terhapus'; });
-    var masukHariIni = orders.filter(function (o) { return (o.receivedAt || o.createdAt || '').slice(0, 10) === today; }).length;
+    var orders = db.orders.filter(function (o) {
+      if (o.deletedAt || o.serviceStatus === 'Terhapus') return false;
+      return toWibYMD(o.receivedAt || o.createdAt).slice(0, 7) === currentYM;
+    });
+    var masukHariIni = orders.filter(function (o) { return toWibYMD(o.receivedAt || o.createdAt) === today; }).length;
     var proses = orders.filter(function (o) { return o.serviceStatus === ACTIVE_STATUS; }).length;
-    // Kartu "Done" hanya menghitung status 'Done' persis. Semula memakai
-    // isDoneStatus() yang mencakup 'Done' DAN 'Done Diambil', jadi nota yang
-    // sudah diambil tetap ikut terhitung di kartu Done — membuat Done dan
-    // Diambil sama-sama menampilkan angka yang sama.
+    // Kartu "Done" hanya menghitung status 'Done' persis.
     var selesai = orders.filter(function (o) { return o.serviceStatus === 'Done'; }).length;
     // Kartu "Cancel" hanya status 'Cancel' persis, bukan 'Cancel Diambil'.
-    // Catatan di bawah sudah menyatakan keduanya tidak dihitung, tapi kode
-    // sebelumnya masih memakai isCancelStatus() yang ikut menghitungnya —
-    // bug yang sama seperti kartu Done.
     var cancel = orders.filter(function (o) { return o.serviceStatus === 'Cancel'; }).length;
     var doneDiambil = orders.filter(function (o) { return o.serviceStatus === 'Done Diambil'; }).length;
     var cancelDiambil = orders.filter(function (o) { return o.serviceStatus === 'Cancel Diambil'; }).length;
@@ -3955,19 +3963,13 @@
     var cfAll = cashflowSummary({ from: '2000-01-01' });
     var bank = bankSummary();
 
-    // "5 Servis Terbaru" hanya untuk garapan yang masih di meja. Nota yang
-    // sudah DIAMBIL (Done Diambil & Cancel Diambil) dianggap selesai
-    // dan tidak muncul lagi di beranda — masih bisa dicari lewat menu Servis.
+    // "5 Servis Terbaru" untuk garapan pada bulan terpilih yang masih di meja.
     var recent = orders.filter(function (o) {
       return o.serviceStatus !== 'Done Diambil' && o.serviceStatus !== 'Cancel Diambil';
     });
     sortOrdersDesc(recent);
     if (recent.length > 5) recent.length = 5;
 
-    // "Nggantung" = akumulasi nota yang statusnya masih menggantung di meja:
-    // Progress (belum selesai) + Done (sudah jadi belum diambil) +
-    // Cancel (dibatalkan belum diambil) + Return (dalam pengerjaan ulang). Yang benar-benar sudah keluar
-    // (Done Diambil & Cancel Diambil) tidak dihitung.
     var nggantungNilai = orders.filter(function (o) {
       return isNggandulStatus(o.serviceStatus);
     }).length;
@@ -4015,8 +4017,9 @@
   }
 
   function inRange(dateIso, from, to) {
-    if (from && dateIso < from) return false;
-    if (to && dateIso > to + 'T23:59:59.999Z') return false;
+    var d = toWibYMD(dateIso);
+    if (from && d && d < from) return false;
+    if (to && d && d > to) return false;
     return true;
   }
 
