@@ -882,10 +882,10 @@
          (d.returnCount || 0) + (d.returnDiambilCount || 0));
     var extraChips = '';
     if (d.returnCount && d.returnCount > 0) {
-      extraChips += '<span class="mc-ngg-sub" data-mv="list" data-status="Return">Retur ' + d.returnCount + '</span>';
+      extraChips += '<span class="mc-ngg-sub" data-mv="list" data-status="Return"><span>Retur</span><b class="mc-ngg-num ret">' + d.returnCount + '</b></span>';
     }
     if (d.returnDiambilCount && d.returnDiambilCount > 0) {
-      extraChips += '<span class="mc-ngg-sub" data-mv="list" data-status="Return Diambil">R. Diambil ' + d.returnDiambilCount + '</span>';
+      extraChips += '<span class="mc-ngg-sub" data-mv="list" data-status="Return Diambil"><span>R. Diambil</span><b class="mc-ngg-num ret2">' + d.returnDiambilCount + '</b></span>';
     }
     return '<button type="button" class="mc-total-pool" data-mv="list" data-status=""' +
       ' aria-label="Total Garapan: ' + totalGarapan + ' nota">' +
@@ -895,9 +895,9 @@
       ' role="button" aria-label="Nggandul: ' + total + ' nota">' +
       '<div class="mc-nggcnt-l" data-mv="list" data-status="Nggandul"><b>' + total + '</b><span>Nggandul</span></div>' +
       '<div class="mc-nggcnt-r">' +
-        '<span class="mc-ngg-sub" data-mv="list" data-status="Progress">Progress ' + (d.proses || 0) + '</span>' +
-        '<span class="mc-ngg-sub" data-mv="list" data-status="Done">Done ' + (d.selesai || 0) + '</span>' +
-        '<span class="mc-ngg-sub" data-mv="list" data-status="Cancel">Cancel ' + (d.cancel || 0) + '</span>' +
+        '<span class="mc-ngg-sub" data-mv="list" data-status="Progress"><span>Progress</span><b class="mc-ngg-num warn">' + (d.proses || 0) + '</b></span>' +
+        '<span class="mc-ngg-sub" data-mv="list" data-status="Done"><span>Done</span><b class="mc-ngg-num ok">' + (d.selesai || 0) + '</b></span>' +
+        '<span class="mc-ngg-sub" data-mv="list" data-status="Cancel"><span>Cancel</span><b class="mc-ngg-num neg">' + (d.cancel || 0) + '</b></span>' +
         extraChips +
       '</div>' +
     '</div>';
