@@ -1528,6 +1528,7 @@
       complaint: teks_(o.k),
       intakeCondition: teks_(o.t),
       totalCost: Number(o.b) || 0,
+      dp: Number(o.u) || 0,
       receivedAt: teks_(o.e),
       pusatTelp: teks_(o.x) || NOTA_TELP_PUSAT,
       usahaNama: teks_(o.y) || NOTA_NAMA_USAHA
@@ -1538,6 +1539,7 @@
      bisa dipakai sejak status Input. Mengembalikan '' bila nota kosong. */
   function encodeReceipt(order) {
     if (!order || typeof order !== 'object') return '';
+    var dpVal = Number(order.dp != null ? order.dp : order.paid) || 0;
     var ringkas = {
       v: RECEIPT_V,
       r: order.noteNumber ? ('#' + order.noteNumber) : (order.internalRef || ''),
@@ -1547,6 +1549,7 @@
       k: order.complaint || '',
       t: order.intakeCondition || '',
       b: Number(order.totalCost) || 0,
+      u: dpVal,
       e: order.receivedAt || '',
       x: NOTA_TELP_PUSAT,
       y: NOTA_NAMA_USAHA

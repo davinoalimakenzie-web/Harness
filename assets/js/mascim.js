@@ -1359,6 +1359,7 @@
       // sedang diisi ikut tertutup.
       brand_id: '', brand_lain: '', brand_manual: false,
       est_sel: '', seri_lain: '', est_manual: '', modal_manual: '', jasa_manual: '',
+      _receiptSent: false, _receiptSentVia: '',
       parts: [],
     };
   }
@@ -1528,7 +1529,8 @@
       'Tidak bisa dicas',
       'Mati total',
       'Bootloop/stuck logo',
-      'Restart-restart'
+      'Restart-restart',
+      'Lupa pola'
     ];
     var currentComplaintLower = String(d.complaint || '').toLowerCase();
     var complaintCheckBoxesHtml = complaintList.map(function (item) {
@@ -1540,9 +1542,9 @@
     }).join('');
 
     var condList = ['Sim Card', 'Sim Tray', 'Memory Card', 'Battery', 'Back Case', 'Case'];
-    var currentCond = String(d.intake_condition || '');
+    var currentCondLower = String(d.intake_condition || '').toLowerCase();
     var checkBoxesHtml = condList.map(function (item) {
-      var isChecked = currentCond.indexOf(item) >= 0;
+      var isChecked = currentCondLower.indexOf(item.toLowerCase()) >= 0;
       return '<label class="mc-cond-item">' +
         '<input type="checkbox" class="mc-cond-cb" data-item="' + esc(item) + '"' + (isChecked ? ' checked' : '') + '>' +
         '<span>' + esc(item) + '</span>' +
@@ -1560,7 +1562,6 @@
       '<div class="mc-field" style="margin-top:10px">' +
         '<span class="mc-lbl sm">Kondisi / Kelengkapan Unit <span class="mc-sec-note">pilih kelengkapan fisik</span></span>' +
         '<div class="mc-cond-grid" id="fCondCheckboxes">' + checkBoxesHtml + '</div>' +
-        '<input type="text" class="mc-inp sm" id="fIntakeCondition" value="' + esc(d.intake_condition || '') + '" placeholder="Kondisi lain (misal: lecet pemakaian, tanpa charger)">' +
       '</div>';
 
     // Kunci layar
@@ -1612,16 +1613,26 @@
     // langsung jadi Done / Cancel lewat form.
 
     // Link Nota Tanda Terima — HANYA pada status Input (form Tambah Servis baru)
+    // Menjadi syarat wajib sebelum membuka status Progress.
+    var receiptSent = !!d._receiptSent;
     if (!editing) {
       html += '<div class="mc-receipt-bar" style="margin:12px 0 8px">' +
-        '<button type="button" class="mc-primary" id="fReceiptBtn" style="width:100%">📄 Link Nota Tanda Terima</button>' +
+        '<div class="mc-receipt-gate ' + (receiptSent ? 'ok' : 'pending') + '" id="fReceiptGate">' +
+          (receiptSent
+            ? '<span>✓ <b>Tanda Terima Terkirim:</b> Status <b>Progress</b> sudah terbuka.</span>'
+            : '<span>🔒 <b>Syarat Wajib:</b> Kirim <b>Link Nota Tanda Terima</b> ke pelanggan untuk membuka status <b>Progress</b>.</span>') +
+        '</div>' +
+        '<button type="button" class="mc-primary" id="fReceiptBtn" style="width:100%">' +
+          (receiptSent ? '📄 Link Nota Tanda Terima ✓ (Terkirim)' : '📄 Kirim Link Nota Tanda Terima (Wajib)') +
+        '</button>' +
       '</div>';
     }
 
-    // Dua tombol aksi berdampingan sejajar (Simpan & Buka Detail dan Exit).
-    // Dibuat rapi dan minimalis dalam satu baris.
+    // Dua tombol aksi berdampingan sejajar (Simpan & Buka Progress dan Exit).
     html += '<div class="mc-submit mc-submit-row">' +
-      '<button class="mc-ghost-btn" id="fSaveOpen">Simpan &amp; Buka Detail</button>' +
+      '<button class="' + (editing || receiptSent ? 'mc-ghost-btn' : 'mc-ghost-btn mc-save-locked') + '" id="fSaveOpen">' +
+        (editing ? 'Simpan &amp; Buka Detail' : (receiptSent ? '✓ Simpan &amp; Buka Progress' : '🔒 Simpan &amp; Buka Progress')) +
+      '</button>' +
       '<button class="mc-ghost-btn danger" id="fExit">Exit</button>' +
     '</div>';
 
@@ -1896,10 +1907,17 @@
     d.device = brandName ? (seri && seri !== 'Lainnya' ? brandName + ' ' + seri : brandName) : '';
 
     d.complaint = ($('#fComplaint') || {}).value || '';
-    d.intake_condition = ($('#fIntakeCondition') || {}).value || '';
-    // Jika intake_condition kosong, fallback ke complaint agar tidak hilang
-    if (!d.intake_condition && d.complaint) {
-      d.intake_condition = d.complaint;
+    var condGridEl = $('#fCondCheckboxes');
+    if (condGridEl) {
+      var condChecked = [];
+      [].forEach.call(condGridEl.querySelectorAll('.mc-cond-cb:checked'), function (cb) {
+        if (cb.dataset.item) condChecked.push(cb.dataset.item);
+      });
+      var stdCondLower = ['sim card', 'sim tray', 'memory card', 'battery', 'back case', 'case'];
+      var existingCustom = String(d.intake_condition || '').split(',').map(function (x) { return x.trim(); }).filter(function (x) {
+        return x && stdCondLower.indexOf(x.toLowerCase()) < 0 && x !== d.complaint;
+      });
+      d.intake_condition = condChecked.concat(existingCustom).join(', ');
     }
     // Chip kunci layar menyimpan pilihan aktif di atribut data, jadi
     // tidak ada <select> yang perlu dibaca.
@@ -2339,7 +2357,7 @@
        ulang, jadi kursor tidak hilang. Dengan begitu tidak ada jalur render()
        mana pun (chip kunci, tombol pola, atau kode baru di kemudian hari)
        yang bisa menghapus teks yang sedang diketik. */
-    ['#fName', '#fWa', '#fComplaint', '#fIntakeCondition'].forEach(function (sel) {
+    ['#fName', '#fWa', '#fComplaint'].forEach(function (sel) {
       var el = $(sel);
       if (el) el.addEventListener('input', function () { readDraft(); });
     });
@@ -2351,7 +2369,8 @@
       'Tidak bisa dicas',
       'Mati total',
       'Bootloop/stuck logo',
-      'Restart-restart'
+      'Restart-restart',
+      'Lupa pola'
     ];
     var complaintPresetsLower = complaintPresets.map(function (x) { return x.toLowerCase(); });
     var compGrid = $('#fComplaintCheckboxes');
@@ -2384,23 +2403,7 @@
     if (condGrid) {
       condGrid.addEventListener('change', function (e) {
         if (!e.target || !e.target.classList.contains('mc-cond-cb')) return;
-        var checkedItems = [];
-        [].forEach.call(condGrid.querySelectorAll('.mc-cond-cb:checked'), function (cb) {
-          if (cb.dataset.item) checkedItems.push(cb.dataset.item);
-        });
-        var inpCond = $('#fIntakeCondition');
-        if (inpCond) {
-          // Gabungkan item yang dicentang dengan teks custom yang mungkin sudah ada
-          var currentVal = inpCond.value.trim();
-          var condList = ['Sim Card', 'Sim Tray', 'Memory Card', 'Battery', 'Back Case', 'Case'];
-          // Hapus item-item standar dari currentVal untuk mempertahankan catatan kustom
-          var customParts = currentVal.split(',').map(function (s) { return s.trim(); }).filter(function (s) {
-            return s && condList.indexOf(s) < 0;
-          });
-          var combined = checkedItems.concat(customParts);
-          inpCond.value = combined.join(', ');
-          readDraft();
-        }
+        readDraft();
       });
     }
 
@@ -2526,16 +2529,53 @@
     // Tombol diklik -> berubah kuning dulu, baru submit(). Submit() sendiri
     // memanggil render() yang menghapus elemen ini, jadi tanpa jeda singkat
     // kuningnya tidak pernah sempat terlihat sama sekali.
+    function syncReceiptGateUI() {
+      if (M.editing) return;
+      var sent = !!(M.draft && M.draft._receiptSent);
+      var gateEl = $('#fReceiptGate');
+      var rBtn = $('#fReceiptBtn');
+      var saveBtn = $('#fSaveOpen');
+      if (gateEl) {
+        gateEl.className = 'mc-receipt-gate ' + (sent ? 'ok' : 'pending');
+        gateEl.innerHTML = sent
+          ? '<span>✓ <b>Tanda Terima Terkirim:</b> Status <b>Progress</b> sudah terbuka.</span>'
+          : '<span>🔒 <b>Syarat Wajib:</b> Kirim <b>Link Nota Tanda Terima</b> ke pelanggan untuk membuka status <b>Progress</b>.</span>';
+      }
+      if (rBtn) {
+        rBtn.textContent = sent ? '📄 Link Nota Tanda Terima ✓ (Terkirim)' : '📄 Kirim Link Nota Tanda Terima (Wajib)';
+      }
+      if (saveBtn) {
+        saveBtn.classList.toggle('mc-save-locked', !sent);
+        saveBtn.innerHTML = sent ? '✓ Simpan &amp; Buka Progress' : '🔒 Simpan &amp; Buka Progress';
+      }
+    }
+
     var fReceiptBtn = $('#fReceiptBtn');
     if (fReceiptBtn) {
       fReceiptBtn.addEventListener('click', function () {
         var d = readDraft();
         var nama = String(d.customer_name || '').trim();
+        var waStr = String(d.whatsapp || '').trim();
         var dev = String(d.device || '').trim();
-        if (!nama || !dev) {
-          alertErr('Isi Nama Pelanggan dan Device terlebih dahulu untuk membuat Link Nota Tanda Terima.');
-          var focusEl = !nama ? $('#fName') : $('#fBrand');
-          if (focusEl && focusEl.focus) focusEl.focus();
+        var compStr = String(d.complaint || '').trim();
+        if (!nama) {
+          alertErr('Isi Nama Pelanggan terlebih dahulu sebelum membuat Link Nota Tanda Terima.');
+          var elN = $('#fName'); if (elN && elN.focus) elN.focus();
+          return;
+        }
+        if (!validWa(waStr)) {
+          alertErr('Isi Nomor WhatsApp yang valid terlebih dahulu (contoh: 081234567890).');
+          var elW = $('#fWa'); if (elW && elW.focus) elW.focus();
+          return;
+        }
+        if (!dev) {
+          alertErr('Pilih Device terlebih dahulu sebelum membuat Link Nota Tanda Terima.');
+          var elB = $('#fBrand'); if (elB && elB.focus) elB.focus();
+          return;
+        }
+        if (!compStr) {
+          alertErr('Isi Kendala Unit terlebih dahulu sebelum membuat Link Nota Tanda Terima.');
+          var elC = $('#fComplaint'); if (elC && elC.focus) elC.focus();
           return;
         }
         var refCode = d._receiptRef || (M.draft._receiptRef = 'TT-' + Date.now().toString(36).slice(-5).toUpperCase());
@@ -2543,12 +2583,26 @@
         showReceiptSheet({
           internalRef: refCode,
           customerName: nama,
-          whatsapp: String(d.whatsapp || '').trim(),
+          whatsapp: waStr,
           device: dev,
-          complaint: String(d.complaint || '').trim(),
+          complaint: compStr,
           intakeCondition: String(d.intake_condition || '').trim(),
           totalCost: totalNum,
+          dp: Number(d.dp) || 0,
           receivedAt: new Date().toISOString()
+        }, {
+          requireSend: true,
+          alreadySent: !!d._receiptSent,
+          onSent: function (via) {
+            if (M.draft) {
+              M.draft._receiptSent = true;
+              M.draft._receiptSentVia = via || 'whatsapp';
+            }
+            syncReceiptGateUI();
+          },
+          onProceedProgress: function () {
+            if (!M.lock) submit(true);
+          }
         });
       });
     }
@@ -2558,6 +2612,17 @@
     if (so) {
       so.addEventListener('click', function () {
         if (M.lock || saving) return;
+        if (!M.editing && !(M.draft && M.draft._receiptSent)) {
+          alertErr('Syarat wajib: kirim Link Nota Tanda Terima ke pelanggan terlebih dahulu untuk membuka status Progress.');
+          var rb = $('#fReceiptBtn');
+          if (rb) {
+            try { rb.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (eS) {}
+            rb.classList.add('mc-pulse');
+            setTimeout(function () { rb.classList.remove('mc-pulse'); }, 1400);
+          }
+          if (w.TG && TG.haptic) TG.haptic('error');
+          return;
+        }
         saving = true;
         so.classList.add('tersimpan');
         so.innerHTML = '✓ Tersimpan';
@@ -2624,6 +2689,17 @@
   function submit(openAfter) {
     if (M.lock) return;               // kunci: klik berulang tidak jadi dobel
     var d = readDraft();
+
+    if (!M.editing && !d._receiptSent) {
+      alertErr('Syarat wajib: kirim Link Nota Tanda Terima terlebih dahulu untuk membuka status Progress.');
+      var rb = $('#fReceiptBtn');
+      if (rb) {
+        try { rb.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (eS) {}
+        rb.classList.add('mc-pulse');
+        setTimeout(function () { rb.classList.remove('mc-pulse'); }, 1400);
+      }
+      return;
+    }
 
     var waClean = String(d.whatsapp || '').trim().replace(/[\s-]/g, '');
     if (!waClean) {
@@ -4026,29 +4102,79 @@
   // nota.html supaya apa yang dilihat teknisi sama dengan yang dilihat
   // pelanggan dari tautannya.
   function receiptHtml(o) {
+    var compItems = String(o.complaint || '')
+      .split(/[\n,]+/)
+      .map(function (x) { return x.trim(); })
+      .filter(Boolean);
+    var compTagsHtml = compItems.length
+      ? compItems.map(function (item) {
+          return '<span class="mc-rcpt-tag issue"><i>&bull;</i>' + esc(item) + '</span>';
+        }).join('')
+      : '<span class="mc-rcpt-empty">Belum dicatat</span>';
+
+    var condItemsStd = ['Sim Card', 'Sim Tray', 'Memory Card', 'Battery', 'Back Case', 'Case'];
+    var condLowerList = condItemsStd.map(function (x) { return x.toLowerCase(); });
+    var rawCond = String(o.intakeCondition || '').trim();
+    var rawCondParts = rawCond ? rawCond.split(/[\n,]+/).map(function (x) { return x.trim(); }).filter(Boolean) : [];
+    var rawCondLower = rawCond.toLowerCase();
+    var condGridHtml = condItemsStd.map(function (item) {
+      var hasItem = rawCondLower.indexOf(item.toLowerCase()) >= 0;
+      return '<div class="mc-rcpt-cond-item' + (hasItem ? ' on' : '') + '">' +
+        '<i>' + (hasItem ? '&#10003;' : '&mdash;') + '</i>' +
+        '<span>' + esc(item) + '</span>' +
+      '</div>';
+    }).join('');
+    var customCondParts = rawCondParts.filter(function (part) {
+      return condLowerList.indexOf(part.toLowerCase()) < 0;
+    });
+    var dpVal = Number(o.dp != null ? o.dp : o.paid) || 0;
+
     return '<div class="mc-note-doc">' +
       '<div class="mc-note-doc-head">' +
         '<div><span>Tanda Terima Unit</span><b>' +
           esc(o.noteNumber ? '#' + o.noteNumber : (o.internalRef || '-')) + '</b></div>' +
+        '<div class="mc-rcpt-badge">TANDA TERIMA &middot; INPUT</div>' +
       '</div>' +
       '<div class="mc-sec">Pelanggan &amp; Unit</div>' +
-        kv('Nama', esc(o.customerName || '')) +
-        kv('Unit', esc(o.device || '')) +
+        kv('Nama', esc(o.customerName || '-')) +
+        kv('Unit', esc(o.device || '-')) +
         (o.whatsapp ? kv('WhatsApp', esc(waSamar(o.whatsapp))) : '') +
+        kv('Tanggal Terima', tglJam(o.receivedAt)) +
       '<div class="mc-sec">Kendala &amp; Kondisi Unit</div>' +
-        kv('Kendala', esc(o.complaint || 'Belum dicatat')) +
-        kv('Kondisi Kelengkapan', esc(o.intakeCondition || 'Belum dicatat')) +
+        '<div class="mc-rcpt-card">' +
+          '<div class="mc-rcpt-block">' +
+            '<div class="mc-rcpt-lbl">Kendala Unit (Kerusakan)</div>' +
+            '<div class="mc-rcpt-tags">' + compTagsHtml + '</div>' +
+          '</div>' +
+          '<div class="mc-rcpt-block">' +
+            '<div class="mc-rcpt-lbl">Kondisi &amp; Kelengkapan Unit</div>' +
+            '<div class="mc-rcpt-cond-grid">' + condGridHtml + '</div>' +
+            (customCondParts.length
+              ? '<div class="mc-rcpt-note">Catatan kondisi: <b>' + esc(customCondParts.join(', ')) + '</b></div>'
+              : '') +
+          '</div>' +
+        '</div>' +
       '<div class="mc-sec">Estimasi Biaya</div>' +
         '<div class="mc-money big"><div><span>Estimasi Total Biaya</span><b>' +
           rupiah(o.totalCost) + '</b></div></div>' +
-        kv('Tanggal Terima', tglJam(o.receivedAt)) +
+        (dpVal > 0 ? '<div class="mc-money"><div><span>Uang Muka / DP</span><b class="pos">' + rupiah(dpVal) + '</b></div></div>' : '') +
       '</div>';
   }
 
-  function showReceiptSheet(o) {
+  function showReceiptSheet(o, opts) {
     if (!o) return;
+    opts = opts || {};
     var link = receiptLink(o);
     var body = receiptHtml(o);
+
+    if (opts.requireSend) {
+      var sentNow = !!opts.alreadySent;
+      body += '<div class="mc-receipt-gate ' + (sentNow ? 'ok' : 'pending') + '" id="rcptGateStatus" style="margin-top:10px">' +
+        (sentNow
+          ? '<span>✓ <b>Tanda Terima Terkirim.</b> Status <b>Progress</b> siap dibuka.</span>'
+          : '<span>🔒 <b>Wajib kirim:</b> Pilih <b>Bagikan WhatsApp</b> atau <b>Salin Link Tanda Terima</b> di bawah untuk membuka status <b>Progress</b>.</span>') +
+      '</div>';
+    }
 
     if (link) {
       body += '<div class="mc-note-link">' +
@@ -4064,10 +4190,11 @@
     sheetOrWarn('Tanda Terima', body, function () {
       var wrap = document.querySelector('.mc-sheet-foot') ||
         document.querySelector('.mc-sheet-body') || null;
-      function tombol(teks, fn, mati) {
+      var sheetBody = document.querySelector('.mc-sheet-body') || document;
+      function tombol(teks, fn, mati, extraClass) {
         var b = document.createElement('button');
-        b.className = 'mc-primary';
-        b.style.marginTop = '12px';
+        b.className = extraClass || 'mc-primary';
+        b.style.marginTop = '10px';
         b.textContent = teks;
         b.disabled = !!mati;
         b.addEventListener('click', fn);
@@ -4075,19 +4202,49 @@
       }
       function taruh(b) { if (wrap) wrap.appendChild(b); }
 
+      var goProgressBtn = null;
+      function markSent(via) {
+        if (typeof opts.onSent === 'function') opts.onSent(via);
+        var stBox = sheetBody.querySelector('#rcptGateStatus');
+        if (stBox) {
+          stBox.className = 'mc-receipt-gate ok';
+          stBox.innerHTML = '<span>✓ <b>Tanda Terima Terkirim!</b> Status <b>Progress</b> sudah terbuka.</span>';
+        }
+        if (goProgressBtn) {
+          goProgressBtn.classList.remove('mc-none');
+        }
+      }
+
       if (link) {
-        taruh(tombol('Salin Link Tanda Terima', function () {
-          copyText(link, 'Link tanda terima disalin');
-        }));
         taruh(tombol('Bagikan WhatsApp', function () {
           var teks = 'Tanda terima unit ' + (o.customerName || '') +
-            ' (' + (o.device || '') + ').\nEstimasi biaya: ' + rupiah(o.totalCost) +
-            '\n\n' + link;
-          var url = 'https://api.whatsapp.com/send?text=' + encodeURIComponent(teks);
+            ' (' + (o.device || '') + ')' +
+            (o.complaint ? '\nKendala: ' + o.complaint : '') +
+            (o.intakeCondition ? '\nKelengkapan: ' + o.intakeCondition : '') +
+            '\nEstimasi biaya: ' + rupiah(o.totalCost) +
+            '\n\nLihat tanda terima:\n' + link;
+          var waTarget = validWa(o.whatsapp) ? ('phone=' + encodeURIComponent(waNum(o.whatsapp)) + '&') : '';
+          var url = 'https://api.whatsapp.com/send?' + waTarget + 'text=' + encodeURIComponent(teks);
           if (w.TG && typeof TG.openLink === 'function') TG.openLink(url);
           else w.open(url, '_blank');
+          markSent('whatsapp');
         }));
-        taruh(tombol('Buka Tanda Terima', function () { w.open(link, '_blank'); }));
+        taruh(tombol('Salin Link Tanda Terima', function () {
+          copyText(link, 'Link tanda terima disalin');
+          markSent('copy');
+        }, false, 'mc-ghost-btn'));
+        taruh(tombol('Buka Pratinjau Tanda Terima', function () {
+          w.open(link, '_blank');
+        }, false, 'mc-ghost-btn'));
+      }
+
+      if (opts.requireSend && typeof opts.onProceedProgress === 'function') {
+        goProgressBtn = tombol('✓ Lanjut Simpan & Buka Progress', function () {
+          tutupSheet();
+          opts.onProceedProgress();
+        }, false, 'mc-primary' + (opts.alreadySent ? '' : ' mc-none'));
+        goProgressBtn.id = 'rcptGoProgress';
+        taruh(goProgressBtn);
       }
     });
   }
