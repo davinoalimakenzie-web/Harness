@@ -769,38 +769,63 @@
   }
 
   /* ---------------- Tindakan Tombol Input Absen (Masuk, Telat, Libur) ---------------- */
+  function markAttendanceCompletedCleanup(dt, status) {
+    var tToday = nowWIB().dateStr;
+    if (dt === tToday && status && status !== 'none') {
+      stopAttendanceAlarmSound();
+      try { localStorage.removeItem(REMIND_LAST_AT_KEY); } catch (eClr) {}
+      closeAttendanceNotif();
+      if (_remindModal && _remindModal.parentNode) closeAttendanceModal();
+    }
+  }
+
   function applyAttendance(status, targetDate, customTime) {
     var dt = targetDate || selectedDate || todayStr();
-    if (!payrollData.days[dt]) {
-      payrollData.days[dt] = { status: 'none', time: '09:00', lateMin: 0 };
-    }
+    var targetYM = dt.slice(0, 7);
 
-    var item = payrollData.days[dt];
-    item.status = status;
-
+    var lateMin = 0;
+    var finalTime = '09:00';
     if (status === 'masuk') {
-      item.time = '09:00';
-      item.lateMin = 0;
+      finalTime = '09:00';
+      lateMin = 0;
     } else if (status === 'terlambat') {
-      var tm = customTime || item.time || '09:15';
+      var curDay = (targetYM === curMonth && payrollData && payrollData.days) ? payrollData.days[dt] : null;
+      var tm = customTime || (curDay && curDay.time) || '09:15';
       if (parseTimeMinutes(tm) <= 540) {
         tm = '09:15';
       }
-      item.time = tm;
-      item.lateMin = Math.max(1, parseTimeMinutes(tm) - 540);
+      finalTime = tm;
+      lateMin = Math.max(1, parseTimeMinutes(tm) - 540);
     } else if (status === 'libur') {
-      item.time = '';
-      item.lateMin = 0;
+      finalTime = '';
+      lateMin = 0;
     }
 
-    selectedDate = dt;
-    saveMonthData();
-    renderAll();
-    if (status && status !== 'none' && dt === nowWIB().dateStr) {
-      stopAttendanceAlarmSound();
-      try { localStorage.removeItem('calm_wf_remind_last_at'); } catch (eClr) {}
-      if (_remindModal && _remindModal.parentNode) closeAttendanceModal();
+    if (targetYM === curMonth) {
+      if (!payrollData.days[dt]) {
+        payrollData.days[dt] = { status: 'none', time: '09:00', lateMin: 0 };
+      }
+      payrollData.days[dt].status = status;
+      payrollData.days[dt].time = finalTime;
+      payrollData.days[dt].lateMin = lateMin;
+      selectedDate = dt;
+      saveMonthData();
+      renderAll();
+    } else {
+      // Pastikan absensi hari ini tersimpan pada bulan milik tanggal tsb (walau picker sedang di bulan lain)
+      try {
+        var rawOther = localStorage.getItem(STORAGE_PREFIX + targetYM);
+        var otherData = rawOther ? JSON.parse(rawOther) : { days: {} };
+        if (!otherData || typeof otherData !== 'object') otherData = { days: {} };
+        if (!otherData.days || typeof otherData.days !== 'object') otherData.days = {};
+        otherData.days[dt] = { status: status, time: finalTime, lateMin: lateMin };
+        localStorage.setItem(STORAGE_PREFIX + targetYM, JSON.stringify(otherData));
+      } catch (eOther) {
+        console.warn('Gagal menyimpan absensi lintas bulan:', eOther);
+      }
     }
+
+    markAttendanceCompletedCleanup(dt, status);
     TG.haptic('select');
   }
 
@@ -1234,6 +1259,7 @@
         selectedDate = dt;
         saveMonthData();
         renderAll();
+        markAttendanceCompletedCleanup(dt, item.status);
       });
     }
 
@@ -1264,12 +1290,23 @@
 
   /* ---------------- Pengingat Notifikasi Absensi Tiap Jam 9 (Ulang Tiap 5 Menit) ---------------- */
   var _remindModal = null;
+  var _activeNotif = null;
   var _alarmCtx = null;
+  var _activeOscs = [];
   var _alarmLoopTimer = null;
   var _alarmActive = false;
   var _alarmUnlockHandler = null;
   var REMIND_LAST_AT_KEY = 'calm_wf_remind_last_at';
   var REMIND_INTERVAL_MS = 5 * 60 * 1000;
+
+  function closeAttendanceNotif() {
+    try {
+      if (_activeNotif && typeof _activeNotif.close === 'function') {
+        _activeNotif.close();
+      }
+    } catch (eNotifClose) {}
+    _activeNotif = null;
+  }
 
   function playAlarmBurst() {
     try {
@@ -1279,7 +1316,7 @@
         if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
           ctx.resume().catch(function () {});
         }
-        if (ctx.state === 'running') {
+        if (ctx.state === 'running' && _alarmActive) {
           var notes = [
             { f: 880, t: 0.00, d: 0.14 },
             { f: 1174.66, t: 0.16, d: 0.14 },
@@ -1297,6 +1334,11 @@
             g.gain.exponentialRampToValueAtTime(0.001, start + n.d);
             o.connect(g);
             g.connect(ctx.destination);
+            _activeOscs.push(o);
+            o.onended = function () {
+              var idx = _activeOscs.indexOf(o);
+              if (idx >= 0) _activeOscs.splice(idx, 1);
+            };
             o.start(start);
             o.stop(start + n.d + 0.02);
           });
@@ -1355,6 +1397,12 @@
       clearInterval(_alarmLoopTimer);
       _alarmLoopTimer = null;
     }
+    if (_activeOscs.length) {
+      _activeOscs.slice().forEach(function (o) {
+        try { o.stop(); } catch (eStop) {}
+      });
+      _activeOscs = [];
+    }
     detachAlarmUnlock();
     try {
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
@@ -1385,6 +1433,12 @@
     if (_remindModal && _remindModal.parentNode) return; // sudah terbuka
     var dt = dateStr || todayStr();
     var isManual = !!(opts && opts.manual);
+    // Jangan pernah memunculkan alarm/pengingat otomatis jika tanggal tsb sudah tercatat absennya
+    if (!isManual && isDateAttended(dt)) {
+      stopAttendanceAlarmSound();
+      closeAttendanceNotif();
+      return;
+    }
     var withAlarm = !!(opts && opts.withAlarm) || !isManual;
     var titleTxt = isManual ? 'Absen Hari Ini' : 'Alarm Pengingat Absensi!';
     var descTxt = isManual
@@ -1450,6 +1504,7 @@
 
   function closeAttendanceModal() {
     stopAttendanceAlarmSound();
+    closeAttendanceNotif();
     if (_remindModal && _remindModal.parentNode) {
       _remindModal.parentNode.removeChild(_remindModal);
     }
@@ -1460,14 +1515,18 @@
     if (!dt) return false;
     var ym = dt.slice(0, 7);
     var dayEntry = null;
-    if (curMonth === ym && payrollData && payrollData.days) {
+    if (curMonth === ym && payrollData && payrollData.days && payrollData.days[dt]) {
       dayEntry = payrollData.days[dt];
-    } else {
+    }
+    if (!dayEntry || !dayEntry.status || dayEntry.status === 'none') {
       try {
         var raw = localStorage.getItem(STORAGE_PREFIX + ym);
         if (raw) {
           var parsed = JSON.parse(raw);
-          dayEntry = parsed && parsed.days ? parsed.days[dt] : null;
+          var storedEntry = parsed && parsed.days ? parsed.days[dt] : null;
+          if (storedEntry && storedEntry.status && storedEntry.status !== 'none') {
+            dayEntry = storedEntry;
+          }
         }
       } catch (e) {}
     }
@@ -1483,25 +1542,30 @@
       // Sebelum jam 09:00 WIB -> JANGAN munculkan alarm/notifikasi apa pun
       if (wib.hours < 9) {
         stopAttendanceAlarmSound();
+        closeAttendanceNotif();
         return;
       }
 
-      // Cek apakah tanggal hari ini sudah diisi absen (lintas bulan aktif)
+      // Cek apakah tanggal hari ini sudah diisi absen (lintas bulan aktif maupun localStorage)
       if (isDateAttended(tToday)) {
         stopAttendanceAlarmSound();
+        closeAttendanceNotif();
         try { localStorage.removeItem(REMIND_LAST_AT_KEY); } catch (eClr) {}
         if (_remindModal && _remindModal.parentNode) closeAttendanceModal();
         return;
       }
 
-      // Jika popup sudah terbuka, alarm sudah berjalan
-      if (_remindModal && _remindModal.parentNode) return;
+      // Jika popup sudah terbuka atau user sedang mengisi jam terlambat, jangan tumpuk modal baru
+      if ((_remindModal && _remindModal.parentNode) || (_lateSheet && _lateSheet.parentNode)) return;
 
       // Cek interval 5 menit sejak alarm terakhir
       var last = readLastRemindState();
       if (last && last.date === tToday && (Date.now() - (last.ts || 0)) < REMIND_INTERVAL_MS) {
         return;
       }
+
+      // Re-verifikasi terakhir sebelum memicu notifikasi & popup
+      if (isDateAttended(tToday)) return;
 
       writeLastRemindState(tToday, Date.now());
 
@@ -1510,6 +1574,7 @@
           if (Notification.permission === 'default') {
             Notification.requestPermission();
           } else if (Notification.permission === 'granted') {
+            closeAttendanceNotif();
             var notif = new Notification('⏰ Alarm Pengingat Absensi (09:00 WIB)', {
               body: 'Absensi belum diisi. Ketuk untuk memilih Masuk, Telat, atau Libur (ulang tiap 5 menit).',
               icon: 'assets/icons/icon-192.png',
@@ -1517,11 +1582,15 @@
               renotify: true,
               requireInteraction: true
             });
+            _activeNotif = notif;
             notif.onclick = function () {
               window.focus();
               if (w.App && w.App.go) w.App.go('workflow');
-              showAttendanceActionPopup(tToday, { withAlarm: true });
-              notif.close();
+              if (!isDateAttended(tToday)) {
+                showAttendanceActionPopup(tToday, { withAlarm: true });
+              }
+              try { notif.close(); } catch (eCl) {}
+              if (_activeNotif === notif) _activeNotif = null;
             };
           }
         }
@@ -1530,14 +1599,22 @@
       // Jika tab aktif, langsung tampilkan pop-up + bunyikan alarm; jika hidden tetap bunyikan saat kembali aktif
       if (typeof document === 'undefined' || !document.hidden) {
         showAttendanceActionPopup(tToday, { withAlarm: true });
-      } else {
+      } else if (!isDateAttended(tToday)) {
+        _alarmActive = true;
         playAlarmBurst();
       }
     }
 
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', function () {
-        if (!document.hidden) setTimeout(checkReminderSchedule, 400);
+        if (!document.hidden) setTimeout(checkReminderSchedule, 350);
+      });
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('storage', function (e) {
+        if (e && e.key && e.key.indexOf(STORAGE_PREFIX) === 0) {
+          checkReminderSchedule();
+        }
       });
     }
 
