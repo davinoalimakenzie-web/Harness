@@ -2036,14 +2036,14 @@ body.mc-open{ overflow:hidden; }
    saling menimpa. */
 
 /* ---- form ---- */
-.mc-field{ display:block; margin:0 0 10px; position:relative; z-index:10; }
+.mc-field{ display:block; margin:0 0 10px; position:relative; z-index:10; min-width:0; max-width:100%; }
 .mc-field input[list]{ z-index:20; position:relative; }
 .mc-lbl{ display:block; font-size:12px; color:var(--mc-txt2); margin-bottom:4px; }
 .mc-inp{
-  width:100%; min-height:46px; padding:11px 12px;
+  width:100%; min-width:0; max-width:100%; min-height:46px; padding:11px 12px;
   background:var(--mc-card); color:var(--mc-txt);
   border:1px solid var(--mc-line); border-radius:10px;
-  font-size:16px; font-family:inherit;
+  font-size:16px; font-family:inherit; box-sizing:border-box;
 }
 .mc-inp:focus{ outline:none; border-color:var(--mc-grn); }
 textarea.mc-inp{ min-height:64px; resize:vertical; }
@@ -2081,20 +2081,24 @@ select.mc-inp{ appearance:none; }
   background:var(--mc-card2); color:var(--mc-txt); font-size:18px; cursor:pointer;
 }
 .mc-pattern button:active{ background:var(--mc-grn-d); }
-/* Checklist Kelengkapan & Kondisi Unit Mas Cim */
+/* Checklist Kelengkapan & Kendala Unit Mas Cim */
 .mc-cond-grid{
-  display:grid; grid-template-columns:repeat(2, 1fr); gap:8px 12px;
+  display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px 10px;
   background:var(--mc-card); border:1px solid var(--mc-line);
   border-radius:12px; padding:10px 12px; margin:6px 0 10px;
+  width:100%; max-width:100%; box-sizing:border-box;
 }
 .mc-cond-item{
-  display:inline-flex; align-items:center; gap:8px; font-size:13px;
-  color:var(--mc-txt); cursor:pointer; user-select:none;
+  display:flex; align-items:flex-start; gap:7px; font-size:12.5px; line-height:1.3;
+  color:var(--mc-txt); cursor:pointer; user-select:none; min-width:0;
 }
 .mc-cond-item input[type="checkbox"]{
-  width:16px; height:16px; accent-color:var(--mc-grn); cursor:pointer; margin:0;
+  flex:0 0 16px; width:16px; height:16px; accent-color:var(--mc-grn); cursor:pointer; margin:1px 0 0;
 }
-.mc-cond-item span{ font-weight:500; }
+.mc-cond-item span{
+  font-weight:500; min-width:0; word-break:break-word; overflow-wrap:anywhere;
+}
+.mc-complaint-grid{ margin-bottom:8px; }
 
 
 .mc-sec{ font-size:12px; color:var(--mc-txt2); text-transform:uppercase;
@@ -2221,8 +2225,16 @@ select.mc-inp{ appearance:none; }
 }
 .mc-chip.on{ background:var(--mc-grn-d); border-color:var(--mc-grn); color:#eafff3; }
 .mc-chip.range{ margin-bottom:8px; }
-.mc-row2{ display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:6px; }
+.mc-row2{ display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:6px; margin-bottom:6px; width:100%; max-width:100%; }
+.mc-row2 > *{ min-width:0; max-width:100%; }
+.mc-row2 > .mc-field{ margin:0; }
 .mc-row2 > .mc-ghost-btn{ margin:0; }
+.mc-est-dp-row{ margin-top:8px; width:100%; max-width:100%; }
+.mc-est-dp-row > .mc-field{ margin-bottom:0; }
+.mc-est-dp-row.mc-row2{ margin-top:6px; margin-bottom:0; align-items:end; }
+.mc-est-dp-row.is-paired .mc-lbl{
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:11.5px;
+}
 .mc-count{ font-size:12px; color:var(--mc-txt2); margin:10px 0 8px; }
 
 /* ---- detail ---- */
@@ -5042,13 +5054,13 @@ body.mc-bb-rotated-css .mc-bb-filter-bar {
    MAS CIM — KALKULATOR CERDAS INPUT & MODAL KEYPAD
    ========================================================= */
 .mc-calc-field{
-  position:relative; display:flex; align-items:center; width:100%;
+  position:relative; display:flex; align-items:center; width:100%; min-width:0; max-width:100%;
 }
 .mc-calc-field .mc-inp{
-  padding-right:38px !important; width:100%;
+  padding-right:36px !important; width:100%; min-width:0; max-width:100%; box-sizing:border-box;
 }
 .mc-calc-field.sm .mc-inp{
-  padding-right:32px !important;
+  padding-right:30px !important;
 }
 .mc-btn-calc{
   position:absolute; right:4px; top:50%; transform:translateY(-50%);

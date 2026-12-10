@@ -40,7 +40,6 @@
      "350000" jadi "3" karena penjaga "hanya isi kalau masih kosong" melihat
      total yang sudah terisi digit pertama. */
   var estManualAwal = '';
-  var modalManualAwal = '';
 
   var M = {
     view: 'home',        // home | list | form | detail | money
@@ -1479,58 +1478,67 @@
     }
 
     html += '<div class="mc-sec" id="qnDevice">Device &amp; Estimasi Biaya</div>' +
-      field('Device *',
-      '<div class="mc-row2">' +
-        '<select class="mc-inp" id="fBrand"><option value="">Pilih brand</option>' +
-          (w.CalcUI && w.CalcUI.BRANDS ? w.CalcUI.BRANDS : []).map(function (b) {
-            return '<option value="' + esc(b.id) + '"' +
-              (d.brand_id === b.id ? ' selected' : '') + '>' + esc(b.name) + '</option>';
-          }).join('') +
-          // Brand di luar daftar tetap bisa dicatat: pilih "Lainnya…" lalu
-          // tulis namanya di kolom di bawah.
-          '<option value="Lainnya"' + (d.brand_id === 'Lainnya' ? ' selected' : '') +
-          '>Lainnya\u2026</option>' +
-        '</select>' +
-        '<select class="mc-inp" id="fEstimasi"><option value="">Estimasi Biaya</option>' +
-          '<option value="Lainnya">Lainnya (isi sendiri)\u2026</option></select>' +
-      '</div>' +
-      autoPartHtml +
-      '<input class="mc-inp sm' + (d.brand_id === 'Lainnya' ? '' : ' mc-none') +
-      '" id="fBrandLain" value="' + esc(d.brand_lain || '') +
-      '" placeholder="Nama brand (hanya jika pilih Lainnya\u2026)">' +
-      // Dua kolom ini hanya terbuka kalau harganya belum ada di Kalkulator.
-      '<input class="mc-inp sm mc-none" id="fSeriLain" value="' + esc(d.seri_lain || '') +
-      '" placeholder="Model HP">' +
-      '<div class="mc-calc-group mc-none" id="fEstGroup">' +
-        '<div class="mc-row2" style="margin-top:6px">' +
-          '<div class="mc-field">' +
+      '<div class="mc-field">' +
+        '<span class="mc-lbl">Device *</span>' +
+        '<div class="mc-row2">' +
+          '<select class="mc-inp" id="fBrand"><option value="">Pilih brand</option>' +
+            (w.CalcUI && w.CalcUI.BRANDS ? w.CalcUI.BRANDS : []).map(function (b) {
+              return '<option value="' + esc(b.id) + '"' +
+                (d.brand_id === b.id ? ' selected' : '') + '>' + esc(b.name) + '</option>';
+            }).join('') +
+            // Brand di luar daftar tetap bisa dicatat: pilih "Lainnya…" lalu
+            // tulis namanya di kolom di bawah.
+            '<option value="Lainnya"' + (d.brand_id === 'Lainnya' ? ' selected' : '') +
+            '>Lainnya\u2026</option>' +
+          '</select>' +
+          '<select class="mc-inp" id="fEstimasi"><option value="">Estimasi Biaya</option>' +
+            '<option value="Lainnya">Lainnya (isi sendiri)\u2026</option></select>' +
+        '</div>' +
+        autoPartHtml +
+        '<input class="mc-inp sm' + (d.brand_id === 'Lainnya' ? '' : ' mc-none') +
+        '" id="fBrandLain" value="' + esc(d.brand_lain || '') +
+        '" placeholder="Nama brand (hanya jika pilih Lainnya\u2026)">' +
+        // Kolom model HP hanya terbuka kalau harganya belum ada di Kalkulator.
+        '<input class="mc-inp sm mc-none" id="fSeriLain" value="' + esc(d.seri_lain || '') +
+        '" placeholder="Model HP">' +
+        '<div class="mc-est-dp-row" id="fEstGroup">' +
+          '<div class="mc-field mc-none" id="fEstManualCol">' +
             '<span class="mc-lbl sm">Total Biaya (Estimasi)</span>' +
             '<div class="mc-calc-field">' +
               '<input class="mc-inp sm" id="fEstManual" inputmode="text" value="' +
-              esc(d.est_manual || '') + '" placeholder="Estimasi total biaya (Rp)">' +
+              esc(d.est_manual || '') + '" placeholder="Estimasi biaya (Rp)">' +
               '<button type="button" class="mc-btn-calc" data-target="fEstManual" title="Buka Kalkulator Cerdas">🧮</button>' +
             '</div>' +
           '</div>' +
-          '<div class="mc-field">' +
-            '<span class="mc-lbl sm">Modal Sparepart (Rp)</span>' +
+          '<div class="mc-field" id="fDpCol">' +
+            '<span class="mc-lbl sm">Uang Muka / DP (Rp) <span class="mc-sec-note" id="fDpNote">opsional, jika pelanggan menitipkan DP</span></span>' +
             '<div class="mc-calc-field">' +
-              '<input class="mc-inp sm" id="fPartManual" inputmode="text" value="' +
-              esc(d.modal_manual || '') + '" placeholder="Modal part (opsional)">' +
-              '<button type="button" class="mc-btn-calc" data-target="fPartManual" title="Buka Kalkulator Cerdas">🧮</button>' +
+              '<input class="mc-inp sm" id="fDp" inputmode="numeric" value="' +
+              esc(d.dp_manual ? d.dp_manual : (d.dp ? rupiah(d.dp) : '')) + '" placeholder="Rp 0 (kosongkan bila belum bayar)">' +
+              '<button type="button" class="mc-btn-calc" data-target="fDp" title="Buka Kalkulator Cerdas">🧮</button>' +
             '</div>' +
           '</div>' +
         '</div>' +
-      '</div>' +
-      '<div class="mc-field" style="margin-top:8px">' +
-        '<span class="mc-lbl sm">Uang Muka / DP (Rp) <span class="mc-sec-note">opsional, jika pelanggan menitipkan DP</span></span>' +
-        '<div class="mc-calc-field">' +
-          '<input class="mc-inp sm" id="fDp" inputmode="numeric" value="' +
-          esc(d.dp ? rupiah(d.dp) : (d.dp_manual || '')) + '" placeholder="Rp 0 (kosongkan bila belum bayar)">' +
-          '<button type="button" class="mc-btn-calc" data-target="fDp" title="Buka Kalkulator Cerdas">🧮</button>' +
-        '</div>' +
-      '</div>');
+      '</div>';
 
     // Kendala & kondisi unit
+    var complaintList = [
+      'LCD mbayang/pecah/lepas/tidak bisa disentuh',
+      'Batt kembung/drop',
+      'Tidak bisa dicas',
+      'Mati total',
+      'Bootloop/stuck logo',
+      'Restart-restart'
+    ];
+    var currentComplaintLower = String(d.complaint || '').toLowerCase();
+    var complaintCheckBoxesHtml = complaintList.map(function (item) {
+      var isChecked = currentComplaintLower.indexOf(item.toLowerCase()) >= 0;
+      return '<label class="mc-cond-item">' +
+        '<input type="checkbox" class="mc-complaint-cb" data-item="' + esc(item) + '"' + (isChecked ? ' checked' : '') + '>' +
+        '<span>' + esc(item) + '</span>' +
+      '</label>';
+    }).join('');
+
     var condList = ['Sim Card', 'Sim Tray', 'Memory Card', 'Battery', 'Back Case', 'Case'];
     var currentCond = String(d.intake_condition || '');
     var checkBoxesHtml = condList.map(function (item) {
@@ -1542,10 +1550,13 @@
     }).join('');
 
     html += '<div class="mc-sec" id="qnKendala">Kendala &amp; Kondisi Unit</div>' +
-      field('Kendala Unit *<span class="mc-sec-note"> kerusakan yang dikeluhkan</span>',
-      '<textarea class="mc-inp" id="fComplaint" rows="2" ' +
-      'placeholder="Contoh: Layar pecah tidak bisa disentuh, mati total, restart terus">'
-      + esc(d.complaint || '') + '</textarea>') +
+      '<div class="mc-field">' +
+        '<span class="mc-lbl">Kendala Unit *<span class="mc-sec-note"> pilih cepat atau isi manual</span></span>' +
+        '<div class="mc-cond-grid mc-complaint-grid" id="fComplaintCheckboxes">' + complaintCheckBoxesHtml + '</div>' +
+        '<textarea class="mc-inp" id="fComplaint" rows="2" ' +
+        'placeholder="Kondisi khusus / kendala manual (misal: kena air, speaker sember, tombol macet)">' +
+        esc(d.complaint || '') + '</textarea>' +
+      '</div>' +
       '<div class="mc-field" style="margin-top:10px">' +
         '<span class="mc-lbl sm">Kondisi / Kelengkapan Unit <span class="mc-sec-note">pilih kelengkapan fisik</span></span>' +
         '<div class="mc-cond-grid" id="fCondCheckboxes">' + checkBoxesHtml + '</div>' +
@@ -1816,8 +1827,7 @@
     d.est_sel = (eSel && eSel.value) || '';
     d.seri_lain = (($('#fSeriLain') || {}).value || '').trim();
     d.est_manual = (($('#fEstManual') || {}).value || '').trim();
-    var pManIn = $('#fPartManual');
-    if (pManIn) d.modal_manual = pManIn.value.trim();
+    d.modal_manual = '';
     d.jasa_manual = '';
     var seri = '', est = '';
     var partFromEst = null;
@@ -1846,26 +1856,22 @@
       seri = d.seri_lain;
       var evalEst = smartVal(d.est_manual);
       if (evalEst) est = String(evalEst);
-      var evalPart = smartVal(d.modal_manual);
-      if (evalPart > 0) {
-        partFromEst = { part_name: 'Sparepart', capital_cost: String(evalPart) };
-      }
     }
 
     /* Update sparepart:
-       - Pada servis baru (!M.editing): selalu ikuti part dari kalkulator/manual
-       - Saat edit (M.editing): hanya ubah part jika dropdown estimasi atau modal manual benar-benar diubah oleh pengguna */
+       - Pada servis baru (!M.editing): selalu ikuti part dari kalkulator
+       - Saat edit (M.editing): hanya ubah part jika dropdown estimasi benar-benar diubah oleh pengguna */
     if (!M.editing) {
       if (partFromEst) {
         d.parts = [partFromEst];
-      } else if (d.est_sel === '' || (d.est_sel === 'Lainnya' && !d.modal_manual)) {
+      } else if (d.est_sel === '' || d.est_sel === 'Lainnya') {
         d.parts = [];
       }
     } else {
-      if (d.est_sel !== estAwalForm || d.modal_manual !== modalManualAwal) {
+      if (d.est_sel !== estAwalForm) {
         if (partFromEst) {
           d.parts = [partFromEst];
-        } else if (d.est_sel === 'Lainnya' && !d.modal_manual) {
+        } else if (d.est_sel === 'Lainnya') {
           d.parts = [];
         }
       }
@@ -2113,16 +2119,26 @@
       }
       isiEstimasi(brandSel, estSel, brandSel.value, estAktif);
 
-      /* Kolom manual (nama brand, model, estimasi, modal, jasa) hanya dibuka saat memang
-         dipakai, supaya form tetap ringkas seperti yang diminta. */
+      /* Kolom manual (nama brand, model, estimasi) hanya dibuka saat memang
+         dipakai, supaya form tetap ringkas. Saat "Lainnya" aktif, Total Biaya
+         dan Uang Muka / DP tampil sejajar dalam satu baris. */
       function syncUnitUI() {
         var brandLainIn = $('#fBrandLain');
         if (brandLainIn) brandLainIn.classList.toggle('mc-none', brandSel.value !== 'Lainnya');
         var manual = estSel.value === 'Lainnya';
         var seriLainIn = $('#fSeriLain');
         var estGrp = $('#fEstGroup');
+        var estManCol = $('#fEstManualCol');
+        var dpNote = $('#fDpNote');
+        var dpInpEl = $('#fDp');
         if (seriLainIn) seriLainIn.classList.toggle('mc-none', !manual);
-        if (estGrp) estGrp.classList.toggle('mc-none', !manual);
+        if (estManCol) estManCol.classList.toggle('mc-none', !manual);
+        if (estGrp) {
+          estGrp.classList.toggle('mc-row2', manual);
+          estGrp.classList.toggle('is-paired', manual);
+        }
+        if (dpNote) dpNote.classList.toggle('mc-none', manual);
+        if (dpInpEl) dpInpEl.placeholder = manual ? 'Rp 0 (opsional)' : 'Rp 0 (kosongkan bila belum bayar)';
       }
       syncUnitUI();
       /* Baris harga yang sedang tertampil menjadi patokan readDraft(): selama
@@ -2133,7 +2149,6 @@
          Biaya di layar detail tidak dianggap "berubah" hanya karena kolom
          ini belum pernah disentuh. */
       estManualAwal = (($('#fEstManual') || {}).value || '').trim();
-      modalManualAwal = (($('#fPartManual') || {}).value || '').trim();
 
       var estManIn = $('#fEstManual');
       if (estManIn) {
@@ -2143,12 +2158,12 @@
         estManIn.addEventListener('input', function () { readDraft(); });
       }
 
-      var partManIn = $('#fPartManual');
-      if (partManIn) {
-        setupSmartCalcInput(partManIn, 'Modal Sparepart', function () {
+      var dpIn = $('#fDp');
+      if (dpIn) {
+        setupSmartCalcInput(dpIn, 'Uang Muka / DP', function () {
           readDraft();
         });
-        partManIn.addEventListener('input', function () { readDraft(); });
+        dpIn.addEventListener('input', function () { readDraft(); });
       }
 
       var seriLainIn = $('#fSeriLain');
@@ -2328,6 +2343,41 @@
       var el = $(sel);
       if (el) el.addEventListener('input', function () { readDraft(); });
     });
+
+    // Checkbox pengisian cepat Kendala Unit + sinkronisasi kondisi khusus manual
+    var complaintPresets = [
+      'LCD mbayang/pecah/lepas/tidak bisa disentuh',
+      'Batt kembung/drop',
+      'Tidak bisa dicas',
+      'Mati total',
+      'Bootloop/stuck logo',
+      'Restart-restart'
+    ];
+    var complaintPresetsLower = complaintPresets.map(function (x) { return x.toLowerCase(); });
+    var compGrid = $('#fComplaintCheckboxes');
+    var inpComp = $('#fComplaint');
+    if (compGrid && inpComp) {
+      compGrid.addEventListener('change', function (e) {
+        if (!e.target || !e.target.classList.contains('mc-complaint-cb')) return;
+        var checkedItems = [];
+        [].forEach.call(compGrid.querySelectorAll('.mc-complaint-cb:checked'), function (cb) {
+          if (cb.dataset.item) checkedItems.push(cb.dataset.item);
+        });
+        var currentVal = inpComp.value.trim();
+        var customParts = currentVal ? currentVal.split(',').map(function (part) { return part.trim(); }).filter(function (part) {
+          return part && complaintPresetsLower.indexOf(part.toLowerCase()) < 0;
+        }) : [];
+        inpComp.value = checkedItems.concat(customParts).join(', ');
+        readDraft();
+      });
+      inpComp.addEventListener('input', function () {
+        var valLower = inpComp.value.toLowerCase();
+        [].forEach.call(compGrid.querySelectorAll('.mc-complaint-cb'), function (cb) {
+          var item = cb.dataset.item || '';
+          cb.checked = item ? valLower.indexOf(item.toLowerCase()) >= 0 : false;
+        });
+      });
+    }
 
     // Checkbox kelengkapan & kondisi unit
     var condGrid = $('#fCondCheckboxes');
