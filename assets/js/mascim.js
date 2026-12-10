@@ -159,6 +159,18 @@
     var lastDay = new Date(Date.UTC(parseInt(p[0], 10), parseInt(p[1], 10), 0)).getUTCDate();
     return { from: clean + '-01', to: clean + '-' + String(lastDay).padStart(2, '0') };
   }
+  function oneMonthAgoYMD(todayStr) {
+    var p = String(todayStr || hariIni()).split('-');
+    var y = parseInt(p[0], 10);
+    var m = parseInt(p[1], 10);
+    var d = parseInt(p[2], 10);
+    var targetM = m - 1;
+    var targetY = y;
+    if (targetM < 1) { targetM = 12; targetY -= 1; }
+    var maxDay = new Date(Date.UTC(targetY, targetM, 0)).getUTCDate();
+    var targetD = Math.min(d, maxDay);
+    return targetY + '-' + String(targetM).padStart(2, '0') + '-' + String(targetD).padStart(2, '0');
+  }
   function ymOf(dateStr) { return String(dateStr || hariIni()).slice(0, 7); }
   function monthLabel(ym) {
     if (w.Store && w.Store.monthLabel) return w.Store.monthLabel(ym);
@@ -5798,32 +5810,44 @@
         return;
       }
 
-      // Filter Buku Besar - Tombol RESET
+      // Filter Buku Besar - Tombol RESET (klik 1: 1 bulan terakhir, klik 2: semua bulan)
       if (e.target.id === 'bbBtnReset' || e.target.closest('#bbBtnReset')) {
-        var inp = document.getElementById('bbInpNota');
-        var val = inp ? inp.value.trim() : '';
-
-        if (val) {
-          // Kolom no.nota terisi: tombol reset memfilter berdasarkan no.nota atau nama user
-          if (!M.bbFilter) M.bbFilter = {};
-          M.bbFilter.noteNo = val;
-          render();
-        } else {
-          // Standby (kolom kosong): reset menampilkan semua garapan yang terfilter bulan aktif
-          var resetBounds = ymBounds(M.dashYM || ymOf(hariIni()));
+        var todayYmd = hariIni();
+        var oneMonthStart = oneMonthAgoYMD(todayYmd);
+        M.status = '';
+        M.search = '';
+        if (M.bbResetStep !== 1) {
+          M.bbResetStep = 1;
           M.bbFilter = {
             fromActive: true,
-            from: resetBounds.from,
+            from: oneMonthStart,
             toActive: true,
-            to: resetBounds.to,
+            to: todayYmd,
             technician: '',
             status: '',
             payment: '',
             noteNo: ''
           };
-          M.status = '';
-          render();
+          loadList().then(function () {
+            toast('Filter 1 bulan terakhir (' + oneMonthStart + ' s/d ' + todayYmd + ')');
+          });
+        } else {
+          M.bbResetStep = 2;
+          M.bbFilter = {
+            fromActive: false,
+            from: oneMonthStart,
+            toActive: false,
+            to: todayYmd,
+            technician: '',
+            status: '',
+            payment: '',
+            noteNo: ''
+          };
+          loadList().then(function () {
+            toast('Filter keseluruhan total garapan semua bulan');
+          });
         }
+        if (w.TG && w.TG.haptic) w.TG.haptic('select');
         return;
       }
 
@@ -5831,6 +5855,7 @@
       if ((t = e.target.closest('[data-mv]'))) {
         var v = t.dataset.mv;
         M.view = v;
+        M.bbResetStep = 0;
         // Kartu status juga menentukan tab atau filter tujuan.
         if (t.dataset.mtab) M.tab = t.dataset.mtab;
         if ('status' in t.dataset) {
@@ -5940,22 +5965,32 @@
       if (e.target.id === 'bbInpNota') {
         if (!M.bbFilter) M.bbFilter = {};
         M.bbFilter.noteNo = e.target.value;
+        M.bbResetStep = 0;
+        var posStart = e.target.selectionStart || 0;
+        var posEnd = e.target.selectionEnd || 0;
+        render();
+        var nextNotaInp = document.getElementById('bbInpNota');
+        if (nextNotaInp) {
+          nextNotaInp.focus();
+          try { nextNotaInp.setSelectionRange(posStart, posEnd); } catch (x) {}
+        }
       }
     });
 
     m.addEventListener('change', function (e) {
       if (e.target.id === 'mcFrom' || e.target.id === 'mcTo') loadList();
       if (!M.bbFilter) M.bbFilter = {};
-      if (e.target.id === 'bbChkFrom') { M.bbFilter.fromActive = e.target.checked; render(); }
-      if (e.target.id === 'bbInpFrom') { M.bbFilter.from = e.target.value; render(); }
-      if (e.target.id === 'bbChkTo') { M.bbFilter.toActive = e.target.checked; render(); }
-      if (e.target.id === 'bbInpTo') { M.bbFilter.to = e.target.value; render(); }
+      if (e.target.id === 'bbChkFrom') { M.bbFilter.fromActive = e.target.checked; M.bbResetStep = 0; render(); }
+      if (e.target.id === 'bbInpFrom') { M.bbFilter.from = e.target.value; M.bbResetStep = 0; render(); }
+      if (e.target.id === 'bbChkTo') { M.bbFilter.toActive = e.target.checked; M.bbResetStep = 0; render(); }
+      if (e.target.id === 'bbInpTo') { M.bbFilter.to = e.target.value; M.bbResetStep = 0; render(); }
       if (e.target.id === 'bbSelStatus') {
         M.bbFilter.status = e.target.value;
         M.status = e.target.value;
+        M.bbResetStep = 0;
         loadList();
       }
-      if (e.target.id === 'bbSelPayment') { M.bbFilter.payment = e.target.value; render(); }
+      if (e.target.id === 'bbSelPayment') { M.bbFilter.payment = e.target.value; M.bbResetStep = 0; render(); }
     });
 
     m.addEventListener('keydown', function (e) {
