@@ -665,7 +665,6 @@
     if (!el.list) return;
 
     if (!list.length) {
-      if (el.treeToolbar) el.treeToolbar.classList.add('hidden');
       var fLbl = filterLabelText();
       var emptyHtml = fLbl
         ? ('<div class="empty"><b>Tidak ada catatan (' + esc(fLbl) + ')</b>' +
@@ -677,8 +676,6 @@
       el.list.innerHTML = emptyHtml;
       return;
     }
-
-    if (el.treeToolbar) el.treeToolbar.classList.remove('hidden');
 
     var now = new Date();
     var collapseState = readCollapseState();
@@ -731,11 +728,6 @@
       if (ib != null) return 1;
       return ba.label.localeCompare(bb.label, 'id');
     });
-
-    if (el.treeSummary) {
-      var activeFilterTxt = filterLabelText();
-      el.treeSummary.textContent = (activeFilterTxt ? (activeFilterTxt + ' · ') : '') + bucketKeys.length + ' folder · ' + list.length + ' catatan';
-    }
 
     el.list.innerHTML = bucketKeys.map(function (catKey) {
       var bucket = bucketsMap[catKey];
@@ -1698,10 +1690,6 @@
     el.catInlineInput = $('#noteCatInlineInput');
     el.btnCatInlineSave = $('#btnNoteCatInlineSave');
     el.btnCatInlineCancel = $('#btnNoteCatInlineCancel');
-    el.treeToolbar = $('#noteTreeToolbar');
-    el.treeSummary = $('#noteTreeSummary');
-    el.btnExpandAll = $('#btnNoteExpandAll');
-    el.btnCollapseAll = $('#btnNoteCollapseAll');
 
     renderSaveBtn();
     el.btnMic = $('#btnMic');
@@ -1760,13 +1748,6 @@
         if (e.key === 'Enter') { e.preventDefault(); saveInlineCategory(); }
         else if (e.key === 'Escape') { closeInlineCategoryInput(); }
       });
-    }
-
-    if (el.btnExpandAll) {
-      el.btnExpandAll.addEventListener('click', function () { expandAllFolders(); });
-    }
-    if (el.btnCollapseAll) {
-      el.btnCollapseAll.addEventListener('click', function () { collapseAllFolders(); });
     }
 
     // Prioritas selector & filter prioritas (High / Mid / Low)

@@ -464,6 +464,9 @@
 
     var elGajiHarian = $('#wfSlipGajiHarian');
     var elHarianSub = $('#wfSlipHarianSub');
+    var elTotalIncome = $('#wfSlipTotalIncome');
+    var elTotalDeduct = $('#wfSlipTotalDeduct');
+    var elIncomeHadirTag = $('#wfSlipIncomeHadirTag');
     var elBonusMaps = $('#wfSlipBonusMaps');
     var elBonusUnit = $('#wfSlipBonusUnit');
     var elBonusUnitSub = $('#wfSlipBonusUnitSub');
@@ -476,6 +479,12 @@
     var elBon = $('#wfSlipBon');
     var elAngsuran = $('#wfSlipAngsuran');
     var elTotalGaji = $('#wfSlipTotalGaji');
+
+    var sumIncome = (s.gajiHarian || 0) + (s.bonusMaps || 0) + (s.bonusUnit || 0) + (s.tunjanganDisiplin || 0);
+    var sumDeduct = (s.dendaTerlambat || 0) + (s.potonganJam || 0) + (s.potonganBon || 0) + (s.potonganAngsuran || 0);
+    if (elTotalIncome) elTotalIncome.textContent = rupiah(sumIncome);
+    if (elTotalDeduct) elTotalDeduct.textContent = '- ' + rupiah(sumDeduct);
+    if (elIncomeHadirTag) elIncomeHadirTag.textContent = (s.countHadir || 0) + ' hari kerja';
 
     if (elGajiHarian) elGajiHarian.textContent = rupiah(s.gajiHarian);
     if (elHarianSub) elHarianSub.textContent = s.countHadir + ' hari x Rp 135.000';
@@ -1033,9 +1042,12 @@
     if (btnAccordion && accordionContent) {
       btnAccordion.addEventListener('click', function () {
         var isExpanded = btnAccordion.getAttribute('aria-expanded') === 'true';
-        btnAccordion.setAttribute('aria-expanded', String(!isExpanded));
-        accordionContent.style.display = isExpanded ? 'none' : 'block';
-        btnAccordion.querySelector('span').textContent = isExpanded ? '▸ Tunjukkan Opsi Tunjangan' : '▾ Sembunyikan Opsi Tunjangan';
+        var nextOpen = !isExpanded;
+        btnAccordion.setAttribute('aria-expanded', String(nextOpen));
+        accordionContent.classList.toggle('is-open', nextOpen);
+        accordionContent.style.display = nextOpen ? 'block' : 'none';
+        var lblSpan = btnAccordion.querySelector('span');
+        if (lblSpan) lblSpan.textContent = nextOpen ? '▾ Sembunyikan Opsi Tunjangan' : '▸ Tunjukkan Opsi Tunjangan';
       });
     }
 
