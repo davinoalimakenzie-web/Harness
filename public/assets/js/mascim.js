@@ -1081,7 +1081,7 @@
       return true;
     });
 
-    // Hitung total dan metode pembayaran (UANG MASUK, PART & OUT, TOTAL SETELAH PART & OUT, TF / QRIS, UANG LACI)
+    // Hitung total dan metode pembayaran (UANG MASUK, PART & OUT, KOMISI, TF / QRIS, CASHFLOW)
     var totBiaya = 0, totModal = 0, totJasa = 0;
     var totCash = 0, totTf = 0, totQris = 0;
 
@@ -1154,9 +1154,9 @@
             '<div class="mc-bb-kpi-val val-red">' + rupiah(totModal) + '</div>' +
             '<div class="mc-bb-kpi-sub">PART SERVIS DAN PENGELUARAN</div>' +
           '</div>' +
-          // 3. TOTAL SETELAH PART & OUT
+          // 3. KOMISI
           '<div class="mc-bb-kpi-card kpi-jasa">' +
-            '<div class="mc-bb-kpi-lbl">TOTAL SETELAH PART &amp; OUT</div>' +
+            '<div class="mc-bb-kpi-lbl">KOMISI</div>' +
             '<div class="mc-bb-kpi-val val-cyan">' + rupiah(totJasa) + '</div>' +
             '<div class="mc-bb-kpi-sub">JASA SERVIS ' + rupiah(totJasa) + '</div>' +
           '</div>' +
@@ -1235,7 +1235,6 @@
               '<th style="width:65px;">NOTA</th>' +
               '<th style="width:115px;">STATUS</th>' +
               '<th style="width:125px;">USER</th>' +
-              '<th style="width:115px;">WAUSER</th>' +
               '<th style="width:130px;">DEVICE</th>' +
               '<th style="width:170px;">KELUHAN</th>' +
               '<th style="width:95px;">TGLMASUK</th>' +
@@ -1250,7 +1249,7 @@
           '<tbody>';
 
     if (!filtered.length) {
-      html += '<tr><td colspan="13" style="text-align:center; padding:32px 16px; color:#64748b; background:#fff; font-size:12px;">' +
+      html += '<tr><td colspan="12" style="text-align:center; padding:32px 16px; color:#64748b; background:#fff; font-size:12px;">' +
         'Tidak ada data garapan yang cocok dengan filter.<br>Gunakan tombol <b>+ INPUT</b> di Beranda untuk menambah garapan baru.' +
       '</td></tr>';
     } else {
@@ -1269,7 +1268,6 @@
         else if (st === 'Terhapus') stTone = 'st-del';
 
         var uName = (o.customerName || '-').toUpperCase();
-        var wa = o.whatsapp || '-';
         var dev = (o.device || '-').toUpperCase();
         var kel = (o.complaint || '-').toUpperCase();
         var tglMasuk = formatTglBB(o.receivedAt || o.createdAt);
@@ -1285,7 +1283,6 @@
           '<td style="text-align:center; font-weight:700;">' + esc(notaNum) + '</td>' +
           '<td style="text-align:center;"><span class="mc-bb-st ' + stTone + '">' + esc(o.serviceStatus || st) + '</span></td>' +
           '<td>' + esc(uName) + '</td>' +
-          '<td>' + esc(wa) + '</td>' +
           '<td>' + esc(dev) + '</td>' +
           '<td>' + esc(kel) + '</td>' +
           '<td style="text-align:center;">' + esc(tglMasuk) + '</td>' +
@@ -6017,34 +6014,36 @@
         return;
       }
 
-      // Filter Buku Besar - Tombol RESET (klik 1: 1 bulan terakhir, klik 2: semua bulan)
+      // Filter Buku Besar - Tombol RESET (klik 1: default bulan ini, klik 2: semua bulan)
       if (e.target.id === 'bbBtnReset' || e.target.closest('#bbBtnReset')) {
-        var todayYmd = hariIni();
-        var oneMonthStart = oneMonthAgoYMD(todayYmd);
+        var curBounds = ymBounds(ymOf(hariIni()));
+        M.filter = 'all';
+        M.from = '';
+        M.to = '';
         M.status = '';
         M.search = '';
         if (M.bbResetStep !== 1) {
           M.bbResetStep = 1;
           M.bbFilter = {
             fromActive: true,
-            from: oneMonthStart,
+            from: curBounds.from,
             toActive: true,
-            to: todayYmd,
+            to: curBounds.to,
             technician: '',
             status: '',
             payment: '',
             noteNo: ''
           };
           loadList().then(function () {
-            toast('Filter 1 bulan terakhir (' + oneMonthStart + ' s/d ' + todayYmd + ')');
+            toast('Filter default bulan ini (' + curBounds.from + ' s/d ' + curBounds.to + ')');
           });
         } else {
           M.bbResetStep = 2;
           M.bbFilter = {
             fromActive: false,
-            from: oneMonthStart,
+            from: curBounds.from,
             toActive: false,
-            to: todayYmd,
+            to: curBounds.to,
             technician: '',
             status: '',
             payment: '',
