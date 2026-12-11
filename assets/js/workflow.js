@@ -519,9 +519,9 @@
     if (elDisiplinVal) elDisiplinVal.textContent = rupiah(s.tunjanganDisiplin);
     if (elDisiplinSub) {
       if (s.tunjanganSyarat) {
-        elDisiplinSub.innerHTML = '<span class="text-success">✓ Syarat terpenuhi (' + s.countHadir + ' hr)</span>: ' + s.tierDesc;
+        elDisiplinSub.innerHTML = '<span class="text-success">✓ ' + s.countHadir + ' hr</span> · ' + s.tierDesc;
       } else {
-        elDisiplinSub.innerHTML = '<span class="text-danger">✕ Belum mencapai syarat min. 27 hari kerja (' + s.countHadir + '/27 hr)</span>';
+        elDisiplinSub.innerHTML = '<span class="text-danger">✕ Belum 27 hr (' + s.countHadir + '/27)</span>';
       }
     }
 
@@ -1047,7 +1047,7 @@
         accordionContent.classList.toggle('is-open', nextOpen);
         accordionContent.style.display = nextOpen ? 'block' : 'none';
         var lblSpan = btnAccordion.querySelector('span');
-        if (lblSpan) lblSpan.textContent = nextOpen ? '▾ Sembunyikan Opsi Tunjangan' : '▸ Tunjukkan Opsi Tunjangan';
+        if (lblSpan) lblSpan.textContent = nextOpen ? '▾ Tutup' : '▸ Opsi';
       });
     }
 

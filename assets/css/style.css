@@ -8201,174 +8201,98 @@ body.tf-standalone-mode #app {
 }
 
 /* =========================================================
-   WORKFLOW > PAYROLL — FUTURISTIC CYBER-GLASS REDESIGN
+   WORKFLOW > PAYROLL — MINIMALIS FUTURISTIK 1 LAYAR PENUH
    ========================================================= */
 #wfPane-payroll {
-  padding: 12px 10px 26px;
+  padding: 6px 8px 10px;
   background:
-    radial-gradient(circle at 12% 0%, rgba(16, 185, 129, 0.12), transparent 46%),
-    radial-gradient(circle at 90% 18%, rgba(6, 182, 212, 0.11), transparent 44%);
+    radial-gradient(circle at 12% 0%, rgba(16, 185, 129, 0.11), transparent 46%),
+    radial-gradient(circle at 90% 18%, rgba(6, 182, 212, 0.10), transparent 44%);
 }
 
-#wfPane-payroll .wf-pr-hero {
-  position: relative;
-  overflow: hidden;
-  border-radius: 18px;
-  padding: 16px;
-  margin-bottom: 12px;
+#wfPane-payroll .wf-pr-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  margin-bottom: 6px;
+  border-radius: 13px;
   background: linear-gradient(160deg, rgba(20, 29, 47, 0.96) 0%, rgba(13, 20, 36, 0.98) 100%);
   border: 1px solid rgba(52, 211, 153, 0.28);
-  box-shadow: 0 10px 28px rgba(2, 6, 23, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.07);
-  color: #f1f5f9;
+  box-shadow: 0 6px 18px rgba(2, 6, 23, 0.36);
 }
 
-#wfPane-payroll .wf-pr-hero::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 3px;
-  background: linear-gradient(90deg, #10b981 0%, #06b6d4 52%, #6366f1 100%);
-}
-
-#wfPane-payroll .wf-pr-hero-top {
+#wfPane-payroll .wf-pr-top-left {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-#wfPane-payroll .wf-pr-hero-id {
+  align-items: baseline;
+  gap: 6px;
   min-width: 0;
   flex: 1 1 auto;
 }
 
 #wfPane-payroll .wf-pr-title {
-  margin: 0;
-  font-size: 16px;
+  font-size: 13px;
   font-weight: 800;
-  letter-spacing: 0.2px;
+  letter-spacing: 0.3px;
   color: #f8fafc;
-}
-
-#wfPane-payroll .wf-pr-sub {
-  display: block;
-  margin-top: 3px;
-  font-size: 11px;
-  font-weight: 600;
-  color: #94a3b8;
-  line-height: 1.35;
+  white-space: nowrap;
 }
 
 #wfPane-payroll .wf-pr-period {
-  flex: 0 0 auto;
-  font-size: 11.5px;
-  font-weight: 800;
-  letter-spacing: 0.4px;
+  font-size: 10.5px;
+  font-weight: 700;
   color: #34d399;
   white-space: nowrap;
-  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 #wfPane-payroll .wf-pr-period:empty {
   display: none;
 }
 
-#wfPane-payroll .wf-pr-kpi-strip {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid rgba(148, 163, 184, 0.16);
-}
-
-#wfPane-payroll .wf-pr-kpi {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-
-#wfPane-payroll .wf-pr-kpi-out {
-  text-align: right;
-  padding-left: 10px;
-  border-left: 1px solid rgba(148, 163, 184, 0.14);
-}
-
-#wfPane-payroll .wf-pr-kpi-lbl {
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.45px;
-  color: #94a3b8;
-}
-
-#wfPane-payroll .wf-pr-kpi-val {
-  font-size: 16px;
+#wfPane-payroll .wf-pr-top-totals {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  font-size: 11px;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
-  line-height: 1.2;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
-#wfPane-payroll .wf-pr-kpi-in .wf-pr-kpi-val {
+#wfPane-payroll .wf-pr-top-in {
   color: #34d399;
 }
 
-#wfPane-payroll .wf-pr-kpi-out .wf-pr-kpi-val {
+#wfPane-payroll .wf-pr-top-sep {
+  color: #64748b;
+}
+
+#wfPane-payroll .wf-pr-top-out {
   color: #fb7185;
 }
 
-#wfPane-payroll .wf-pr-section {
-  border-radius: 18px;
-  margin-bottom: 12px;
+#wfPane-payroll .wf-pr-card {
+  position: relative;
   overflow: hidden;
-  background: linear-gradient(165deg, rgba(22, 30, 48, 0.94) 0%, rgba(15, 23, 42, 0.97) 100%);
-  border: 1px solid rgba(148, 163, 184, 0.18);
-  box-shadow: 0 8px 22px rgba(2, 6, 23, 0.34);
+  border-radius: 16px;
+  background: linear-gradient(165deg, rgba(22, 30, 48, 0.95) 0%, rgba(15, 23, 42, 0.98) 100%);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  box-shadow: 0 8px 24px rgba(2, 6, 23, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   color: #f1f5f9;
 }
 
-#wfPane-payroll .wf-pr-income-sec {
-  border-color: rgba(16, 185, 129, 0.24);
-}
-
-#wfPane-payroll .wf-pr-deduct-sec {
-  border-color: rgba(244, 63, 94, 0.24);
-}
-
-#wfPane-payroll .wf-pr-sec-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 11px 16px;
-  background: rgba(10, 15, 29, 0.48);
-  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
-}
-
-#wfPane-payroll .wf-pr-sec-title {
-  font-size: 11.5px;
-  font-weight: 800;
-  letter-spacing: 0.75px;
-}
-
-#wfPane-payroll .wf-pr-sec-in {
-  color: #34d399;
-}
-
-#wfPane-payroll .wf-pr-sec-out {
-  color: #fb7185;
-}
-
-#wfPane-payroll .wf-pr-sec-meta {
-  font-size: 11px;
-  font-weight: 600;
-  color: #94a3b8;
-  font-variant-numeric: tabular-nums;
+#wfPane-payroll .wf-pr-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2.5px;
+  background: linear-gradient(90deg, #10b981 0%, #06b6d4 55%, #f43f5e 100%);
 }
 
 #wfPane-payroll .wf-pr-rows {
@@ -8380,10 +8304,11 @@ body.tf-standalone-mode #app {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 13px 16px;
-  border-bottom: 1px solid rgba(148, 163, 184, 0.11);
-  color: #f1f5f9;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 #wfPane-payroll .wf-pr-row:last-child {
@@ -8393,15 +8318,16 @@ body.tf-standalone-mode #app {
 #wfPane-payroll .wf-pr-row-block {
   flex-direction: column;
   align-items: stretch;
-  gap: 10px;
+  gap: 0;
 }
 
 #wfPane-payroll .wf-pr-row-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
   width: 100%;
+  min-width: 0;
 }
 
 #wfPane-payroll .wf-pr-row-info {
@@ -8411,19 +8337,22 @@ body.tf-standalone-mode #app {
 
 #wfPane-payroll .wf-pr-row-name {
   display: block;
-  font-size: 13.5px;
+  font-size: 12px;
   font-weight: 700;
   color: #f8fafc;
-  line-height: 1.3;
+  line-height: 1.2;
 }
 
 #wfPane-payroll .wf-pr-row-note {
   display: block;
-  margin-top: 3px;
-  font-size: 11.5px;
+  margin-top: 1px;
+  font-size: 10px;
   font-weight: 500;
   color: #94a3b8;
-  line-height: 1.35;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 #wfPane-payroll .wf-pr-row-note .text-success {
@@ -8436,7 +8365,7 @@ body.tf-standalone-mode #app {
 
 #wfPane-payroll .wf-pr-row-val {
   flex: 0 0 auto;
-  font-size: 15px;
+  font-size: 13px;
   font-weight: 800;
   text-align: right;
   white-space: nowrap;
@@ -8454,87 +8383,117 @@ body.tf-standalone-mode #app {
 #wfPane-payroll .wf-pr-inline-title {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 10px;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
 }
 
 #wfPane-payroll .wf-pr-compact-inp {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
+  min-width: 0;
 }
 
 #wfPane-payroll .wf-pr-unit-lbl,
 #wfPane-payroll .wf-pr-rp-prefix {
-  font-size: 11.5px;
+  font-size: 10.5px;
   font-weight: 700;
   color: #94a3b8;
 }
 
 #wfPane-payroll .wf-pr-input {
-  height: 40px;
-  padding: 6px 10px;
-  border-radius: 10px;
+  height: 28px;
+  padding: 2px 7px;
+  border-radius: 8px;
   border: 1px solid rgba(148, 163, 184, 0.25);
-  background: rgba(10, 15, 29, 0.78);
+  background: rgba(10, 15, 29, 0.8);
   color: #f8fafc;
-  font-size: 14px;
+  font-size: 12px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   outline: none;
+  box-sizing: border-box;
   transition: border-color .16s ease, box-shadow .16s ease;
 }
 
 #wfPane-payroll .wf-pr-input:focus {
   border-color: #38bdf8;
-  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.18);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
 }
 
 #wfPane-payroll .wf-income-row .wf-pr-input:not(:disabled) {
-  border-color: rgba(52, 211, 153, 0.34);
+  border-color: rgba(52, 211, 153, 0.36);
   color: #6ee7b7;
 }
 
 #wfPane-payroll .wf-expense-row .wf-pr-input {
-  border-color: rgba(244, 63, 94, 0.34);
+  border-color: rgba(244, 63, 94, 0.36);
   color: #fda4af;
 }
 
 #wfPane-payroll .wf-pr-input-sm {
-  width: 72px;
+  width: 56px;
   text-align: center;
 }
 
 #wfPane-payroll .wf-pr-input-md {
-  width: 112px;
+  width: 96px;
+  max-width: 100%;
   text-align: right;
 }
 
-#wfPane-payroll .wf-pr-maps-grid {
+/* Maps 1 Baris Sejajar Tanpa Melewati Garis Tepi */
+#wfPane-payroll .wf-pr-maps-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+
+#wfPane-payroll .wf-pr-maps-name {
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+
+#wfPane-payroll .wf-pr-maps-pair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: 6px;
+  min-width: 0;
   width: 100%;
 }
 
-#wfPane-payroll .wf-pr-field {
+#wfPane-payroll .wf-pr-maps-field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
 }
 
-#wfPane-payroll .wf-pr-field-lbl {
-  font-size: 10.5px;
+#wfPane-payroll .wf-pr-maps-lbl {
+  font-size: 8.5px;
   font-weight: 700;
-  letter-spacing: 0.4px;
+  letter-spacing: 0.35px;
   color: #94a3b8;
+  line-height: 1;
 }
 
-#wfPane-payroll .wf-pr-maps-grid .wf-pr-input {
+#wfPane-payroll .wf-pr-maps-field .wf-pr-input {
   width: 100%;
-  height: 40px;
+  min-width: 0;
+  height: 27px;
+  padding: 2px 4px;
   text-align: center;
+  font-size: 11.5px;
+}
+
+#wfPane-payroll .wf-pr-maps-row .wf-pr-row-val {
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
 }
 
 #wfPane-payroll .wf-maps-inp.wf-maps-inp-frozen,
@@ -8546,6 +8505,12 @@ body.tf-standalone-mode #app {
   opacity: 0.88;
 }
 
+#wfPane-payroll .wf-pr-divider {
+  height: 1px;
+  margin: 2px 12px;
+  background: linear-gradient(90deg, rgba(16, 185, 129, 0.35), rgba(148, 163, 184, 0.18), rgba(244, 63, 94, 0.38));
+}
+
 #wfPane-payroll .wf-pr-accordion {
   width: 100%;
 }
@@ -8553,47 +8518,46 @@ body.tf-standalone-mode #app {
 #wfPane-payroll .wf-accordion-toggle {
   display: inline-flex;
   align-items: center;
-  min-height: 36px;
-  padding: 6px 12px;
-  border-radius: 10px;
-  border: 1px solid rgba(52, 211, 153, 0.32);
-  background: rgba(16, 185, 129, 0.11);
+  min-height: 22px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(52, 211, 153, 0.34);
+  background: rgba(16, 185, 129, 0.12);
   color: #6ee7b7;
-  font-size: 11.5px;
+  font-size: 10px;
   font-weight: 700;
-  transition: transform .12s ease, background .16s ease;
+  cursor: pointer;
 }
 
 #wfPane-payroll .wf-accordion-content {
-  margin-top: 10px;
+  margin-top: 8px;
 }
 
 #wfPane-payroll .wf-tier-btns {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: 6px;
 }
 
 #wfPane-payroll .wf-tier-btn {
-  min-height: 48px;
-  padding: 9px 11px;
-  border-radius: 12px;
+  min-height: 40px;
+  padding: 7px 9px;
+  border-radius: 10px;
   background: rgba(10, 15, 29, 0.72);
   border: 1px solid rgba(148, 163, 184, 0.22);
   color: #e2e8f0;
-  gap: 3px;
-  transition: border-color .16s ease, background .16s ease, transform .12s ease;
+  gap: 2px;
 }
 
 #wfPane-payroll .wf-tier-btn.active {
   background: linear-gradient(135deg, rgba(16, 185, 129, 0.24), rgba(6, 182, 212, 0.16));
   border-color: #34d399;
   color: #ffffff;
-  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.22);
+  box-shadow: 0 4px 12px rgba(16, 185, 129, 0.22);
 }
 
 #wfPane-payroll .wf-tier-rate {
-  font-size: 10.5px;
+  font-size: 10px;
   color: #94a3b8;
 }
 
@@ -8602,30 +8566,32 @@ body.tf-standalone-mode #app {
 }
 
 #wfPane-payroll .wf-auto-info {
-  margin-top: 8px;
-  padding: 9px 11px;
-  border-radius: 10px;
+  margin-top: 6px;
+  padding: 7px 9px;
+  border-radius: 8px;
   background: rgba(10, 15, 29, 0.65);
   border: 1px solid rgba(56, 189, 248, 0.22);
   color: #cbd5e1;
-  font-size: 11.5px;
+  font-size: 10.5px;
 }
 
+/* THP 1 Baris Sejajar Tanpa Melewati Garis Tepi */
 #wfPane-payroll .wf-slip-total-wrap {
   position: relative;
   overflow: hidden;
-  margin-top: 4px;
-  padding: 15px 16px;
-  border-radius: 18px;
+  margin-top: 7px;
+  padding: 9px 12px;
+  border-radius: 14px;
   background: linear-gradient(145deg, rgba(14, 165, 233, 0.16) 0%, rgba(16, 185, 129, 0.14) 55%, rgba(15, 23, 42, 0.96) 100%);
   border: 1px solid rgba(56, 189, 248, 0.42);
-  box-shadow: 0 10px 28px rgba(2, 6, 23, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  box-shadow: 0 8px 22px rgba(2, 6, 23, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  gap: 4px;
 }
 
 #wfPane-payroll .wf-slip-total-wrap.locked {
   background: linear-gradient(145deg, rgba(16, 185, 129, 0.22) 0%, rgba(6, 182, 212, 0.12) 55%, rgba(15, 23, 42, 0.96) 100%);
   border-color: rgba(52, 211, 153, 0.55);
-  box-shadow: 0 10px 28px rgba(16, 185, 129, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  box-shadow: 0 8px 22px rgba(16, 185, 129, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 #wfPane-payroll .wf-slip-total-wrap.is-negative {
@@ -8634,55 +8600,58 @@ body.tf-standalone-mode #app {
 }
 
 #wfPane-payroll .wf-thp-main-row {
-  gap: 10px;
-}
-
-#wfPane-payroll .wf-thp-lbl-col {
-  flex: 1 1 auto;
-  min-width: 0;
   display: flex;
-  flex-direction: column;
-  gap: 3px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
 }
 
 #wfPane-payroll .wf-slip-total-lbl {
+  flex: 0 0 auto;
   font-size: 13.5px;
   font-weight: 800;
   letter-spacing: 0.5px;
   color: #f8fafc;
-}
-
-#wfPane-payroll .wf-thp-status-note {
-  white-space: normal;
-  font-size: 11px;
-  color: #94a3b8;
-  line-height: 1.3;
-}
-
-#wfPane-payroll .wf-slip-total-wrap.locked .wf-thp-status-note {
-  color: #6ee7b7;
+  white-space: nowrap;
 }
 
 #wfPane-payroll .wf-thp-right {
-  flex: 0 0 auto;
-  gap: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 #wfPane-payroll .wf-thp-input-wrap {
-  width: 152px;
-  max-width: 44vw;
-  height: 46px;
-  padding: 0 12px;
-  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 185px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 10px;
   background: rgba(10, 15, 29, 0.8);
   border: 1px solid rgba(56, 189, 248, 0.45);
+  box-sizing: border-box;
+}
+
+#wfPane-payroll .wf-thp-input {
+  font-size: 15px;
 }
 
 #wfPane-payroll .wf-thp-lock-btn {
-  width: 46px;
-  height: 46px;
-  flex: 0 0 46px;
-  border-radius: 12px;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  border-radius: 10px;
   border: 1px solid rgba(56, 189, 248, 0.48);
   background: linear-gradient(135deg, rgba(14, 165, 233, 0.28), rgba(37, 99, 235, 0.24));
   color: #7dd3fc;
@@ -8692,21 +8661,19 @@ body.tf-standalone-mode #app {
   border-color: rgba(52, 211, 153, 0.6);
   background: linear-gradient(135deg, rgba(16, 185, 129, 0.34), rgba(5, 150, 105, 0.28));
   color: #6ee7b7;
-  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.28);
+  box-shadow: 0 4px 12px rgba(16, 185, 129, 0.28);
 }
 
-@media (max-width: 400px) {
-  #wfPane-payroll .wf-thp-main-row {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  #wfPane-payroll .wf-thp-right {
-    width: 100%;
-    justify-content: space-between;
-  }
-  #wfPane-payroll .wf-thp-input-wrap {
-    flex: 1 1 auto;
-    width: auto;
-    max-width: none;
-  }
+#wfPane-payroll .wf-thp-status-note {
+  display: block;
+  font-size: 9.5px;
+  color: #94a3b8;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#wfPane-payroll .wf-slip-total-wrap.locked .wf-thp-status-note {
+  color: #6ee7b7;
 }
