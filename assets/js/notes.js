@@ -296,6 +296,22 @@
     return { due: due, fireAt: fireAt };
   }
 
+  function syncNoteFilterUI() {
+    var activePrioFilter = (filter === 'prio-high' || filter === 'prio-mid' || filter === 'prio-low' || filter === 'prio-slow')
+      ? normPrio(filter.replace('prio-', ''))
+      : '';
+    var chips = document.querySelectorAll('#notePriorityBar .priority-chip');
+    chips.forEach(function (btn) {
+      var p = normPrio(btn.dataset.prio);
+      btn.classList.toggle('filter-active', !!activePrioFilter && p === activePrioFilter);
+    });
+    if (el.filter) {
+      [].forEach.call(el.filter.querySelectorAll('.seg-btn'), function (x) {
+        x.classList.toggle('active', !activePrioFilter && x.dataset.f === filter);
+      });
+    }
+  }
+
   function setPriority(prio) {
     currentPriority = normPrio(prio);
     var chips = document.querySelectorAll('.priority-chip');
@@ -529,13 +545,13 @@
   /* ---------------- Render Tree & Kartu Catatan ---------------- */
   function matches(n) {
     var p = normPrio(n.priority);
-    if (filter === 'done') return n.done;
-    if (filter === 'pending') return !n.done;
+    if (filter === 'done') return !!n.done;
+    if (n.done) return false;
+    if (filter === 'pending') return true;
     if (filter === 'prio-high') return p === 'high';
     if (filter === 'prio-mid') return p === 'mid';
     if (filter === 'prio-low' || filter === 'prio-slow') return p === 'low';
     if (filter === 'today') {
-      if (n.done) return false;
       if (n.remindAt) {
         var d = new Date(n.remindAt);
         if (!isNaN(d) && d.toDateString() === new Date().toDateString()) return true;
@@ -630,7 +646,18 @@
       '</div></div>';
   }
 
+  function filterLabelText() {
+    if (filter === 'prio-high') return '🔴 High';
+    if (filter === 'prio-mid') return '🟡 Mid';
+    if (filter === 'prio-low' || filter === 'prio-slow') return '🔵 Low';
+    if (filter === 'pending') return 'Belum Selesai';
+    if (filter === 'done') return '✓ Selesai';
+    if (filter === 'today') return 'Hari Ini';
+    return '';
+  }
+
   function render() {
+    syncNoteFilterUI();
     var list = sortNotesList(S.Notes.all().filter(matches));
     var dueNow = countDue();
     updateBadge(dueNow);
@@ -639,8 +666,15 @@
 
     if (!list.length) {
       if (el.treeToolbar) el.treeToolbar.classList.add('hidden');
-      el.list.innerHTML = '<div class="empty"><b>Belum ada catatan</b>' +
-        'Ketik catatan di atas (otomatis ada checkbox tiap baris), pilih kategori & prioritas, atau tekan <b>Rekam</b> untuk langsung masuk ke Pool.</div>';
+      var fLbl = filterLabelText();
+      var emptyHtml = fLbl
+        ? ('<div class="empty"><b>Tidak ada catatan (' + esc(fLbl) + ')</b>' +
+           (filter === 'done'
+             ? 'Catatan yang sudah dicentang selesai akan tampil di filter Selesai ini.'
+             : 'Belum ada catatan aktif untuk filter <b>' + esc(fLbl) + '</b>.') + '</div>')
+        : ('<div class="empty"><b>Belum ada catatan</b>' +
+           'Ketik catatan di atas (otomatis ada checkbox tiap baris), pilih kategori & prioritas, atau tekan <b>Rekam</b> untuk langsung masuk ke Pool.</div>');
+      el.list.innerHTML = emptyHtml;
       return;
     }
 
@@ -699,7 +733,8 @@
     });
 
     if (el.treeSummary) {
-      el.treeSummary.textContent = bucketKeys.length + ' folder · ' + list.length + ' catatan';
+      var activeFilterTxt = filterLabelText();
+      el.treeSummary.textContent = (activeFilterTxt ? (activeFilterTxt + ' · ') : '') + bucketKeys.length + ' folder · ' + list.length + ' catatan';
     }
 
     el.list.innerHTML = bucketKeys.map(function (catKey) {
@@ -1050,7 +1085,10 @@
       el.text.value = '';
       el.text._prevVal = '';
     }
-    setPriority('mid');
+    var defaultPrio = (filter === 'prio-high' || filter === 'prio-mid' || filter === 'prio-low')
+      ? normPrio(filter.replace('prio-', ''))
+      : 'mid';
+    setPriority(defaultPrio);
     refreshCategoryOptions('', '');
     if (el.remindBox) el.remindBox.classList.add('hidden');
     if (el.remindLabel) el.remindLabel.textContent = 'Ingatkan';
@@ -1731,14 +1769,18 @@
       el.btnCollapseAll.addEventListener('click', function () { collapseAllFolders(); });
     }
 
-    // Prioritas selector binding
+    // Prioritas selector & filter prioritas (High / Mid / Low)
     var prioBar = $('#notePriorityBar');
     if (prioBar) {
       prioBar.addEventListener('click', function (e) {
         var chip = e.target.closest('.priority-chip');
         if (!chip) return;
-        setPriority(chip.dataset.prio);
-        if (normPrio(chip.dataset.prio) === 'high' || normPrio(chip.dataset.prio) === 'mid') {
+        var prio = normPrio(chip.dataset.prio);
+        setPriority(prio);
+        filter = 'prio-' + prio;
+        syncNoteFilterUI();
+        render();
+        if (prio === 'high' || prio === 'mid') {
           requestNoteNotifPermission();
         }
         TG.haptic('select');
@@ -1911,8 +1953,7 @@
         var b = e.target.closest('.seg-btn');
         if (!b) return;
         filter = b.dataset.f;
-        [].forEach.call(this.querySelectorAll('.seg-btn'), function (x) { x.classList.remove('active'); });
-        b.classList.add('active');
+        syncNoteFilterUI();
         render();
         TG.haptic('select');
       });
