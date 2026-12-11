@@ -7894,6 +7894,11 @@ body.tf-standalone-mode #app {
   box-shadow: 0 4px 12px rgba(6, 182, 212, 0.4);
 }
 
+#wfPane-notes .priority-chip.filter-active {
+  outline: 2px solid rgba(255, 255, 255, 0.85);
+  outline-offset: 1px;
+}
+
 #wfPane-notes .note-prio-hint {
   margin: 0 0 10px;
   padding: 7px 10px;
@@ -8025,6 +8030,9 @@ body.tf-standalone-mode #app {
 }
 
 #wfPane-notes #noteFilter.seg {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: 100%;
   background: rgba(15, 23, 42, 0.85);
   border: 1px solid rgba(148, 163, 184, 0.18);
   border-radius: 14px;
@@ -8035,11 +8043,16 @@ body.tf-standalone-mode #app {
 }
 
 #wfPane-notes #noteFilter .seg-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
   color: #94a3b8;
   border-radius: 10px;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 700;
-  padding: 7px 12px;
+  padding: 8px 10px;
   transition: all .16s ease;
 }
 
@@ -8047,22 +8060,6 @@ body.tf-standalone-mode #app {
   background: linear-gradient(135deg, #06b6d4, #2563eb);
   color: #ffffff;
   box-shadow: 0 3px 10px rgba(6, 182, 212, 0.35);
-}
-
-#wfPane-notes #noteFilter .seg-btn[data-f="prio-high"].active {
-  background: linear-gradient(135deg, #f43f5e, #e11d48);
-  box-shadow: 0 3px 10px rgba(244, 63, 94, 0.38);
-}
-
-#wfPane-notes #noteFilter .seg-btn[data-f="prio-mid"].active {
-  background: linear-gradient(135deg, #fbbf24, #f59e0b);
-  color: #1c1000;
-  box-shadow: 0 3px 10px rgba(245, 158, 11, 0.38);
-}
-
-#wfPane-notes #noteFilter .seg-btn[data-f="prio-low"].active {
-  background: linear-gradient(135deg, #0ea5e9, #6366f1);
-  box-shadow: 0 3px 10px rgba(14, 165, 233, 0.38);
 }
 
 #wfPane-notes #noteFilter .seg-btn[data-f="pending"].active {
