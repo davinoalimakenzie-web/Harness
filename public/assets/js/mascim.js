@@ -1286,8 +1286,8 @@
           '<td>' + esc(dev) + '</td>' +
           '<td>' + esc(kel) + '</td>' +
           '<td style="text-align:center;">' + esc(tglMasuk) + '</td>' +
-          '<td style="text-align:right; font-weight:600;">' + esc(biaya) + '</td>' +
-          '<td style="text-align:right; color:#64748b;">' + esc(modal) + '</td>' +
+          '<td style="text-align:right; font-weight:700; color:#1d4ed8;">' + esc(biaya) + '</td>' +
+          '<td style="text-align:right; font-weight:700; color:#dc2626;">' + esc(modal) + '</td>' +
           '<td style="text-align:right; font-weight:700; color:#15803d;">' + esc(jasa) + '</td>' +
           '<td style="text-align:center;">' + esc(tglAmbil) + '</td>' +
           '<td style="text-align:center;">' + esc(garansi) + '</td>' +
@@ -1458,7 +1458,7 @@
         '<div class="mc-wa">' +
           '<input class="mc-inp" id="fWa" inputmode="tel" value="' + esc(d.whatsapp) +
             '" placeholder="WhatsApp * (Wajib)">' +
-          '<button type="button" class="mc-wa-save-btn' + (validWa(d.whatsapp) ? '' : ' mc-none') + '" id="fSaveContactFast" title="Simpan kontak ke HP atau WhatsApp">💾 Save</button>' +
+          '<button type="button" class="mc-wa-save-btn' + (validWa(d.whatsapp) ? (isContactSaved(d.whatsapp) ? ' is-saved' : '') : ' mc-none') + '" id="fSaveContactFast" title="Simpan kontak ke HP atau WhatsApp">' + (validWa(d.whatsapp) && isContactSaved(d.whatsapp) ? '✓ Tersimpan' : '💾 Save') + '</button>' +
         '</div>' +
       '</div></div>';
 
@@ -1645,15 +1645,69 @@
   function validWa(v) { return /^(\+?62|0)\d{8,14}$/.test(String(v || '').replace(/[\s-]/g, '')); }
   function waNum(v) { return String(v).replace(/[\s-]/g, '').replace(/^0/, '62'); }
 
+  var SAVED_CONTACTS_KEY = 'mascim.savedContacts';
+  var _contactSheetBusy = false;
+
+  function normWaKey(wa) {
+    var digits = String(wa || '').replace(/[^\d]/g, '');
+    if (!digits) return '';
+    if (digits.indexOf('0') === 0) return '62' + digits.slice(1);
+    return digits;
+  }
+
+  function readSavedContactsMap() {
+    try {
+      var raw = localStorage.getItem(SAVED_CONTACTS_KEY);
+      var parsed = raw ? JSON.parse(raw) : {};
+      return (parsed && typeof parsed === 'object') ? parsed : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function isContactSaved(wa) {
+    var key = normWaKey(wa);
+    if (!key) return false;
+    if (M.draft && M.draft._contactSavedWa === key) return true;
+    var map = readSavedContactsMap();
+    return !!map[key];
+  }
+
+  function markContactSaved(wa, display) {
+    var key = normWaKey(wa);
+    if (!key) return;
+    if (M.draft) {
+      M.draft._contactSavedWa = key;
+      M.draft._contactSheetHandled = true;
+    }
+    try {
+      var map = readSavedContactsMap();
+      map[key] = { name: String(display || ''), at: Date.now() };
+      localStorage.setItem(SAVED_CONTACTS_KEY, JSON.stringify(map));
+    } catch (e) {}
+    var btnFast = document.getElementById('fSaveContactFast');
+    if (btnFast) {
+      btnFast.classList.add('is-saved');
+      btnFast.textContent = '✓ Tersimpan';
+    }
+  }
+
   /* ------------------------------------------------------------
      Simpan Kontak Pelanggan ke HP atau WhatsApp
-     Bekerja saat penekanan tombol "Save" di samping nomor saat pengisian
-     maupun otomatis setelah simpan servis baru.
+     Menghindari popup/unduhan ganda & langsung menembus aplikasi
+     Kontak perangkat lewat Android Intent, Telegram openLink /api/vcard,
+     atau Web Share .vcf.
   ------------------------------------------------------------ */
   function simpanKontakHPatauWA(nama, wa, ref, dev, isAuto) {
     var rawWa = String(wa || '').replace(/[\s\-\(\)]/g, '');
     if (!validWa(rawWa)) {
-      alertErr('Nomor WhatsApp belum valid (contoh: 081234567890)');
+      if (!isAuto) alertErr('Nomor WhatsApp belum valid (contoh: 081234567890)');
+      return;
+    }
+    if (isAuto && isContactSaved(rawWa)) {
+      return;
+    }
+    if (_contactSheetBusy || document.getElementById('mcActSaveHp')) {
       return;
     }
     var cleanName = String(nama || '').trim() || 'Pelanggan';
@@ -1661,6 +1715,7 @@
     var display = cleanName + (refStr ? ' (#' + refStr + ')' : ' (Servis)');
     var telLocal = rawWa.indexOf('62') === 0 ? '0' + rawWa.slice(2) : (rawWa.indexOf('+62') === 0 ? '0' + rawWa.slice(3) : rawWa);
     var telIntl = waNum(rawWa);
+    var noteTxt = 'Servis Mas Cim' + (refStr ? ' - Nota #' + refStr : '') + (dev ? ' - ' + dev : '');
     var waUrl = 'https://api.whatsapp.com/send?phone=' + encodeURIComponent(telIntl);
 
     var vcard = [
@@ -1668,23 +1723,41 @@
       'VERSION:3.0',
       'FN:' + display,
       'N:' + cleanName + ';;;;',
-      'TEL;TYPE=CELL;TYPE=PREF:' + telLocal,
+      'TEL;TYPE=CELL;TYPE=VOICE;TYPE=PREF:' + telLocal,
       'TEL;TYPE=WORK;TYPE=VOICE:+' + telIntl,
-      'NOTE:Servis Mas Cim' + (refStr ? ' - Nota #' + refStr : '') + (dev ? ' - ' + dev : ''),
+      'NOTE:' + noteTxt,
       'END:VCARD'
     ].join('\r\n');
 
     var fileName = 'kontak-' + (refStr || cleanName.replace(/[^a-zA-Z0-9]/g, '_')) + '.vcf';
     var blob = new Blob([vcard], { type: 'text/vcard;charset=utf-8' });
+    var vcardApiUrl = (window.location && window.location.origin ? window.location.origin : '') +
+      '/api/vcard?name=' + encodeURIComponent(display) +
+      '&phone=' + encodeURIComponent(telLocal) +
+      '&intl=' + encodeURIComponent(telIntl) +
+      '&note=' + encodeURIComponent(noteTxt) +
+      '&fn=' + encodeURIComponent(fileName);
 
-    // Unduh vCard langsung
-    unduhKontak(blob, fileName);
-
-    // Buka sheet opsi simpan kontak ke HP & WhatsApp
-    bukaSheetAksiKontak(display, telLocal, telIntl, blob, fileName, waUrl, isAuto);
+    bukaSheetAksiKontak(display, telLocal, telIntl, noteTxt, blob, fileName, vcardApiUrl, waUrl, isAuto);
   }
 
-  function bukaSheetAksiKontak(display, telLocal, telIntl, blob, fileName, waUrl, isAuto) {
+  function triggerContactUrlDownload(vcardApiUrl, blob, fileName) {
+    try {
+      var a = document.createElement('a');
+      a.href = vcardApiUrl;
+      a.download = fileName;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { if (a.parentNode) a.parentNode.removeChild(a); }, 1000);
+      return true;
+    } catch (e) {
+      unduhKontak(blob, fileName);
+      return false;
+    }
+  }
+
+  function bukaSheetAksiKontak(display, telLocal, telIntl, noteTxt, blob, fileName, vcardApiUrl, waUrl, isAuto) {
     var html = '<div class="mc-save-contact-box">' +
       '<div class="mc-save-contact-header">' +
         '<div class="mc-save-contact-avatar">👤</div>' +
@@ -1699,7 +1772,7 @@
           '<span class="mc-act-icon">📱</span>' +
           '<span class="mc-act-text">' +
             '<b>Simpan ke Kontak HP</b>' +
-            '<small>Buka file kontak (.vcf) &amp; simpan di HP</small>' +
+            '<small>Buka aplikasi Kontak HP langsung</small>' +
           '</span>' +
         '</button>' +
         '<button type="button" class="mc-act-contact-btn wa" id="mcActOpenWa">' +
@@ -1715,7 +1788,9 @@
       '</div>' +
     '</div>';
 
+    _contactSheetBusy = true;
     sheetOrWarn('Simpan Kontak Pelanggan', html, function (body) {
+      _contactSheetBusy = false;
       var q = function (sel) { return $(sel, body); };
       var btnHp = q('#mcActSaveHp');
       var btnWa = q('#mcActOpenWa');
@@ -1723,7 +1798,47 @@
 
       if (btnHp) {
         btnHp.addEventListener('click', function () {
-          var shared = false;
+          markContactSaved(telLocal, display);
+          tutupSheet();
+
+          var ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
+          var isAndroid = /Android/i.test(ua);
+          var isTelegramEnv = !!(w.Telegram && w.Telegram.WebApp && w.Telegram.WebApp.initData && typeof w.Telegram.WebApp.openLink === 'function');
+
+          // 1. Di dalam Telegram Mini App: Telegram WebView memblokir blob download & intent iframe.
+          //    openLink(/api/vcard) langsung membuka Chrome/handler sistem membawa file .vcf asli -> aplikasi Kontak HP!
+          if (isTelegramEnv) {
+            try {
+              w.Telegram.WebApp.openLink(vcardApiUrl);
+              toast('Membuka Kontak HP untuk menyimpan...');
+              if (w.TG && w.TG.haptic) w.TG.haptic('success');
+              return;
+            } catch (eTgOpen) {}
+          }
+
+          // 2. Android Browser: langsung tembus aplikasi Kontak lewat top-level Intent ACTION_INSERT
+          //    disertai S.browser_fallback_url ke /api/vcard jika intent dialihkan.
+          if (isAndroid) {
+            try {
+              var intentUrl = 'intent:#Intent;action=android.intent.action.INSERT;type=vnd.android.cursor.dir/contact;' +
+                'S.name=' + encodeURIComponent(display) + ';' +
+                'S.phone=' + encodeURIComponent(telLocal) + ';' +
+                'i.phone_type=2;' +
+                'S.notes=' + encodeURIComponent(noteTxt) + ';' +
+                'S.browser_fallback_url=' + encodeURIComponent(vcardApiUrl) + ';end;';
+              var aIntent = document.createElement('a');
+              aIntent.href = intentUrl;
+              aIntent.style.display = 'none';
+              document.body.appendChild(aIntent);
+              aIntent.click();
+              setTimeout(function () { if (aIntent.parentNode) aIntent.parentNode.removeChild(aIntent); }, 1000);
+              toast('Membuka aplikasi Kontak HP...');
+              if (w.TG && w.TG.haptic) w.TG.haptic('success');
+              return;
+            } catch (eInt) {}
+          }
+
+          // 3. iOS Safari / Browser lain: Web Share .vcf atau endpoint /api/vcard langsung
           if (navigator.share && navigator.canShare) {
             try {
               var vcfFile = new File([blob], fileName, { type: 'text/vcard' });
@@ -1733,34 +1848,26 @@
                   title: display,
                   text: 'Simpan kontak ' + display
                 }).then(function () {
-                  toast('Kontak berhasil dibagikan');
+                  toast('Kontak berhasil dikirim ke Kontak HP');
                 }).catch(function (err) {
                   if (err && err.name === 'AbortError') return;
-                  unduhKontak(blob, fileName);
+                  triggerContactUrlDownload(vcardApiUrl, blob, fileName);
                 });
-                shared = true;
+                if (w.TG && w.TG.haptic) w.TG.haptic('success');
+                return;
               }
             } catch (eShare) {}
           }
-          if (!shared) {
-            unduhKontak(blob, fileName);
-          }
-          try {
-            var intentUrl = 'intent:#Intent;action=android.intent.action.INSERT;type=vnd.android.cursor.dir/contact;S.name=' +
-              encodeURIComponent(display) + ';S.phone=' + encodeURIComponent(telLocal) + ';end;';
-            var ifr = document.createElement('iframe');
-            ifr.style.display = 'none';
-            ifr.src = intentUrl;
-            document.body.appendChild(ifr);
-            setTimeout(function () { if (ifr.parentNode) ifr.parentNode.removeChild(ifr); }, 2000);
-          } catch (eIntent) {}
-          toast('Kontak disiapkan, pilih aplikasi Kontak di HP untuk menyimpan');
+
+          triggerContactUrlDownload(vcardApiUrl, blob, fileName);
+          toast('Kontak disiapkan, ketuk file untuk simpan ke Kontak HP');
           if (w.TG && w.TG.haptic) w.TG.haptic('success');
         });
       }
 
       if (btnWa) {
         btnWa.addEventListener('click', function () {
+          markContactSaved(telLocal, display);
           tutupSheet();
           try {
             if (w.Telegram && w.Telegram.WebApp && typeof w.Telegram.WebApp.openLink === 'function') {
@@ -1778,6 +1885,7 @@
 
       if (btnClose) {
         btnClose.addEventListener('click', function () {
+          if (M.draft) M.draft._contactSheetHandled = true;
           tutupSheet();
         });
       }
@@ -2212,6 +2320,14 @@
       if (!saveContactFastBtn || !waIn) return;
       var hasValidWa = validWa(waIn.value);
       saveContactFastBtn.classList.toggle('mc-none', !hasValidWa);
+      if (hasValidWa) {
+        var already = isContactSaved(waIn.value);
+        saveContactFastBtn.classList.toggle('is-saved', already);
+        saveContactFastBtn.textContent = already ? '✓ Tersimpan' : '💾 Save';
+      } else {
+        saveContactFastBtn.classList.remove('is-saved');
+        saveContactFastBtn.textContent = '💾 Save';
+      }
     }
     if (waIn) {
       waIn.addEventListener('input', function () {
@@ -2752,6 +2868,9 @@
       req = api('POST', '/api/mascim/services', payload);
     }
 
+    var prevContactHandled = !!(d && d._contactSheetHandled);
+    var prevSavedWa = d ? d._contactSavedWa : '';
+
     req.then(function (r) {
       M.lock = false;
       M.draft = null;
@@ -2759,13 +2878,14 @@
       M.editing = null;
       var svc = r.service;
 
-      // Simpan nomor pelanggan ke kontak perangkat dalam format
-      // "(nomor nota - nama pelanggan)". Aplikasi web tidak boleh menulis
-      // langsung ke buku kontak HP, jadi yang dibuat adalah file vCard
-      // (.vcf) — Android/iOS akan menawarinya saat mengimpor. Kalau perangkat
-      // mendukung berbagi, file-nya dibagikan agar bisa langsung simpan.
+      // Simpan nomor pelanggan ke kontak perangkat HANYA jika belum pernah disimpan
+      // via tombol Save saat pengisian input (mencegah popup & unduhan muncul 2 kali).
       if (!wasEdit) {
-        simpanKontak(svc);
+        var svcWaKey = normWaKey(svc && svc.whatsapp);
+        var alreadySaved = (svcWaKey && (prevSavedWa === svcWaKey || isContactSaved(svcWaKey))) || prevContactHandled;
+        if (!alreadySaved) {
+          simpanKontak(svc);
+        }
         // Backup otomatis ke HP setiap 10 nota baru.
         autoEksporSetiap10();
       }
@@ -2791,17 +2911,11 @@
 
   /* ------------------------------------------------------------
      Simpan pelanggan ke kontak perangkat.
-
-     Nama kontak memakai format "(nomor nota - nama pelanggan)" supaya
-     mudah dikenali di daftar kontak. Nomor HP disimpan sebagai nomor
-     telepon. Berkas .vcf dibuat lalu diunduh; perangkat yang mendukung
-     berbagi (Web Share) akan membuka dialog berbagi supaya pengguna bisa
-     langsung menekan "Simpan ke Kontak".
   ------------------------------------------------------------ */
   function simpanKontak(svc) {
     if (!svc) return;
     var wa = String(svc.whatsapp || '').trim();
-    if (!validWa(wa)) return;
+    if (!validWa(wa) || isContactSaved(wa)) return;
     var nama = String(svc.customerName || '').trim() || 'Pelanggan';
     var ref = svc.noteNumber || svc.internalRef || 'nota';
     var dev = svc.device || '';

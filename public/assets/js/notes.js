@@ -304,6 +304,11 @@
     });
     if (el.prioHint) {
       el.prioHint.textContent = PRIO_HINTS[currentPriority] || PRIO_HINTS.mid;
+      el.prioHint.setAttribute('data-prio', currentPriority);
+    }
+    var composeCard = document.querySelector('#wfPane-notes .compose.card');
+    if (composeCard) {
+      composeCard.setAttribute('data-active-prio', currentPriority);
     }
   }
 
@@ -1095,29 +1100,57 @@
   var _noteAlarmLoopTimer = null;
   var _noteAlarmActive = false;
   var _noteAlarmUnlockHandler = null;
+  var _activeHighNotif = null;
+  var _bgHighLastNotifyAt = 0;
+  var _memSnoozeMap = {};
+
+  function closeHighNotif() {
+    try {
+      if (_activeHighNotif && typeof _activeHighNotif.close === 'function') {
+        _activeHighNotif.close();
+      }
+    } catch (eNotifClose) {}
+    _activeHighNotif = null;
+  }
 
   function readNoteSnoozeMap() {
+    var out = {};
     try {
       var raw = localStorage.getItem(NOTE_SNOOZE_KEY);
       var parsed = raw ? JSON.parse(raw) : {};
-      return (parsed && typeof parsed === 'object') ? parsed : {};
-    } catch (e) {
-      return {};
-    }
+      if (parsed && typeof parsed === 'object') {
+        Object.keys(parsed).forEach(function (k) { out[k] = parsed[k]; });
+      }
+    } catch (e) {}
+    Object.keys(_memSnoozeMap).forEach(function (k) {
+      if (out[k] == null) out[k] = _memSnoozeMap[k];
+    });
+    return out;
   }
 
   function writeNoteSnoozeMap(map) {
+    _memSnoozeMap = Object.assign({}, map || {});
     try {
       localStorage.setItem(NOTE_SNOOZE_KEY, JSON.stringify(map || {}));
     } catch (e) {}
   }
 
+  function parseSnoozeUntil(entry) {
+    if (!entry) return 0;
+    if (typeof entry === 'number') return entry + HIGH_REPEAT_MS;
+    if (typeof entry === 'object' && typeof entry.until === 'number') return entry.until;
+    if (typeof entry === 'object' && typeof entry.at === 'number') return entry.at + HIGH_REPEAT_MS;
+    return 0;
+  }
+
   function snoozeNoteAlarm(ids) {
     var map = readNoteSnoozeMap();
     var now = Date.now();
+    var until = now + HIGH_REPEAT_MS; // Tunda tepat 1 jam (3.600.000 ms)
     (ids || []).forEach(function (id) {
-      if (id) map[id] = now;
+      if (id) map[id] = { at: now, until: until };
     });
+    _bgHighLastNotifyAt = now;
     writeNoteSnoozeMap(map);
   }
 
@@ -1249,6 +1282,7 @@
 
   function closeNoteAlarmModal() {
     stopNoteAlarmSound();
+    closeHighNotif();
     if (_noteAlarmModal && _noteAlarmModal.parentNode) {
       _noteAlarmModal.parentNode.removeChild(_noteAlarmModal);
     }
@@ -1278,9 +1312,13 @@
         var d = relDue(n);
         if (!d || d.fireAt > now) return;
       }
-      // Tanpa jam manual: High langsung aktif otomatis; bila ditunda, ulang tiap 1 jam
-      var snzTs = snoozeMap[n.id];
-      if (snzTs && (nowMs - snzTs) < HIGH_REPEAT_MS) return;
+      // Bila ditunda, tahan penuh selama 1 jam (HIGH_REPEAT_MS = 3.600.000 ms)
+      var snzUntil = parseSnoozeUntil(snoozeMap[n.id]);
+      if (snzUntil && nowMs < snzUntil) return;
+      if (snzUntil && nowMs >= snzUntil) {
+        delete snoozeMap[n.id];
+        dirtySnooze = true;
+      }
       hits.push(n);
     });
 
@@ -1525,33 +1563,66 @@
       return;
     }
 
-    try {
-      if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-        var first = hits[0];
-        var previewBody = hits.length === 1
-          ? (normalizeChecklistText(first.text) || (first.audioId ? 'Voice note tersimpan' : 'Catatan prioritas High'))
-          : (hits.length + ' catatan prioritas High aktif.');
-        var notif = new Notification('🔴 Alarm Noted High (' + hits.length + ')', {
-          body: previewBody + '\nUlang tiap 1 jam sampai dicentang.',
-          icon: 'assets/icons/icon-192.png',
-          tag: 'notes-alarm-' + first.id,
-          renotify: true,
-          requireInteraction: true
-        });
-        notif.onclick = function () {
-          try { window.focus(); } catch (eFoc) {}
-          if (w.App && w.App.go) w.App.go('workflow');
-          if (w.WorkflowUI && w.WorkflowUI.setTab) w.WorkflowUI.setTab('noted');
-          showNoteAlarmPopup(hits);
-          notif.close();
-        };
-      }
-    } catch (eNotif) {}
-
     if (typeof document === 'undefined' || !document.hidden) {
+      try {
+        if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+          var first = hits[0];
+          var previewBody = hits.length === 1
+            ? (normalizeChecklistText(first.text) || (first.audioId ? 'Voice note tersimpan' : 'Catatan prioritas High'))
+            : (hits.length + ' catatan prioritas High aktif.');
+          closeHighNotif();
+          var notif = new Notification('🔴 Alarm Noted High (' + hits.length + ')', {
+            body: previewBody + '\nUlang tiap 1 jam sampai dicentang.',
+            icon: 'assets/icons/icon-192.png',
+            tag: 'notes-alarm-' + first.id,
+            renotify: true,
+            requireInteraction: true
+          });
+          _activeHighNotif = notif;
+          notif.onclick = function () {
+            try { window.focus(); } catch (eFoc) {}
+            if (w.App && w.App.go) w.App.go('workflow');
+            if (w.WorkflowUI && w.WorkflowUI.setTab) w.WorkflowUI.setTab('noted');
+            showNoteAlarmPopup(hits);
+            try { notif.close(); } catch (eCl) {}
+            if (_activeHighNotif === notif) _activeHighNotif = null;
+          };
+        }
+      } catch (eNotif) {}
+      _bgHighLastNotifyAt = Date.now();
       showNoteAlarmPopup(hits);
     } else {
-      playNoteAlarmBurst();
+      // Saat tab tersembunyi, batasi ping notifikasi latar agar tidak berulang tiap 15 detik
+      var nowHiddenMs = Date.now();
+      if ((nowHiddenMs - _bgHighLastNotifyAt) >= HIGH_REPEAT_MS) {
+        _bgHighLastNotifyAt = nowHiddenMs;
+        try {
+          if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+            var firstBg = hits[0];
+            var previewBg = hits.length === 1
+              ? (normalizeChecklistText(firstBg.text) || (firstBg.audioId ? 'Voice note tersimpan' : 'Catatan prioritas High'))
+              : (hits.length + ' catatan prioritas High aktif.');
+            closeHighNotif();
+            var notifBg = new Notification('🔴 Alarm Noted High (' + hits.length + ')', {
+              body: previewBg + '\nUlang tiap 1 jam sampai dicentang.',
+              icon: 'assets/icons/icon-192.png',
+              tag: 'notes-alarm-' + firstBg.id,
+              renotify: true,
+              requireInteraction: true
+            });
+            _activeHighNotif = notifBg;
+            notifBg.onclick = function () {
+              try { window.focus(); } catch (eFoc) {}
+              if (w.App && w.App.go) w.App.go('workflow');
+              if (w.WorkflowUI && w.WorkflowUI.setTab) w.WorkflowUI.setTab('noted');
+              showNoteAlarmPopup(hits);
+              try { notifBg.close(); } catch (eCl) {}
+              if (_activeHighNotif === notifBg) _activeHighNotif = null;
+            };
+          }
+        } catch (eNotifBg) {}
+        playNoteAlarmBurst();
+      }
     }
     render();
   }
