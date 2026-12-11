@@ -8,7 +8,7 @@
      Mini App membacanya tiap dibuka untuk tahu ke mana menarik data. -->
 <title>Cashflow Alima</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<link rel="stylesheet" href="assets/css/style.css?v=20261211d">
+<link rel="stylesheet" href="assets/css/style.css?v=20261211e">
 </head>
 <body>
 
@@ -501,71 +501,98 @@
         </div>
       </div>
     </div>
-    <!-- PANE payroll: Kartu Slip Kompensasi & Gaji Bersih -->
+    <!-- PANE PAYROLL: RINGKASAN KOMPENSASI & GAJI BERSIH -->
     <div id="wfPane-payroll" class="wf-pane">
-      <!-- Kartu Slip Kompensasi & Gaji Bersih -->
-      <div class="card wf-slip-card">
-        <div class="wf-slip-head">
-          <div>
-            <h3 class="wf-slip-title">💰 Rincian Kompensasi (Payroll)</h3>
-            <span class="wf-slip-subtitle">Skema Intika Gadget Kudus (Per September 2026)</span>
+      <!-- Zona 1: Hero Ringkasan Kompensasi -->
+      <div class="wf-pr-hero">
+        <div class="wf-pr-hero-top">
+          <div class="wf-pr-hero-id">
+            <h3 class="wf-pr-title">Slip Kompensasi</h3>
+            <span class="wf-pr-sub">Intika Gadget Kudus · Skema Sep 2026</span>
           </div>
-          <span class="wf-slip-period" id="wfSlipPeriodBadge"></span>
+          <span class="wf-pr-period" id="wfSlipPeriodBadge"></span>
         </div>
 
-        <div class="wf-slip-body">
-          <!-- Gaji Pokok Harian -->
-          <div class="wf-slip-line wf-income-row">
-            <div class="wf-slip-line-left">
-              <b>Gaji Harian</b>
-              <span class="wf-slip-note" id="wfSlipHarianSub">0 hari x Rp 135.000</span>
+        <div class="wf-pr-kpi-strip">
+          <div class="wf-pr-kpi wf-pr-kpi-in">
+            <span class="wf-pr-kpi-lbl">Total Penghasilan</span>
+            <strong class="wf-pr-kpi-val" id="wfSlipTotalIncome">Rp 0</strong>
+          </div>
+          <div class="wf-pr-kpi wf-pr-kpi-out">
+            <span class="wf-pr-kpi-lbl">Total Potongan</span>
+            <strong class="wf-pr-kpi-val" id="wfSlipTotalDeduct">- Rp 0</strong>
+          </div>
+        </div>
+      </div>
+
+      <!-- Zona 2: Rincian Penghasilan -->
+      <div class="wf-pr-section wf-pr-income-sec">
+        <div class="wf-pr-sec-head">
+          <span class="wf-pr-sec-title wf-pr-sec-in">Penghasilan</span>
+          <span class="wf-pr-sec-meta" id="wfSlipIncomeHadirTag">0 hari kerja</span>
+        </div>
+
+        <div class="wf-pr-rows">
+          <!-- Gaji Harian -->
+          <div class="wf-pr-row wf-income-row">
+            <div class="wf-pr-row-info">
+              <strong class="wf-pr-row-name">Gaji Harian</strong>
+              <span class="wf-pr-row-note" id="wfSlipHarianSub">0 hari x Rp 135.000</span>
             </div>
-            <div class="wf-slip-val text-success" id="wfSlipGajiHarian">Rp 0</div>
+            <div class="wf-pr-row-val" id="wfSlipGajiHarian">Rp 0</div>
           </div>
 
-          <!-- Bonus Maps (sejajar & compact: Maps | Before | After | Hasil) -->
-          <div class="wf-slip-line wf-income-row wf-maps-line">
-            <b class="wf-maps-title">Maps</b>
-            <div class="wf-maps-3col">
-              <div class="wf-maps-col">
-                <span class="wf-maps-lbl">Before</span>
-                <input type="number" id="wfInMapsBefore" min="0" placeholder="1160" readonly disabled tabindex="-1" class="wf-mini-input wf-maps-inp wf-maps-inp-frozen" title="Otomatis dari After bulan sebelumnya (beku)" aria-label="Before Maps otomatis dari After bulan sebelumnya">
+          <!-- Bonus Maps -->
+          <div class="wf-pr-row wf-pr-row-block wf-income-row">
+            <div class="wf-pr-row-top">
+              <div class="wf-pr-row-info">
+                <strong class="wf-pr-row-name">Bonus Maps</strong>
+                <span class="wf-pr-row-note">Selisih After − Before × Rp 1.000</span>
               </div>
-              <div class="wf-maps-col">
-                <span class="wf-maps-lbl">After</span>
-                <input type="number" id="wfInMapsAfter" min="0" placeholder="0" class="wf-mini-input wf-maps-inp" title="Maps update terakhir bulan ini">
-              </div>
-              <div class="wf-maps-col wf-maps-res-col">
-                <span class="wf-maps-lbl">Hasil</span>
-                <input type="text" id="wfSlipBonusMaps" readonly value="Rp 0" class="wf-mini-input wf-maps-res-inp" title="Hasil (After - Before) x Rp 1.000" aria-label="Nominal Hasil Maps">
-              </div>
+              <div class="wf-pr-row-val" id="wfSlipBonusMaps">Rp 0</div>
+            </div>
+            <div class="wf-pr-maps-grid">
+              <label class="wf-pr-field">
+                <span class="wf-pr-field-lbl">Before</span>
+                <input type="number" id="wfInMapsBefore" min="0" placeholder="1160" readonly disabled tabindex="-1" class="wf-pr-input wf-maps-inp wf-maps-inp-frozen" title="Otomatis dari After bulan sebelumnya (beku)" aria-label="Before Maps otomatis dari After bulan sebelumnya">
+              </label>
+              <label class="wf-pr-field">
+                <span class="wf-pr-field-lbl">After</span>
+                <input type="number" id="wfInMapsAfter" min="0" placeholder="0" class="wf-pr-input wf-maps-inp" title="Maps update terakhir bulan ini">
+              </label>
             </div>
           </div>
 
-          <!-- Bonus Unit / Selesai Diambil (Ganti tulisan jadi Unit dan jadikan 1 baris) -->
-          <div class="wf-slip-line wf-income-row">
-            <div class="wf-slip-line-left wf-slip-line-1line">
-              <b>Unit</b>
-              <div class="wf-inline-input-wrap">
-                <input type="number" id="wfInBonusUnitCount" min="0" placeholder="0" class="wf-mini-input" style="width: 55px;" title="Jumlah Unit Selesai">
-                <span class="muted xs">unit</span>
+          <!-- Bonus Unit -->
+          <div class="wf-pr-row wf-income-row">
+            <div class="wf-pr-row-info">
+              <div class="wf-pr-inline-title">
+                <strong class="wf-pr-row-name">Bonus Unit</strong>
+                <div class="wf-pr-compact-inp">
+                  <input type="number" id="wfInBonusUnitCount" min="0" placeholder="0" class="wf-pr-input wf-pr-input-sm" title="Jumlah Unit Selesai" aria-label="Jumlah unit selesai">
+                  <span class="wf-pr-unit-lbl">unit</span>
+                </div>
               </div>
+              <span class="wf-pr-row-note" id="wfSlipBonusUnitSub">≥ 350 unit → Rp 2.000/unit · &lt; 350 → Rp 1.000/unit</span>
             </div>
-            <div class="wf-slip-val text-success" id="wfSlipBonusUnit">Rp 0</div>
+            <div class="wf-pr-row-val" id="wfSlipBonusUnit">Rp 0</div>
           </div>
 
-          <!-- Tunjangan Kedisiplinan (Ganti tulisan jadi Kedisiplinan) -->
-          <div class="wf-slip-line wf-income-row" id="wfSlipDisiplinRow">
-            <div class="wf-slip-line-left">
-              <b>Kedisiplinan</b>
-              <div class="wf-slip-note" id="wfSlipDisiplinSub"><span class="text-danger">Belum memenuhi syarat (&lt; 27 hari)</span></div>
-              <!-- Accordion toggle -->
-              <button type="button" class="wf-accordion-toggle" id="wfBtnDisiplinAccordion" aria-expanded="false" aria-controls="wfDisiplinOptions" style="margin-top: 6px;">
-                <span>&triangleright; Tunjukkan Opsi Tunjangan</span>
+          <!-- Tunjangan Kedisiplinan -->
+          <div class="wf-pr-row wf-pr-row-block wf-income-row" id="wfSlipDisiplinRow">
+            <div class="wf-pr-row-top">
+              <div class="wf-pr-row-info">
+                <strong class="wf-pr-row-name">Kedisiplinan</strong>
+                <span class="wf-pr-row-note" id="wfSlipDisiplinSub"><span class="text-danger">Belum memenuhi syarat (&lt; 27 hari)</span></span>
+              </div>
+              <div class="wf-pr-row-val" id="wfSlipDisiplinVal">Rp 0</div>
+            </div>
+            <div class="wf-pr-accordion">
+              <button type="button" class="wf-accordion-toggle" id="wfBtnDisiplinAccordion" aria-expanded="false" aria-controls="wfDisiplinOptions">
+                <span>▸ Tunjukkan Opsi Tunjangan</span>
               </button>
-              <!-- Accordion content (hidden by default) -->
-              <div class="wf-accordion-content" id="wfDisiplinOptions" style="display: none; margin-top: 8px;">
-                <div class="wf-tier-btns" style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;">
+              <div class="wf-accordion-content" id="wfDisiplinOptions" style="display: none;">
+                <div class="wf-tier-btns">
                   <button type="button" class="wf-tier-btn" data-tier="full_clean" title="Full tanpa terlambat - syarat: 0 keterlambatan">
                     <span class="wf-tier-name">Full tanpa terlambat</span>
                     <span class="wf-tier-rate">Rp 15.000/hr</span>
@@ -588,79 +615,91 @@
                 </div>
               </div>
             </div>
-            <div class="wf-slip-val text-success" id="wfSlipDisiplinVal">Rp 0</div>
-          </div>
-
-          <div class="wf-slip-divider"></div>
-
-          <!-- Pengurangan: Denda Keterlambatan -->
-          <div class="wf-slip-line wf-expense-row">
-            <div class="wf-slip-line-left">
-              <b class="text-danger">Denda Keterlambatan</b>
-              <span class="wf-slip-note" id="wfSlipDendaSub">0 hari terlambat x Rp 15.000</span>
-            </div>
-            <div class="wf-slip-val text-danger" id="wfSlipDendaTerlambat">- Rp 0</div>
-          </div>
-
-          <!-- Pengurangan: Potongan Jam Kehadiran -->
-          <div class="wf-slip-line wf-expense-row">
-            <div class="wf-slip-line-left">
-              <b class="text-danger">Potongan Jam Kehadiran</b>
-              <span class="wf-slip-note" id="wfSlipPotonganJamSub">0 jam (Rp 14.000/jam)</span>
-            </div>
-            <div class="wf-slip-val text-danger" id="wfSlipPotonganJam">- Rp 0</div>
-          </div>
-
-          <!-- Pengurangan Manual: Bon -->
-          <div class="wf-slip-line wf-expense-row">
-            <div class="wf-slip-line-left">
-              <b class="text-danger">Bon</b>
-              <div class="wf-inline-input-wrap">
-                <span class="muted xs">Rp</span>
-                <input type="number" id="wfInBon" min="0" step="1000" placeholder="0" class="wf-mini-input wide">
-              </div>
-            </div>
-            <div class="wf-slip-val text-danger" id="wfSlipBon">- Rp 0</div>
-          </div>
-
-          <!-- Pengurangan Manual: Angsuran -->
-          <div class="wf-slip-line wf-expense-row">
-            <div class="wf-slip-line-left">
-              <b class="text-danger">Angsuran</b>
-              <div class="wf-inline-input-wrap">
-                <span class="muted xs">Rp</span>
-                <input type="number" id="wfInAngsuran" min="0" step="1000" placeholder="0" class="wf-mini-input wide">
-              </div>
-            </div>
-            <div class="wf-slip-val text-danger" id="wfSlipAngsuran">- Rp 0</div>
-          </div>
-
-          <!-- TOTAL GAJI BERSIH -->
-          <div class="wf-slip-total-wrap" id="wfSlipTotalWrap">
-            <div class="wf-thp-main-row">
-              <div class="wf-slip-total-lbl">THP</div>
-              <div class="wf-thp-right">
-                <div class="wf-thp-input-wrap" id="wfThpInputWrap">
-                  <span class="wf-thp-rp">Rp</span>
-                  <input type="text" inputmode="text" id="wfInThp" class="wf-thp-input" value="0" aria-label="Nominal THP" title="Edit nominal THP sebelum dikunci">
-                </div>
-                <button type="button" class="wf-thp-lock-btn" id="wfBtnLockThp" aria-label="Kunci THP ke Cashflow Alima dan Dana Bank 10%" title="Kunci THP &amp; masukkan ke Cashflow Alima (Gaji Intika) + Kas Wajib 10%">
-                  <svg class="wf-lock-svg unlocked" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-                    <path d="M7 11V7a5 5 0 0 1 9.9-1"></path>
-                  </svg>
-                  <svg class="wf-lock-svg locked" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-                    <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-                  </svg>
-                </button>
-              </div>
-            </div>
-            <span class="wf-thp-status-note" id="wfThpStatusNote">Otomatis · bisa diedit sebelum dikunci</span>
           </div>
         </div>
       </div>
 
+      <!-- Zona 3: Rincian Potongan -->
+      <div class="wf-pr-section wf-pr-deduct-sec">
+        <div class="wf-pr-sec-head">
+          <span class="wf-pr-sec-title wf-pr-sec-out">Potongan</span>
+          <span class="wf-pr-sec-meta">Otomatis &amp; Manual</span>
+        </div>
+
+        <div class="wf-pr-rows">
+          <!-- Denda Keterlambatan -->
+          <div class="wf-pr-row wf-expense-row">
+            <div class="wf-pr-row-info">
+              <strong class="wf-pr-row-name">Denda Keterlambatan</strong>
+              <span class="wf-pr-row-note" id="wfSlipDendaSub">0 hari terlambat x Rp 15.000</span>
+            </div>
+            <div class="wf-pr-row-val" id="wfSlipDendaTerlambat">- Rp 0</div>
+          </div>
+
+          <!-- Potongan Jam Kehadiran -->
+          <div class="wf-pr-row wf-expense-row">
+            <div class="wf-pr-row-info">
+              <strong class="wf-pr-row-name">Potongan Jam Kehadiran</strong>
+              <span class="wf-pr-row-note" id="wfSlipPotonganJamSub">0 jam (Rp 14.000/jam)</span>
+            </div>
+            <div class="wf-pr-row-val" id="wfSlipPotonganJam">- Rp 0</div>
+          </div>
+
+          <!-- Potongan Manual: Bon -->
+          <div class="wf-pr-row wf-expense-row">
+            <div class="wf-pr-row-info">
+              <div class="wf-pr-inline-title">
+                <strong class="wf-pr-row-name">Bon</strong>
+                <div class="wf-pr-compact-inp wf-pr-compact-rp">
+                  <span class="wf-pr-rp-prefix">Rp</span>
+                  <input type="number" id="wfInBon" min="0" step="1000" placeholder="0" class="wf-pr-input wf-pr-input-md" aria-label="Nominal Bon">
+                </div>
+              </div>
+            </div>
+            <div class="wf-pr-row-val" id="wfSlipBon">- Rp 0</div>
+          </div>
+
+          <!-- Potongan Manual: Angsuran -->
+          <div class="wf-pr-row wf-expense-row">
+            <div class="wf-pr-row-info">
+              <div class="wf-pr-inline-title">
+                <strong class="wf-pr-row-name">Angsuran</strong>
+                <div class="wf-pr-compact-inp wf-pr-compact-rp">
+                  <span class="wf-pr-rp-prefix">Rp</span>
+                  <input type="number" id="wfInAngsuran" min="0" step="1000" placeholder="0" class="wf-pr-input wf-pr-input-md" aria-label="Nominal Angsuran">
+                </div>
+              </div>
+            </div>
+            <div class="wf-pr-row-val" id="wfSlipAngsuran">- Rp 0</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Zona 4: Take Home Pay & Kunci Vault -->
+      <div class="wf-slip-total-wrap" id="wfSlipTotalWrap">
+        <div class="wf-thp-main-row">
+          <div class="wf-thp-lbl-col">
+            <div class="wf-slip-total-lbl">Take Home Pay</div>
+            <span class="wf-thp-status-note" id="wfThpStatusNote">Otomatis · bisa diedit sebelum dikunci</span>
+          </div>
+          <div class="wf-thp-right">
+            <div class="wf-thp-input-wrap" id="wfThpInputWrap">
+              <span class="wf-thp-rp">Rp</span>
+              <input type="text" inputmode="text" id="wfInThp" class="wf-thp-input" value="0" aria-label="Nominal THP" title="Edit nominal THP sebelum dikunci">
+            </div>
+            <button type="button" class="wf-thp-lock-btn" id="wfBtnLockThp" aria-label="Kunci THP ke Cashflow Alima dan Dana Bank 10%" title="Kunci THP &amp; masukkan ke Cashflow Alima (Gaji Intika) + Kas Wajib 10%">
+              <svg class="wf-lock-svg unlocked" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                <path d="M7 11V7a5 5 0 0 1 9.9-1"></path>
+              </svg>
+              <svg class="wf-lock-svg locked" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <!-- PANE 2: CATATAN & PENGINGAT (DENGAN SKALA PRIORITAS) -->
@@ -799,14 +838,6 @@
         <button class="seg-btn active" data-f="all">Semua</button>
         <button class="seg-btn" data-f="pending">Belum</button>
         <button class="seg-btn" data-f="done">Selesai</button>
-      </div>
-
-      <div class="note-tree-toolbar" id="noteTreeToolbar">
-        <span class="note-tree-summary" id="noteTreeSummary">Folder Catatan</span>
-        <div class="note-tree-btns">
-          <button type="button" class="note-tree-act" id="btnNoteExpandAll">Buka Semua</button>
-          <button type="button" class="note-tree-act" id="btnNoteCollapseAll">Lipat Semua</button>
-        </div>
       </div>
 
       <div id="noteList" class="list"></div>
@@ -1435,8 +1466,8 @@
 <script src="assets/js/nava-bank.js?v=20261117a"></script>
 <script src="assets/js/scan.js?v=20261014l"></script>
 <script src="assets/js/voice.js?v=20261126a"></script>
-<script src="assets/js/notes.js?v=20261211d"></script>
-<script src="assets/js/workflow.js?v=20261211c"></script>
+<script src="assets/js/notes.js?v=20261211e"></script>
+<script src="assets/js/workflow.js?v=20261211e"></script>
 <script src="assets/js/transactions.js?v=20261117c"></script>
 <script src="assets/js/ronce.js?v=20261117e"></script>
 <script src="assets/js/ronce-sync.js?v=20261019c"></script>
