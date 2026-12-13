@@ -2008,28 +2008,264 @@ body.mc-open{ overflow:hidden; }
 .mc-none{ display:none; }
 .mc-nav{ display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; margin:4px 0 10px; }
 .mc-nav2{ display:grid; grid-template-columns:1fr 1fr; gap:6px; }
-.mc-nav button{
+.mc-nav:not(.mc-kr-belt) button{
   background:var(--mc-card); border:1px solid var(--mc-line); border-radius:12px;
   padding:10px 4px; text-align:center; color:var(--mc-txt); cursor:pointer;
   display:flex; flex-direction:column; justify-content:center; align-items:center;
   min-height:56px;
 }
-.mc-nav button:active{ transform:scale(.98); }
-.mc-nav button b{ display:block; font-size:13px; font-weight:700; line-height:1.2; }
-.mc-nav button span{ font-size:10px; color:var(--mc-txt2); margin-top:3px; line-height:1.2; }
-.mc-nav button.mc-nav-input{
+.mc-nav button:active{ transform:scale(.97); }
+.mc-nav:not(.mc-kr-belt) button b{ display:block; font-size:13px; font-weight:700; line-height:1.2; }
+.mc-nav:not(.mc-kr-belt) button span{ font-size:10px; color:var(--mc-txt2); margin-top:3px; line-height:1.2; }
+.mc-nav:not(.mc-kr-belt) button.mc-nav-input{
   background:linear-gradient(135deg, #22c55e 0%, #16a34a 55%, #0e8f4b 100%) !important;
   color:#04140b !important;
   border:1px solid rgba(34,197,94,.4) !important;
   box-shadow:0 4px 14px rgba(31,191,107,.28), inset 0 1px 0 rgba(255,255,255,.35);
 }
-.mc-nav button.mc-nav-input b{
+.mc-nav:not(.mc-kr-belt) button.mc-nav-input b{
   color:#04140b !important;
   font-size:13.5px;
 }
-.mc-nav button.mc-nav-input span{
+.mc-nav:not(.mc-kr-belt) button.mc-nav-input span{
   color:rgba(4,20,11,.85) !important;
   font-weight:600;
+}
+
+/* ---- Sabuk Kamen Rider Black (Buku Besar · Input · Cashflow) ---- */
+.mc-nav.mc-kr-belt{
+  display:grid;
+  grid-template-columns:minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items:center;
+  gap:0;
+  width:100%;
+  max-width:100%;
+  margin:10px 0 12px;
+  padding:7px 0 2px;
+  position:relative;
+  box-sizing:border-box;
+}
+.mc-kr-wing{
+  position:relative;
+  z-index:1;
+  height:56px;
+  min-width:0;
+  padding:5px;
+  border-radius:10px;
+  border:1px solid rgba(255,255,255,.48);
+  background:linear-gradient(180deg, #f8fafc 0%, #cbd5e1 44%, #94a3b8 84%, #64748b 100%);
+  box-shadow:0 5px 14px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.82), inset 0 -2px 3px rgba(15,23,42,.35);
+  cursor:pointer;
+  display:flex;
+  align-items:stretch;
+  justify-content:stretch;
+  box-sizing:border-box;
+  transition:transform .14s cubic-bezier(.16,1,.3,1), filter .14s ease;
+}
+.mc-kr-wing.mc-kr-left{
+  margin-right:-14px;
+  padding-right:17px;
+  border-top-right-radius:0;
+  border-bottom-right-radius:0;
+}
+.mc-kr-wing.mc-kr-right{
+  margin-left:-14px;
+  padding-left:17px;
+  border-top-left-radius:0;
+  border-bottom-left-radius:0;
+}
+.mc-kr-buckle-in{
+  display:flex;
+  flex-direction:column;
+  justify-content:center;
+  align-items:center;
+  width:100%;
+  min-width:0;
+  padding:2px 6px;
+  border-radius:6px;
+  background:linear-gradient(180deg, #1e293b 0%, #0f172a 100%);
+  border:1.5px solid rgba(148,163,184,.55);
+  box-shadow:inset 0 2px 5px rgba(0,0,0,.7), 0 1px 0 rgba(255,255,255,.6);
+  text-align:center;
+}
+.mc-kr-buckle-in b{
+  display:block;
+  font-size:12px;
+  font-weight:800;
+  color:#f8fafc;
+  line-height:1.15;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  max-width:100%;
+}
+.mc-kr-buckle-in span{
+  display:block;
+  margin-top:2px;
+  font-size:9px;
+  font-weight:600;
+  color:#94a3b8;
+  line-height:1.1;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  max-width:100%;
+}
+.mc-kr-driver{
+  position:relative;
+  z-index:3;
+  width:clamp(114px, 33vw, 138px);
+  height:82px;
+  border-radius:42px / 35px;
+  background:linear-gradient(180deg, #f8fafc 0%, #e2e8f0 28%, #94a3b8 76%, #64748b 100%);
+  border:1.5px solid rgba(255,255,255,.72);
+  box-shadow:0 8px 22px rgba(0,0,0,.62), inset 0 2px 2px rgba(255,255,255,.88), inset 0 -4px 8px rgba(15,23,42,.45);
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  flex-shrink:0;
+  box-sizing:border-box;
+}
+.mc-kr-top-red{
+  position:absolute;
+  top:-4px;
+  left:13px;
+  width:18px;
+  height:7px;
+  border-radius:3px 3px 1px 1px;
+  background:linear-gradient(180deg, #ef4444, #b91c1c);
+  border:1px solid #0f172a;
+  transform:rotate(-24deg);
+  pointer-events:none;
+}
+.mc-kr-top-tabs{
+  position:absolute;
+  top:-5px;
+  left:50%;
+  transform:translateX(-50%);
+  display:flex;
+  align-items:flex-end;
+  gap:2px;
+  pointer-events:none;
+}
+.mc-kr-top-tabs i{ display:block; height:5px; border-radius:2px 2px 0 0; border:1px solid #0f172a; }
+.mc-kr-top-tabs i.k{ width:11px; background:#1e293b; }
+.mc-kr-top-tabs i.w{ width:13px; height:6px; background:#f8fafc; }
+.mc-kr-top-tabs i.r{ width:9px; background:#ef4444; }
+.mc-kr-top-tabs i.y{ width:8px; background:#facc15; }
+.mc-kr-side-l{
+  position:absolute;
+  left:7px;
+  top:50%;
+  transform:translateY(-50%);
+  width:14px;
+  height:36px;
+  border-radius:4px;
+  background:repeating-linear-gradient(180deg, #1e293b 0 2px, #090d14 2px 4px);
+  border:1px solid rgba(15,23,42,.85);
+  pointer-events:none;
+}
+.mc-kr-side-l .bluedot{
+  position:absolute;
+  bottom:4px;
+  left:50%;
+  transform:translateX(-50%);
+  width:7px;
+  height:7px;
+  border-radius:50%;
+  background:#2563eb;
+  border:1px solid #090d14;
+}
+.mc-kr-side-r{
+  position:absolute;
+  right:6px;
+  top:50%;
+  transform:translateY(-50%);
+  width:15px;
+  height:38px;
+  border-radius:4px;
+  background:#111827;
+  border:1px solid rgba(15,23,42,.85);
+  pointer-events:none;
+}
+.mc-kr-side-r .reddot{
+  position:absolute;
+  top:4px;
+  left:50%;
+  transform:translateX(-50%);
+  width:7px;
+  height:7px;
+  border-radius:50%;
+  background:#dc2626;
+  border:1px solid #f8fafc;
+}
+.mc-kr-side-r .grndial{
+  position:absolute;
+  bottom:4px;
+  left:50%;
+  transform:translateX(-50%);
+  width:11px;
+  height:11px;
+  border-radius:50%;
+  background:#22c55e;
+  border:2px solid #334155;
+}
+.mc-nav.mc-kr-belt button.mc-kr-core{
+  position:relative;
+  z-index:4;
+  width:68px;
+  height:68px;
+  min-height:68px;
+  padding:0;
+  border-radius:50%;
+  border:3.5px solid #0b0f17;
+  background:#7f1d1d !important;
+  box-shadow:0 0 0 1.5px rgba(255,255,255,.45), 0 0 16px rgba(239,68,68,.55), inset 0 0 10px rgba(0,0,0,.65);
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  overflow:hidden;
+  cursor:pointer;
+  transition:transform .14s cubic-bezier(.16,1,.3,1), box-shadow .16s ease;
+}
+.mc-nav.mc-kr-belt button.mc-kr-core:active{
+  transform:scale(.94);
+  box-shadow:0 0 0 1.5px rgba(255,255,255,.65), 0 0 22px rgba(239,68,68,.85);
+}
+.mc-kr-turbine{
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  pointer-events:none;
+}
+.mc-kr-core-txt{
+  position:relative;
+  z-index:2;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  text-align:center;
+  line-height:1.05;
+  padding:2px;
+}
+.mc-kr-core-txt b{
+  display:block;
+  font-size:11.5px;
+  font-weight:900;
+  color:#ffffff !important;
+  text-shadow:0 1px 4px rgba(0,0,0,.95), 0 0 8px rgba(0,0,0,.8);
+  white-space:nowrap;
+}
+.mc-kr-core-txt span{
+  display:block;
+  margin-top:2px;
+  font-size:8px;
+  font-weight:700;
+  color:#fee2e2 !important;
+  text-shadow:0 1px 3px rgba(0,0,0,.95);
+  white-space:nowrap;
 }
 /* .mc-acts (baris tombol aksi) diatur penuh di blok "Baris aksi" sekitar
    baris 1218  di sini sengaja tidak dideklarasikan ulang agar tidak
@@ -8514,10 +8750,14 @@ body.tf-standalone-mode #app {
   text-align: right;
 }
 
+#wfPane-payroll .wf-pr-row-note .text-warn {
+  color: #fbbf24;
+}
+
 #wfPane-payroll .wf-pr-disiplin-box {
   width: auto;
   min-width: 58px;
-  max-width: 92px;
+  max-width: 96px;
   height: 23px;
   padding: 1px 7px;
   border-radius: 7px;
@@ -8526,6 +8766,7 @@ body.tf-standalone-mode #app {
   text-align: center;
   letter-spacing: 0.3px;
   flex: 0 1 auto;
+  cursor: pointer;
 }
 
 #wfPane-payroll .wf-pr-disiplin-box.is-fail {
@@ -8534,11 +8775,33 @@ body.tf-standalone-mode #app {
   color: #fda4af;
 }
 
+#wfPane-payroll .wf-pr-disiplin-box.is-pending {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #fcd34d;
+}
+
 #wfPane-payroll .wf-pr-disiplin-box.is-ok {
   background: rgba(16, 185, 129, 0.16);
   border-color: rgba(52, 211, 153, 0.48);
   color: #6ee7b7;
-  cursor: pointer;
+}
+
+#wfPane-payroll .wf-disiplin-fail-note {
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: rgba(244, 63, 94, 0.1);
+  border: 1px solid rgba(244, 63, 94, 0.25);
+  color: #fda4af;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
+  margin-top: 4px;
+}
+
+#wfPane-payroll .wf-disiplin-fail-note.hidden,
+#wfPane-payroll .wf-tier-btn.hidden {
+  display: none;
 }
 
 /* Maps 1 Baris Sejajar Tanpa Melewati Garis Tepi */

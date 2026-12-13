@@ -16,6 +16,8 @@
   // State aktif payroll
   var curMonth = ''; // YYYY-MM
   var selectedDate = ''; // YYYY-MM-DD
+  var disiplinUserToggled = null; // null (otomatis) | 'open' | 'closed'
+  var prevAnyTierPossible = null;
   var payrollData = {
     mapsBefore: 1160,
     mapsAfter: '',
@@ -139,6 +141,8 @@
 
   function loadMonthData(ym) {
     curMonth = ym;
+    disiplinUserToggled = null;
+    prevAnyTierPossible = null;
     var tStr = todayStr();
     if (tStr.slice(0, 7) === ym) {
       selectedDate = tStr;
@@ -276,33 +280,41 @@
       : 0;
 
     // 4. Tunjangan Kedisiplinan (Syarat: Minimal 27 hari kerja)
+    var curYM = todayStr().slice(0, 7);
+    var maxPossibleHadir = (curMonth && curMonth < curYM) ? countHadir : Math.max(countHadir, totalDays - countLibur);
+    var tierPossible = {
+      full_clean: (countLibur === 0 && countTerlambat === 0 && maxPossibleHadir >= 27),
+      min_clean: (maxPossibleHadir >= 27 && countTerlambat === 0),
+      full_late: (countLibur === 0 && maxPossibleHadir >= 27),
+      min_late: (maxPossibleHadir >= 27)
+    };
+    var anyTierPossible = !!(tierPossible.full_clean || tierPossible.min_clean || tierPossible.full_late || tierPossible.min_late);
+
+    var autoBestTier = 'min_late';
+    if (tierPossible.full_clean) autoBestTier = 'full_clean';
+    else if (tierPossible.full_late) autoBestTier = 'full_late';
+    else if (tierPossible.min_clean) autoBestTier = 'min_clean';
+    else if (tierPossible.min_late) autoBestTier = 'min_late';
+
+    var tierMeta = {
+      full_clean: { rate: 15000, label: 'FULL 15RB', desc: 'Full tanpa terlambat (Rp 15.000/hari)' },
+      min_clean: { rate: 10000, label: 'MIN 10RB', desc: 'Minimal tanpa terlambat (Rp 10.000/hari)' },
+      full_late: { rate: 10000, label: 'FULL 10RB', desc: 'Full dengan keterlambatan (Rp 10.000/hari)' },
+      min_late: { rate: 5000, label: 'MIN 5RB', desc: 'Minimal dengan keterlambatan (Rp 5.000/hari)' }
+    };
+
+    var selectedTier = payrollData.disciplineTier || 'auto';
+    var activeEffectiveTier = (selectedTier !== 'auto' && tierPossible[selectedTier]) ? selectedTier : autoBestTier;
+
     var tunjanganSyarat = countHadir >= 27;
     var rateDisiplinPerHari = 0;
-    var tierDesc = 'Tidak memenuhi syarat (harus >= 27 hari kerja)';
+    var tierDesc = anyTierPossible
+      ? ('Peluang: ' + tierMeta[activeEffectiveTier].desc)
+      : 'Tidak memenuhi syarat (maks ' + maxPossibleHadir + '/27 hari kerja)';
 
-    if (tunjanganSyarat) {
-      var tier = payrollData.disciplineTier || 'auto';
-      if (tier === 'full_clean') {
-        rateDisiplinPerHari = 15000;
-        tierDesc = 'Full tanpa terlambat (Rp 15.000/hari)';
-      } else if (tier === 'min_clean') {
-        rateDisiplinPerHari = 10000;
-        tierDesc = 'Minimal tanpa terlambat (Rp 10.000/hari)';
-      } else if (tier === 'full_late') {
-        rateDisiplinPerHari = 10000;
-        tierDesc = 'Full dengan keterlambatan (Rp 10.000/hari)';
-      } else if (tier === 'min_late') {
-        rateDisiplinPerHari = 5000;
-        tierDesc = 'Minimal dengan keterlambatan (Rp 5.000/hari)';
-      } else {
-        if (countTerlambat === 0) {
-          rateDisiplinPerHari = 15000;
-          tierDesc = 'Full tanpa terlambat (Rp 15.000/hari)';
-        } else {
-          rateDisiplinPerHari = 10000;
-          tierDesc = 'Full dengan keterlambatan (Rp 10.000/hari)';
-        }
-      }
+    if (tunjanganSyarat && anyTierPossible) {
+      rateDisiplinPerHari = tierMeta[activeEffectiveTier].rate;
+      tierDesc = tierMeta[activeEffectiveTier].desc;
     }
 
     var tunjanganDisiplin = rateDisiplinPerHari * countHadir;
@@ -326,6 +338,7 @@
       countHadir: countHadir,
       countTerlambat: countTerlambat,
       countLibur: countLibur,
+      maxPossibleHadir: maxPossibleHadir,
       totalMenitLambat: totalMenitLambat,
       totalJamLambat: totalJamLambat,
       gajiHarian: gajiHarian,
@@ -334,6 +347,10 @@
       bonusUnitCount: bonusUnitCount,
       isUnitTierReached: isUnitTierReached,
       tunjanganSyarat: tunjanganSyarat,
+      tierPossible: tierPossible,
+      anyTierPossible: anyTierPossible,
+      activeEffectiveTier: activeEffectiveTier,
+      activeTierLabel: tierMeta[activeEffectiveTier].label,
       rateDisiplinPerHari: rateDisiplinPerHari,
       tunjanganDisiplin: tunjanganDisiplin,
       tierDesc: tierDesc,
@@ -519,56 +536,74 @@
     var elDisiplinBox = $('#wfInDisiplinStatus');
     var btnAccDisiplin = $('#wfBtnDisiplinAccordion');
     var accDisiplinOpts = $('#wfDisiplinOptions');
+    var elFailNote = $('#wfDisiplinFailNote');
 
     if (elDisiplinVal) elDisiplinVal.textContent = rupiah(s.tunjanganDisiplin);
     if (elDisiplinSub) {
-      if (s.tunjanganSyarat) {
+      if (s.tunjanganSyarat && s.anyTierPossible) {
         elDisiplinSub.innerHTML = '<span class="text-success">✓ ' + s.countHadir + ' hr</span> · ' + s.tierDesc;
+      } else if (s.anyTierPossible) {
+        elDisiplinSub.innerHTML = '<span class="text-warn">⏳ ' + s.countHadir + '/27 hr</span> · Maks ' + s.maxPossibleHadir + ' hr';
       } else {
-        elDisiplinSub.innerHTML = '<span class="text-danger">✕ Belum 27 hr (' + s.countHadir + '/27)</span>';
+        elDisiplinSub.innerHTML = '<span class="text-danger">✕ Pasti gagal (maks ' + s.maxPossibleHadir + '/27 hr)</span>';
       }
     }
 
     if (elDisiplinBox) {
-      if (!s.tunjanganSyarat) {
+      elDisiplinBox.classList.remove('is-fail', 'is-ok', 'is-pending');
+      if (!s.anyTierPossible) {
         elDisiplinBox.value = 'GAGAL';
         elDisiplinBox.classList.add('is-fail');
-        elDisiplinBox.classList.remove('is-ok');
-      } else {
-        var boxLabel = 'FULL 15RB';
-        var tierNow = payrollData.disciplineTier || 'auto';
-        if (tierNow === 'min_clean') boxLabel = 'MIN 10RB';
-        else if (tierNow === 'full_late') boxLabel = 'FULL 10RB';
-        else if (tierNow === 'min_late') boxLabel = 'MIN 5RB';
-        else if (tierNow === 'auto' && (s.countTerlambat || 0) > 0) boxLabel = 'FULL 10RB';
-        elDisiplinBox.value = boxLabel;
-        elDisiplinBox.classList.remove('is-fail');
+      } else if (s.tunjanganSyarat) {
+        elDisiplinBox.value = s.activeTierLabel || 'FULL 15RB';
         elDisiplinBox.classList.add('is-ok');
+      } else {
+        elDisiplinBox.value = s.countHadir + '/27 HR';
+        elDisiplinBox.classList.add('is-pending');
       }
     }
+
+    if (prevAnyTierPossible !== null && prevAnyTierPossible !== s.anyTierPossible && !s.anyTierPossible) {
+      disiplinUserToggled = null;
+    }
+    prevAnyTierPossible = s.anyTierPossible;
+
+    var isDisiplinOpen = (disiplinUserToggled !== null)
+      ? (disiplinUserToggled === 'open')
+      : !!s.anyTierPossible;
 
     if (btnAccDisiplin) {
-      btnAccDisiplin.classList.toggle('hidden', !s.tunjanganSyarat);
-      if (!s.tunjanganSyarat) {
-        btnAccDisiplin.setAttribute('aria-expanded', 'false');
-        var accLbl = btnAccDisiplin.querySelector('span');
-        if (accLbl) accLbl.textContent = '▸ Opsi';
-      }
+      btnAccDisiplin.classList.remove('hidden');
+      btnAccDisiplin.setAttribute('aria-expanded', String(isDisiplinOpen));
+      var accLbl = btnAccDisiplin.querySelector('span');
+      if (accLbl) accLbl.textContent = isDisiplinOpen ? '▾ Tutup' : '▸ Opsi';
     }
-    if (accDisiplinOpts && !s.tunjanganSyarat) {
-      accDisiplinOpts.classList.remove('is-open');
-      accDisiplinOpts.style.display = 'none';
+    if (accDisiplinOpts) {
+      accDisiplinOpts.classList.toggle('is-open', isDisiplinOpen);
+      accDisiplinOpts.style.display = isDisiplinOpen ? 'block' : 'none';
+    }
+    if (elFailNote) {
+      if (!s.anyTierPossible) {
+        elFailNote.textContent = 'Semua tier gagal: maksimal kehadiran bulan ini ' + s.maxPossibleHadir + '/27 hari kerja.';
+        elFailNote.classList.remove('hidden');
+      } else {
+        elFailNote.textContent = '';
+        elFailNote.classList.add('hidden');
+      }
     }
 
-    // Update active tier button
+    // Filter tier yang pasti gagal & tandai tier aktif / proyeksi
     var tierBtns = document.querySelectorAll('.wf-tier-btn[data-tier]');
     var currentTier = payrollData.disciplineTier || 'auto';
+    if (currentTier !== 'auto' && s.tierPossible && !s.tierPossible[currentTier]) {
+      currentTier = 'auto';
+    }
     tierBtns.forEach(function (btn) {
-      if (btn.dataset.tier === currentTier) {
-        btn.classList.add('active');
-      } else {
-        btn.classList.remove('active');
-      }
+      var tKey = btn.dataset.tier;
+      var canPossible = !!(s.tierPossible && s.tierPossible[tKey]);
+      btn.classList.toggle('hidden', !canPossible);
+      var isActiveTier = canPossible && (currentTier === tKey || (currentTier === 'auto' && s.activeEffectiveTier === tKey));
+      btn.classList.toggle('active', isActiveTier);
     });
 
     if (elDendaTerlambat) elDendaTerlambat.textContent = '- ' + rupiah(s.dendaTerlambat);
@@ -712,7 +747,7 @@
       '(+) Gaji Harian (' + s.countHadir + ' x 135rb) : ' + rupiah(s.gajiHarian) + '\n' +
       '(+) Bonus Maps (' + (payrollData.bonusMapsCount || 0) + ' maps) : ' + rupiah(s.bonusMaps) + '\n' +
       '(+) Bonus Unit Selesai (' + (s.bonusUnitCount || 0) + ' unit' + (s.isUnitTierReached ? ' x 2rb' : '') + ') : ' + rupiah(s.bonusUnit) + '\n' +
-      '(+) Tunjangan Disiplin : ' + rupiah(s.tunjanganDisiplin) + ' (' + (s.tunjanganSyarat ? s.tierDesc : 'Syarat <27 hr belum terpenuhi') + ')\n' +
+      '(+) Tunjangan Disiplin : ' + rupiah(s.tunjanganDisiplin) + ' (' + (s.tunjanganSyarat && s.anyTierPossible ? s.tierDesc : (s.anyTierPossible ? 'Belum 27 hr' : 'Tidak memenuhi syarat >=27 hr')) + ')\n' +
       '-----------------------------------------\n' +
       '⚠️ *PENGURANGAN / POTONGAN:*\n' +
       '(-) Denda Terlambat (' + s.countTerlambat + ' hr x 15rb) : ' + rupiah(s.dendaTerlambat) + '\n' +
@@ -1045,21 +1080,15 @@
       });
     }
 
-    // Kedisiplinan Accordion Toggle (hanya aktif jika syarat >= 27 hari terpenuhi)
+    // Kedisiplinan Accordion Toggle (selalu bisa dibuka/tutup manual oleh pengguna)
     var btnAccordion = $('#wfBtnDisiplinAccordion');
     var accordionContent = $('#wfDisiplinOptions');
     var boxDisiplinStatus = $('#wfInDisiplinStatus');
     function toggleDisiplinAccordion() {
       if (!btnAccordion || !accordionContent) return;
-      var sum = calculateSummary();
-      if (!sum.tunjanganSyarat) {
-        accordionContent.classList.remove('is-open');
-        accordionContent.style.display = 'none';
-        btnAccordion.setAttribute('aria-expanded', 'false');
-        return;
-      }
       var isExpanded = btnAccordion.getAttribute('aria-expanded') === 'true';
       var nextOpen = !isExpanded;
+      disiplinUserToggled = nextOpen ? 'open' : 'closed';
       btnAccordion.setAttribute('aria-expanded', String(nextOpen));
       accordionContent.classList.toggle('is-open', nextOpen);
       accordionContent.style.display = nextOpen ? 'block' : 'none';
@@ -1070,9 +1099,7 @@
       btnAccordion.addEventListener('click', toggleDisiplinAccordion);
     }
     if (boxDisiplinStatus) {
-      boxDisiplinStatus.addEventListener('click', function () {
-        if (calculateSummary().tunjanganSyarat) toggleDisiplinAccordion();
-      });
+      boxDisiplinStatus.addEventListener('click', toggleDisiplinAccordion);
     }
 
     // Kedisiplinan Tier Buttons
