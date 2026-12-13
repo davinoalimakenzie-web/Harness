@@ -516,6 +516,10 @@
       }
     }
 
+    var elDisiplinBox = $('#wfInDisiplinStatus');
+    var btnAccDisiplin = $('#wfBtnDisiplinAccordion');
+    var accDisiplinOpts = $('#wfDisiplinOptions');
+
     if (elDisiplinVal) elDisiplinVal.textContent = rupiah(s.tunjanganDisiplin);
     if (elDisiplinSub) {
       if (s.tunjanganSyarat) {
@@ -525,30 +529,35 @@
       }
     }
 
-    // Update Kedisiplinan Accordion UI
-    var autoInfo = $('#wfAutoTierDesc');
-    if (autoInfo) {
-      var tier = payrollData.disciplineTier || 'auto';
-      var countTerlambat = s.countTerlambat || 0;
-      var countHadir = s.countHadir || 0;
-      var desc = '';
-      
-      if (tier === 'full_clean') {
-        desc = 'Full tanpa terlambat (Rp 15.000/hr) - dipilih manual.';
-      } else if (tier === 'min_clean') {
-        desc = 'Minimal tanpa terlambat (Rp 10.000/hr) - dipilih manual.';
-      } else if (tier === 'full_late') {
-        desc = 'Full dengan keterlambatan (Rp 10.000/hr) - dipilih manual.';
-      } else if (tier === 'min_late') {
-        desc = 'Minimal dengan keterlambatan (Rp 5.000/hr) - dipilih manual.';
-      } else if (!s.tunjanganSyarat) {
-        desc = 'Belum memenuhi syarat minimal 27 hari kerja (' + countHadir + '/27).';
-      } else if (countTerlambat === 0) {
-        desc = '✓ Full tanpa terlambat (Rp 15.000/hr) - otomatis terpilih karena 0 keterlambatan.';
+    if (elDisiplinBox) {
+      if (!s.tunjanganSyarat) {
+        elDisiplinBox.value = 'GAGAL';
+        elDisiplinBox.classList.add('is-fail');
+        elDisiplinBox.classList.remove('is-ok');
       } else {
-        desc = '✓ Full dengan keterlambatan (Rp 10.000/hr) - otomatis terpilih karena ada keterlambatan.';
+        var boxLabel = 'FULL 15RB';
+        var tierNow = payrollData.disciplineTier || 'auto';
+        if (tierNow === 'min_clean') boxLabel = 'MIN 10RB';
+        else if (tierNow === 'full_late') boxLabel = 'FULL 10RB';
+        else if (tierNow === 'min_late') boxLabel = 'MIN 5RB';
+        else if (tierNow === 'auto' && (s.countTerlambat || 0) > 0) boxLabel = 'FULL 10RB';
+        elDisiplinBox.value = boxLabel;
+        elDisiplinBox.classList.remove('is-fail');
+        elDisiplinBox.classList.add('is-ok');
       }
-      autoInfo.textContent = desc;
+    }
+
+    if (btnAccDisiplin) {
+      btnAccDisiplin.classList.toggle('hidden', !s.tunjanganSyarat);
+      if (!s.tunjanganSyarat) {
+        btnAccDisiplin.setAttribute('aria-expanded', 'false');
+        var accLbl = btnAccDisiplin.querySelector('span');
+        if (accLbl) accLbl.textContent = '▸ Opsi';
+      }
+    }
+    if (accDisiplinOpts && !s.tunjanganSyarat) {
+      accDisiplinOpts.classList.remove('is-open');
+      accDisiplinOpts.style.display = 'none';
     }
 
     // Update active tier button
@@ -1036,18 +1045,33 @@
       });
     }
 
-    // Kedisiplinan Accordion Toggle
+    // Kedisiplinan Accordion Toggle (hanya aktif jika syarat >= 27 hari terpenuhi)
     var btnAccordion = $('#wfBtnDisiplinAccordion');
     var accordionContent = $('#wfDisiplinOptions');
+    var boxDisiplinStatus = $('#wfInDisiplinStatus');
+    function toggleDisiplinAccordion() {
+      if (!btnAccordion || !accordionContent) return;
+      var sum = calculateSummary();
+      if (!sum.tunjanganSyarat) {
+        accordionContent.classList.remove('is-open');
+        accordionContent.style.display = 'none';
+        btnAccordion.setAttribute('aria-expanded', 'false');
+        return;
+      }
+      var isExpanded = btnAccordion.getAttribute('aria-expanded') === 'true';
+      var nextOpen = !isExpanded;
+      btnAccordion.setAttribute('aria-expanded', String(nextOpen));
+      accordionContent.classList.toggle('is-open', nextOpen);
+      accordionContent.style.display = nextOpen ? 'block' : 'none';
+      var lblSpan = btnAccordion.querySelector('span');
+      if (lblSpan) lblSpan.textContent = nextOpen ? '▾ Tutup' : '▸ Opsi';
+    }
     if (btnAccordion && accordionContent) {
-      btnAccordion.addEventListener('click', function () {
-        var isExpanded = btnAccordion.getAttribute('aria-expanded') === 'true';
-        var nextOpen = !isExpanded;
-        btnAccordion.setAttribute('aria-expanded', String(nextOpen));
-        accordionContent.classList.toggle('is-open', nextOpen);
-        accordionContent.style.display = nextOpen ? 'block' : 'none';
-        var lblSpan = btnAccordion.querySelector('span');
-        if (lblSpan) lblSpan.textContent = nextOpen ? '▾ Tutup' : '▸ Opsi';
+      btnAccordion.addEventListener('click', toggleDisiplinAccordion);
+    }
+    if (boxDisiplinStatus) {
+      boxDisiplinStatus.addEventListener('click', function () {
+        if (calculateSummary().tunjanganSyarat) toggleDisiplinAccordion();
       });
     }
 
