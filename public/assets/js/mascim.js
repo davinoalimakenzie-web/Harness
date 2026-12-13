@@ -663,10 +663,43 @@
 
         '<div class="mc-nggwrap">' + nggantungCard(d) + '</div>' +
 
-        '<div class="mc-nav">' +
-          '<button data-mv="list" data-status=""><b>Buku Besar</b><span>Daftar &amp; pencarian</span></button>' +
-          '<button class="mc-nav-input" data-mv="form"><b>+&nbsp; Input</b><span>Tambah servis</span></button>' +
-          '<button data-mv="money"><b>Cashflow</b><span>Arus kas</span></button>' +
+        '<div class="mc-nav mc-kr-belt" role="navigation" aria-label="Menu utama Mas Cim">' +
+          '<button type="button" class="mc-kr-wing mc-kr-left" data-mv="list" data-status="">' +
+            '<span class="mc-kr-buckle-in">' +
+              '<b>Buku Besar</b>' +
+              '<span>Daftar &amp; pencarian</span>' +
+            '</span>' +
+          '</button>' +
+          '<div class="mc-kr-driver">' +
+            '<span class="mc-kr-top-red" aria-hidden="true"></span>' +
+            '<span class="mc-kr-top-tabs" aria-hidden="true"><i class="k"></i><i class="w"></i><i class="r"></i><i class="y"></i></span>' +
+            '<span class="mc-kr-side-l" aria-hidden="true"><i class="louv"></i><i class="bluedot"></i></span>' +
+            '<span class="mc-kr-side-r" aria-hidden="true"><i class="reddot"></i><i class="grndial"></i></span>' +
+            '<button type="button" class="mc-nav-input mc-kr-core" data-mv="form">' +
+              '<svg class="mc-kr-turbine" viewBox="0 0 100 100" aria-hidden="true">' +
+                '<defs>' +
+                  '<radialGradient id="krCoreGrad" cx="50%" cy="50%" r="52%">' +
+                    '<stop offset="0%" stop-color="#ff3b30"/>' +
+                    '<stop offset="52%" stop-color="#d90429"/>' +
+                    '<stop offset="88%" stop-color="#8b0000"/>' +
+                    '<stop offset="100%" stop-color="#450a0a"/>' +
+                  '</radialGradient>' +
+                '</defs>' +
+                '<circle cx="50" cy="50" r="47" fill="url(#krCoreGrad)"/>' +
+                '<g stroke="rgba(30,0,0,0.45)" stroke-width="1.3" fill="none">' +
+                  '<circle cx="50" cy="50" r="14"/><circle cx="50" cy="50" r="24"/><circle cx="50" cy="50" r="34"/><circle cx="50" cy="50" r="43"/>' +
+                  '<path d="M50 3V97M3 50H97M16.8 16.8L83.2 83.2M83.2 16.8L16.8 83.2M27 7L73 93M7 27L93 73M73 7L27 93M93 27L7 73"/>' +
+                '</g>' +
+              '</svg>' +
+              '<span class="mc-kr-core-txt"><b>+&nbsp;Input</b><span>Tambah servis</span></span>' +
+            '</button>' +
+          '</div>' +
+          '<button type="button" class="mc-kr-wing mc-kr-right" data-mv="money">' +
+            '<span class="mc-kr-buckle-in">' +
+              '<b>Cashflow</b>' +
+              '<span>Arus kas</span>' +
+            '</span>' +
+          '</button>' +
         '</div>' +
 
         '<div class="mc-sec">5 Servis Terbaru</div>' +
