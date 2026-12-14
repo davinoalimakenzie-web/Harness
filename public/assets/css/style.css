@@ -1910,10 +1910,30 @@ body.mc-open{ overflow:hidden; }
   color:#d29922; border-color:#d29922;
   background:rgba(210,153,34,.16); font-weight:700;
 }
-/* Nama + WhatsApp satu baris: sel kedua hanya separuh lebar, jadi isi dan
-   tombol Chat harus boleh menyusut agar tidak meluber di layar sempit. */
-.mc-pelanggan .mc-wa{ min-width:0; }
-.mc-pelanggan .mc-wa .mc-inp{ min-width:0; flex:1 1 auto; }
+/* Nama + WhatsApp: ukuran awal seimbang & melebar dinamis sesuai panjang teks tanpa keluar tepi. */
+.mc-pelanggan-flex{
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px;
+  width:100%;
+  max-width:100%;
+  align-items:stretch;
+  box-sizing:border-box;
+}
+.mc-dyn-col{
+  flex:12 1 135px;
+  min-width:0;
+  max-width:100%;
+  box-sizing:border-box;
+}
+.mc-dyn-col > .mc-inp{
+  width:100%;
+  min-width:0;
+  max-width:100%;
+  box-sizing:border-box;
+}
+.mc-pelanggan .mc-wa{ min-width:0; display:flex; gap:6px; }
+.mc-pelanggan .mc-wa .mc-inp{ min-width:0; flex:1 1 0; width:100%; }
 /* === TPL BRAND FILTER (daftar harga tersimpan) === */
 .tpl-brand-row {
   display: flex;
@@ -2155,26 +2175,52 @@ body.mc-open{ overflow:hidden; }
 .mc-kr-top-tabs i.y{ width:8px; background:#facc15; }
 .mc-kr-side-l{
   position:absolute;
-  left:7px;
+  left:6px;
   top:50%;
   transform:translateY(-50%);
-  width:14px;
-  height:36px;
+  width:15px;
+  height:38px;
   border-radius:4px;
-  background:repeating-linear-gradient(180deg, #1e293b 0 2px, #090d14 2px 4px);
+  background:#090d14;
   border:1px solid rgba(15,23,42,.85);
+  box-shadow:inset 0 1px 3px rgba(0,0,0,.85);
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:space-between;
+  padding:4px 2px 3px;
+  box-sizing:border-box;
   pointer-events:none;
 }
+.mc-kr-eq{
+  display:flex;
+  align-items:flex-end;
+  justify-content:center;
+  gap:1.5px;
+  width:100%;
+  height:18px;
+}
+.mc-kr-eq i{
+  display:block;
+  width:2px;
+  height:16px;
+  border-radius:1px;
+  background:linear-gradient(180deg, #38bdf8 0%, #22c55e 65%, #ef4444 100%);
+  transform-origin:bottom center;
+  animation:krBarEq 1.05s ease-in-out infinite alternate;
+}
+.mc-kr-eq i:nth-child(1){ animation-delay:0s; animation-duration:.88s; }
+.mc-kr-eq i:nth-child(2){ animation-delay:-.35s; animation-duration:1.12s; }
+.mc-kr-eq i:nth-child(3){ animation-delay:-.68s; animation-duration:.95s; }
+.mc-kr-eq i:nth-child(4){ animation-delay:-.2s; animation-duration:1.22s; }
 .mc-kr-side-l .bluedot{
-  position:absolute;
-  bottom:4px;
-  left:50%;
-  transform:translateX(-50%);
+  flex:0 0 auto;
   width:7px;
   height:7px;
   border-radius:50%;
   background:#2563eb;
   border:1px solid #090d14;
+  box-shadow:0 0 4px rgba(37,99,235,.75);
 }
 .mc-kr-side-r{
   position:absolute;
@@ -2238,34 +2284,23 @@ body.mc-open{ overflow:hidden; }
   width:100%;
   height:100%;
   pointer-events:none;
+  transform-origin:50% 50%;
+  animation:krTurbineSpin 5.5s linear infinite;
 }
-.mc-kr-core-txt{
-  position:relative;
-  z-index:2;
-  display:flex;
-  flex-direction:column;
-  align-items:center;
-  justify-content:center;
-  text-align:center;
-  line-height:1.05;
-  padding:2px;
+@keyframes krTurbineSpin{
+  from{ transform:rotate(0deg); }
+  to{ transform:rotate(360deg); }
 }
-.mc-kr-core-txt b{
-  display:block;
-  font-size:11.5px;
-  font-weight:900;
-  color:#ffffff !important;
-  text-shadow:0 1px 4px rgba(0,0,0,.95), 0 0 8px rgba(0,0,0,.8);
-  white-space:nowrap;
+@keyframes krBarEq{
+  0%{ transform:scaleY(.28); opacity:.72; }
+  50%{ transform:scaleY(1); opacity:1; }
+  100%{ transform:scaleY(.42); opacity:.82; }
 }
-.mc-kr-core-txt span{
-  display:block;
-  margin-top:2px;
-  font-size:8px;
-  font-weight:700;
-  color:#fee2e2 !important;
-  text-shadow:0 1px 3px rgba(0,0,0,.95);
-  white-space:nowrap;
+@media (prefers-reduced-motion: reduce){
+  .mc-kr-turbine,
+  .mc-kr-eq i{
+    animation:none !important;
+  }
 }
 /* .mc-acts (baris tombol aksi) diatur penuh di blok "Baris aksi" sekitar
    baris 1218  di sini sengaja tidak dideklarasikan ulang agar tidak
@@ -5487,8 +5522,8 @@ body.mc-bb-rotated-css .mc-bb-filter-bar {
 .mc-act-contact-btn{
   display:flex; align-items:center; gap:12px; padding:12px 14px;
   background:var(--mc-card2, #1b241e); border:1px solid var(--mc-line, #26322b);
-  border-radius:12px; color:var(--mc-txt, #fff); text-align:left; cursor:pointer;
-  transition:all 0.15s ease; width:100%;
+  border-radius:12px; color:var(--mc-txt, #fff); text-align:left; text-decoration:none;
+  cursor:pointer; transition:all 0.15s ease; width:100%; box-sizing:border-box;
 }
 .mc-act-contact-btn:active{ transform:scale(0.98); border-color:var(--mc-grn, #22c55e); }
 .mc-act-contact-btn.hp{ border-color:rgba(56,189,248,0.4); background:rgba(56,189,248,0.08); }
