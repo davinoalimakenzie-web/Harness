@@ -3054,10 +3054,18 @@ select.mc-inp{ appearance:none; }
 .mc-note-link{ margin-bottom:10px; }
 .mc-note-link span{ display:block; font-size:11.5px; color:var(--mc-txt2); margin-bottom:3px; }
 .mc-note-link code{
-  display:block; font-size:11.5px; word-break:break-all; line-height:1.5;
+  display:block; font-size:11px; word-break:break-all; line-height:1.4;
+  max-height:74px; overflow-y:auto;
   background:var(--mc-bg); border:1px solid var(--mc-line); border-radius:9px; padding:7px 9px;
 }
 .mc-note-link small{ display:block; font-size:11px; color:var(--mc-txt2); margin-top:5px; line-height:1.5; }
+.mc-receipt-actions{
+  display:flex; flex-direction:column; gap:8px; margin-top:10px; padding-bottom:6px;
+}
+.mc-receipt-actions .mc-primary,
+.mc-receipt-actions .mc-ghost-btn{
+  width:100%; margin:0;
+}
 .mc-note-link.alt code{ background:rgba(239,68,68,.04); border-style:dashed; }
 .mc-noterevoked{
   background:rgba(239,68,68,.08); border:1px solid rgba(239,68,68,.3);
