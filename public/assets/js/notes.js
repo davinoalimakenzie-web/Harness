@@ -2021,7 +2021,10 @@
         if (!document.hidden) setTimeout(cekAman, 400);
       });
     }
-    setInterval(cekAman, 15000);
+    setInterval(function () {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      cekAman();
+    }, 15000);
     setTimeout(cekAman, 1500);
   }
 

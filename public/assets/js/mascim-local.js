@@ -2095,7 +2095,7 @@
     // Cari catatan jasa nota ini, termasuk yang pernah ditarik (soft delete).
     // Soft delete tidak hilang dari daftar, jadi harus dipulihkan kembali saat
     // jasanya tercatat lagi — kalau tidak, "create" akan mengira sudah ada
-    // dan transactasinya tetap tersembunyi.
+    // dan transaksinya tetap tersembunyi.
     var list = S.Tx.all();
     var lama = null, tercabut = null;
     for (var i = 0; i < list.length; i++) {
@@ -2105,29 +2105,61 @@
       }
     }
 
-    var jasa = order.serviceFee || 0;
+    var jasa = Math.round(Number(order.serviceFee) || 0);
 
-    // Belum selesai atau belum diambil pelanggan: jangan catat apa-apa,
+    // Belum selesai atau belum diambil pelanggan, atau selisih pas 0: jangan catat apa-apa,
     // dan bersihkan catatan lama bila ada.
-    // Pemasukan Cashflow Alima dan potongan 10% Kas Wajib HANYA boleh terjadi setelah status "Done Diambil".
-    if (order.serviceStatus !== 'Done Diambil' || jasa <= 0) {
-      if (lama) { S.Tx.remove(lama.id); return { removed: true, amount: 0 }; }
-      if (tercabut) { S.Tx.remove(tercabut.id); return { removed: true, amount: 0 }; }
+    // Pencatatan Cashflow Alima HANYA terjadi setelah status "Done Diambil".
+    if (order.serviceStatus !== 'Done Diambil' || jasa === 0) {
+      var didRemove = false;
+      if (lama) { S.Tx.remove(lama.id); didRemove = true; }
+      else if (tercabut && !tercabut.deleted_at) { S.Tx.remove(tercabut.id); didRemove = true; }
+      if (didRemove) {
+        try {
+          if (w.NavaBank && typeof w.NavaBank.syncAutoWajib === 'function') {
+            w.NavaBank.syncAutoWajib(S.Tx.active());
+          }
+        } catch (eNb0) {}
+        try {
+          if (w.TxUI && typeof w.TxUI.render === 'function') w.TxUI.render();
+        } catch (eRend0) {}
+        return { removed: true, amount: 0 };
+      }
       return null;
     }
 
-    var note = 'Jasa Service HP — Nota ' + refOf(order) +
-      (order.customerName ? ' — ' + order.customerName : '');
     var txDate = String(order.takenAt || order.completedAt || order.paidAt || todayStr()).slice(0, 10);
-    var payload = {
-      type: 'in', group: 'Income Ali', sub: 'Service HP',
-      amount: jasa, date: txDate, note: note
-    };
+    var payload;
+    if (jasa > 0) {
+      var posNote = 'Jasa Service HP — Nota ' + refOf(order) +
+        (order.customerName ? ' — ' + order.customerName : '');
+      payload = {
+        type: 'in', group: 'Income Ali', sub: 'Service HP',
+        amount: jasa, date: txDate, note: posNote.slice(0, 200)
+      };
+    } else {
+      // Minus pada pelunasan (modal sparepart melebihi total biaya):
+      // catat ke Cashflow Alima sebagai pengeluaran "Out Tak Terduga"
+      // dengan keterangan berdasarkan penanganan dan nama pelanggan.
+      var handlingTxt = String(order.handling || '').trim().replace(/\s+/g, ' ');
+      var custTxt = String(order.customerName || '').trim().replace(/\s+/g, ' ');
+      var minusNote = (handlingTxt || 'Minus Servis HP') +
+        (custTxt ? ' — ' + custTxt : '') +
+        ' (Nota ' + refOf(order) + ')';
+      payload = {
+        type: 'out', group: 'Out Tak Terduga', sub: null,
+        amount: Math.abs(jasa), date: txDate, note: minusNote.slice(0, 200)
+      };
+    }
 
     var res = null;
     if (lama) {
-      if (lama.amount === jasa && lama.group === payload.group && lama.sub === payload.sub &&
-          lama.note === note && String(lama.transaction_date).slice(0, 10) === txDate) {
+      if (lama.type === payload.type &&
+          lama.amount === payload.amount &&
+          lama.group === payload.group &&
+          (lama.sub || null) === (payload.sub || null) &&
+          lama.note === payload.note &&
+          String(lama.transaction_date).slice(0, 10) === txDate) {
         res = { unchanged: true, amount: jasa, id: lama.id };
       } else {
         S.Tx.update(lama.id, payload);

@@ -27,10 +27,10 @@
   'use strict';
 
   var KEY = 'calc_templates';   // nama baris di tabel vault / endpoint
-  var PULL_MS = 15000;          // tarik tiap 15 detik (biar terasa real-time)
+  var PULL_MS = 30000;          // tarik tiap 30 detik
   var PUSH_GAP = 1200;          // jeda minimum antar kiriman
 
-  var sedangKirim = false, sedangTarik = false, timer = null, terakhirKirim = 0;
+  var sedangKirim = false, sedangTarik = false, timer = null, terakhirKirim = 0, terakhirTarik = 0;
 
   function st() { return (w.Store && w.Store.state) || {}; }
   function daftar() { return st().templates || []; }
@@ -295,7 +295,9 @@
   /* Tarik data server (kedua jalur) lalu terapkan ke perangkat ini. */
   function tarik(diam) {
     if (sedangTarik) return Promise.resolve(false);
+    if (diam && (Date.now() - terakhirTarik) < 3000) return Promise.resolve(false);
     sedangTarik = true;
+    terakhirTarik = Date.now();
 
     return ambilSemua().then(function (g) {
       sedangTarik = false;
@@ -325,7 +327,7 @@
     w.addEventListener('focus', function () { tarik(true); });
     /* Tarik berkala supaya perubahan dari HP lain cepat terlihat. */
     if (timer) w.clearInterval(timer);
-    timer = w.setInterval(function () { tarik(true); }, PULL_MS);
+    timer = w.setInterval(function () { if (!w.document.hidden) tarik(true); }, PULL_MS);
     /* Tarikan pertama sesaat setelah halaman siap. */
     w.setTimeout(function () { tarik(true); }, 1500);
   }

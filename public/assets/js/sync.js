@@ -26,7 +26,8 @@
 
   var VAULT_KEY = 'cashflow_data';
   var PUSH_DEBOUNCE_MS = 1200;
-  var AUTO_PULL_MS = 15000;
+  var AUTO_PULL_MS = 30000;
+  var SILENT_COOLDOWN_MS = 3000;
 
   var status = {
     online: true,
@@ -41,6 +42,7 @@
   var autoTimer = null;
   var isPulling = false;
   var isPushing = false;
+  var lastPullAt = 0;
 
   function S() { return w.Store; }
 
@@ -435,9 +437,11 @@
      ------------------------------------------------------------ */
   function pull(silent) {
     if (isPulling) return Promise.resolve({ skipped: true });
+    if (silent && (Date.now() - lastPullAt) < SILENT_COOLDOWN_MS) return Promise.resolve({ skipped: true });
     if (!w.Supa || typeof w.Supa.vaultGet !== 'function') return Promise.resolve({ skipped: true });
 
     isPulling = true;
+    lastPullAt = Date.now();
     status.isSyncing = true;
 
     return w.Supa.vaultGet(VAULT_KEY)
@@ -483,15 +487,16 @@
         var hasLocalChanges = (merged.list.length !== localLen) || (merged.added > 0) || (merged.updated > 0);
         var hasRemoteChanges = (merged.list.length !== remoteLen) || (merged.added > 0);
 
+        var localNotes = store.state.notes || [];
         var mergedNotes = (remote.notes && remote.notes.length)
-          ? mergeNotes(store.state.notes || [], remote.notes)
-          : (store.state.notes || []);
-        var notesChanged = JSON.stringify(mergedNotes) !== JSON.stringify(store.state.notes || []);
-        var mergedNoteCats = mergeNoteCategories(
-          (store.state.settings && store.state.settings.noteCategories) || [],
-          remote.noteCategories || []
-        );
-        var noteCatsChanged = JSON.stringify(mergedNoteCats) !== JSON.stringify((store.state.settings && store.state.settings.noteCategories) || []);
+          ? mergeNotes(localNotes, remote.notes)
+          : localNotes;
+        var notesChanged = (mergedNotes !== localNotes) && (JSON.stringify(mergedNotes) !== JSON.stringify(localNotes));
+        var localNoteCats = (store.state.settings && store.state.settings.noteCategories) || [];
+        var mergedNoteCats = (remote.noteCategories && remote.noteCategories.length)
+          ? mergeNoteCategories(localNoteCats, remote.noteCategories)
+          : localNoteCats;
+        var noteCatsChanged = (mergedNoteCats !== localNoteCats) && (JSON.stringify(mergedNoteCats) !== JSON.stringify(localNoteCats));
         var localTF = (store.state.settings && store.state.settings.targetFinancial) || null;
         var mergedTF = remote.targetFinancial ? mergeTargetFinancial(localTF, remote.targetFinancial) : localTF;
         var tfChanged = !!(remote.targetFinancial && JSON.stringify(mergedTF) !== JSON.stringify(localTF));
@@ -523,17 +528,23 @@
         }
 
         // Gabung Mas Cim jika tersedia
+        var mascimChangedFromRemote = false;
+        var needLegacyPurgeCheck = false;
         if (remote.mascim && w.MascimLocal && typeof w.MascimLocal._db === 'function') {
           try {
             var localM = w.MascimLocal._db();
             var mergedM = mergeMascim(localM, remote.mascim);
             if (JSON.stringify(localM) !== JSON.stringify(mergedM)) {
+              mascimChangedFromRemote = true;
               w.localStorage.setItem('nava.mascim.local.v1', JSON.stringify(mergedM));
               if (typeof w.MascimLocal.reloadCache === 'function') {
                 w.MascimLocal.reloadCache(mergedM);
               }
               if (w.MascimUI && typeof w.MascimUI.refresh === 'function') w.MascimUI.refresh();
               else if (w.MascimUI && typeof w.MascimUI.render === 'function') w.MascimUI.render();
+            }
+            if (!(mergedM && mergedM.settings && mergedM.settings.legacyPurgedAt)) {
+              needLegacyPurgeCheck = true;
             }
             if (JSON.stringify(remote.mascim) !== JSON.stringify(mergedM)) {
               hasRemoteChanges = true;
@@ -560,8 +571,8 @@
         }
 
         // Pastikan nota uji coba lama & jejak arus kas/Dana Bank yang mungkin
-        // baru tertarik dari cloud ikut dibersihkan dan didorong balik.
-        if (w.MascimLocal && typeof w.MascimLocal.purgeLegacyOrders === 'function') {
+        // baru tertarik dari cloud ikut dibersihkan hanya saat ada perubahan Mas Cim atau belum pernah dicek.
+        if ((mascimChangedFromRemote || needLegacyPurgeCheck) && w.MascimLocal && typeof w.MascimLocal.purgeLegacyOrders === 'function') {
           try {
             if (w.MascimLocal.purgeLegacyOrders()) {
               hasRemoteChanges = true;

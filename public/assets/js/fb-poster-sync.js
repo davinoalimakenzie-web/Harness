@@ -15,10 +15,10 @@
 
   var KEY = 'fbposter_data';
   var KEY_STATUS = 'fbposter_status';
-  var PULL_MS = 15000;
+  var PULL_MS = 30000;
   var GAP = 1500;
 
-  var timer = null, sedangKirim = false, sedangTarik = false, terakhirKirim = 0;
+  var timer = null, sedangKirim = false, sedangTarik = false, terakhirKirim = 0, terakhirTarik = 0;
 
   function UI() { return w.FbPosterUI; }
   function siap() {
@@ -26,9 +26,11 @@
               w.Supa && typeof w.Supa.vaultGet === 'function' && typeof w.Supa.vaultPut === 'function');
   }
 
-  function tarik() {
+  function tarik(diam) {
     if (!siap() || sedangTarik) return Promise.resolve(false);
+    if (diam && (Date.now() - terakhirTarik) < 3000) return Promise.resolve(false);
     sedangTarik = true;
+    terakhirTarik = Date.now();
     return w.Supa.vaultGet(KEY).then(function (baris) {
       sedangTarik = false;
       var jauh = baris && baris.isi;
@@ -74,11 +76,15 @@
     if (!siap()) return;
     tarik().then(function () { kirim(); });
     if (timer) w.clearInterval(timer);
-    timer = w.setInterval(function () { tarik(); }, PULL_MS);
+    timer = w.setInterval(function () {
+      if (!w.document.hidden && w.App && w.App.view === 'fbpp') tarik(true);
+    }, PULL_MS);
     w.document.addEventListener('visibilitychange', function () {
-      if (!w.document.hidden) tarik();
+      if (!w.document.hidden && w.App && w.App.view === 'fbpp') tarik(true);
     });
-    w.addEventListener('focus', function () { tarik(); });
+    w.addEventListener('focus', function () {
+      if (w.App && w.App.view === 'fbpp') tarik(true);
+    });
     w.addEventListener('storage', function (e) {
       if (e && e.key === 'nava_fbposter_v1') UI()._refresh();
     });

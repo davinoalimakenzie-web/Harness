@@ -86,7 +86,7 @@ input,select,textarea{ font:inherit; color:inherit; text-transform:uppercase; }
 .icon-btn:active{ transform:scale(.94); }
 .icon-btn.sm{ width:32px; height:32px; font-size:20px; line-height:1; }
 
-.view{ display:none; padding:14px 14px 8px; animation:fade .18s ease; }
+.view{ display:none; padding:14px 14px 8px; animation:fade .18s ease; contain:layout style; }
 .view.active{ display:block; }
 @keyframes fade{ from{ opacity:0; transform:translateY(4px);} to{opacity:1;transform:none;} }
 
@@ -948,7 +948,6 @@ button.item .item-sub{ margin-top:3px; }
   display:flex; max-width:640px; margin:0 auto;
   background:var(--bg-elev); border-top:1px solid var(--line);
   padding-bottom:var(--sab);
-  backdrop-filter:saturate(180%) blur(12px);
 }
 .tab{
   flex:1; position:relative; border:0; background:transparent; cursor:pointer;
@@ -2145,6 +2144,7 @@ body.mc-open{ overflow:hidden; }
   justify-content:center;
   flex-shrink:0;
   box-sizing:border-box;
+  contain:layout style paint;
 }
 .mc-kr-top-red{
   position:absolute;
@@ -2295,6 +2295,12 @@ body.mc-open{ overflow:hidden; }
   0%{ transform:scaleY(.28); opacity:.72; }
   50%{ transform:scaleY(1); opacity:1; }
   100%{ transform:scaleY(.42); opacity:.82; }
+}
+#mc.hidden .mc-kr-turbine,
+#mc.hidden .mc-kr-eq i,
+body:not(.mc-open) .mc-kr-turbine,
+body:not(.mc-open) .mc-kr-eq i{
+  animation-play-state:paused !important;
 }
 @media (prefers-reduced-motion: reduce){
   .mc-kr-turbine,
@@ -4595,7 +4601,7 @@ body.fx-kalk{ min-height:100vh; }
 }
 .mc-sticky .mc-flow{ margin-bottom:8px; }
 .mc-sticky .mc-quicknav{ padding-bottom:6px; }
-.mc-sticky .mc-quicknav button{ backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px); }
+.mc-sticky .mc-quicknav button{ background:rgba(15,23,42,.92); }
 
 /* Satu baris "Pola tersimpan" — ketuk untuk lihat, ketuk lagi untuk sembunyi. */
 .mc-locktoggle{
@@ -5589,8 +5595,7 @@ body.mc-bb-rotated-css .mc-bb-filter-bar {
   align-items: stretch;
   gap: 6px;
   padding: 8px 8px 10px;
-  background: linear-gradient(180deg, rgba(15, 23, 42, 0.94) 0%, rgba(15, 23, 42, 0.82) 100%);
-  backdrop-filter: blur(12px);
+  background: linear-gradient(180deg, #0f172a 0%, rgba(15, 23, 42, 0.96) 100%);
   position: sticky;
   top: 0;
   z-index: 10;
@@ -5633,7 +5638,7 @@ body.mc-bb-rotated-css .mc-bb-filter-bar {
   white-space: nowrap;
   overflow: hidden;
   cursor: pointer;
-  transition: all .18s ease;
+  transition: background-color .16s ease, border-color .16s ease, color .16s ease, transform .14s ease;
 }
 .wf-tab-btn svg {
   flex-shrink: 0;
@@ -6707,8 +6712,7 @@ body.wf-standalone-mode #wfPane-notes.active {
   position: fixed;
   inset: 0;
   z-index: 20000;
-  background: rgba(0, 0, 0, 0.65);
-  backdrop-filter: blur(4px);
+  background: rgba(2, 6, 23, 0.78);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -6935,8 +6939,7 @@ body.wf-standalone-mode #wfPane-notes.active {
   position: fixed;
   inset: 0;
   z-index: 100001;
-  background: rgba(2, 6, 23, 0.78);
-  backdrop-filter: blur(4px);
+  background: rgba(2, 6, 23, 0.84);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -7423,8 +7426,7 @@ body.tf-standalone-mode #app {
   position: sticky;
   top: 0;
   z-index: 35;
-  background: rgba(11, 15, 23, 0.92);
-  backdrop-filter: blur(12px);
+  background: #0b0f17;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   padding: calc(env(safe-area-inset-top, 0px) + 10px) 16px 10px;
 }
@@ -8085,8 +8087,7 @@ body.tf-standalone-mode #app {
   z-index: 40;
   height: calc(58px + env(safe-area-inset-bottom, 0px));
   padding-bottom: env(safe-area-inset-bottom, 0px);
-  background: rgba(15, 21, 32, 0.94);
-  backdrop-filter: blur(12px);
+  background: #0f1520;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   display: grid;
   grid-template-columns: repeat(5, 1fr);
