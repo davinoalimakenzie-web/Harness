@@ -101,7 +101,30 @@
 
     openTelegramLink: function (url) {
       if (isTelegram && WA.openTelegramLink) { try { WA.openTelegramLink(url); return; } catch (e) {} }
-      w.open(url, '_blank');
+      var a = document.createElement('a');
+      a.href = url;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { if (a.parentNode) a.parentNode.removeChild(a); }, 500);
+    },
+
+    openLink: function (url) {
+      if (isTelegram && WA.openLink) {
+        try { WA.openLink(url, { try_instant_view: false }); return; } catch (e) {
+          try { WA.openLink(url); return; } catch (e2) {}
+        }
+      }
+      var a = document.createElement('a');
+      a.href = url;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { if (a.parentNode) a.parentNode.removeChild(a); }, 500);
     },
 
     // MainButton

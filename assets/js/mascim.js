@@ -673,25 +673,30 @@
           '<div class="mc-kr-driver">' +
             '<span class="mc-kr-top-red" aria-hidden="true"></span>' +
             '<span class="mc-kr-top-tabs" aria-hidden="true"><i class="k"></i><i class="w"></i><i class="r"></i><i class="y"></i></span>' +
-            '<span class="mc-kr-side-l" aria-hidden="true"><i class="louv"></i><i class="bluedot"></i></span>' +
+            '<span class="mc-kr-side-l" aria-hidden="true">' +
+              '<span class="mc-kr-eq"><i></i><i></i><i></i><i></i></span>' +
+              '<i class="bluedot"></i>' +
+            '</span>' +
             '<span class="mc-kr-side-r" aria-hidden="true"><i class="reddot"></i><i class="grndial"></i></span>' +
-            '<button type="button" class="mc-nav-input mc-kr-core" data-mv="form">' +
+            '<button type="button" class="mc-nav-input mc-kr-core" data-mv="form" aria-label="Tambah Servis" title="Input / Tambah Servis">' +
               '<svg class="mc-kr-turbine" viewBox="0 0 100 100" aria-hidden="true">' +
                 '<defs>' +
                   '<radialGradient id="krCoreGrad" cx="50%" cy="50%" r="52%">' +
-                    '<stop offset="0%" stop-color="#ff3b30"/>' +
-                    '<stop offset="52%" stop-color="#d90429"/>' +
+                    '<stop offset="0%" stop-color="#ff453a"/>' +
+                    '<stop offset="52%" stop-color="#dc0428"/>' +
                     '<stop offset="88%" stop-color="#8b0000"/>' +
                     '<stop offset="100%" stop-color="#450a0a"/>' +
                   '</radialGradient>' +
                 '</defs>' +
                 '<circle cx="50" cy="50" r="47" fill="url(#krCoreGrad)"/>' +
-                '<g stroke="rgba(30,0,0,0.45)" stroke-width="1.3" fill="none">' +
+                '<g stroke="rgba(255,190,190,0.22)" stroke-width="1" fill="none">' +
                   '<circle cx="50" cy="50" r="14"/><circle cx="50" cy="50" r="24"/><circle cx="50" cy="50" r="34"/><circle cx="50" cy="50" r="43"/>' +
+                '</g>' +
+                '<g stroke="rgba(35,0,0,0.58)" stroke-width="1.6" fill="none">' +
                   '<path d="M50 3V97M3 50H97M16.8 16.8L83.2 83.2M83.2 16.8L16.8 83.2M27 7L73 93M7 27L93 73M73 7L27 93M93 27L7 73"/>' +
                 '</g>' +
+                '<circle cx="50" cy="50" r="8" fill="rgba(255,95,86,0.75)"/>' +
               '</svg>' +
-              '<span class="mc-kr-core-txt"><b>+&nbsp;Input</b><span>Tambah servis</span></span>' +
             '</button>' +
           '</div>' +
           '<button type="button" class="mc-kr-wing mc-kr-right" data-mv="money">' +
@@ -1485,10 +1490,12 @@
     // Pelanggan
     html += '<div class="mc-sec" id="qnPelanggan">Pelanggan &amp; WhatsApp</div>' +
       '<div class="mc-field mc-pelanggan"><span class="mc-lbl">Nama Pelanggan &amp; WhatsApp *</span>' +
-      '<div class="mc-row2">' +
-        '<input class="mc-inp" id="fName" value="' + esc(d.customer_name) +
-          '" placeholder="Contoh: Pak Budi" autocomplete="name">' +
-        '<div class="mc-wa">' +
+      '<div class="mc-pelanggan-flex" id="fPelangganRow">' +
+        '<div class="mc-dyn-col" id="fNameWrap">' +
+          '<input class="mc-inp" id="fName" value="' + esc(d.customer_name) +
+            '" placeholder="Nama Pelanggan *" autocomplete="name">' +
+        '</div>' +
+        '<div class="mc-wa mc-dyn-col" id="fWaWrap">' +
           '<input class="mc-inp" id="fWa" inputmode="tel" value="' + esc(d.whatsapp) +
             '" placeholder="WhatsApp * (Wajib)">' +
           '<button type="button" class="mc-wa-save-btn' + (validWa(d.whatsapp) ? (isContactSaved(d.whatsapp) ? ' is-saved' : '') : ' mc-none') + '" id="fSaveContactFast" title="Simpan kontak ke HP atau WhatsApp">' + (validWa(d.whatsapp) && isContactSaved(d.whatsapp) ? '✓ Tersimpan' : '💾 Save') + '</button>' +
@@ -1645,15 +1652,20 @@
     // Link Nota Tanda Terima — HANYA pada status Input (form Tambah Servis baru)
     // Menjadi syarat wajib sebelum membuka status Progress.
     var receiptSent = !!d._receiptSent;
+    var receiptSkipped = receiptSent && d._receiptSentVia === 'skipped';
     if (!editing) {
       html += '<div class="mc-receipt-bar" style="margin:12px 0 8px">' +
         '<div class="mc-receipt-gate ' + (receiptSent ? 'ok' : 'pending') + '" id="fReceiptGate">' +
           (receiptSent
-            ? '<span>✓ <b>Tanda Terima Terkirim:</b> Status <b>Progress</b> sudah terbuka.</span>'
-            : '<span>🔒 <b>Syarat Wajib:</b> Kirim <b>Link Nota Tanda Terima</b> ke pelanggan untuk membuka status <b>Progress</b>.</span>') +
+            ? (receiptSkipped
+                ? '<span>✓ <b>Kirim Link Dilewati:</b> Status <b>Progress</b> sudah terbuka.</span>'
+                : '<span>✓ <b>Tanda Terima Terkirim:</b> Status <b>Progress</b> sudah terbuka.</span>')
+            : '<span>🔒 <b>Syarat Wajib:</b> Kirim <b>Link Nota Tanda Terima</b> ke pelanggan (atau pilih <b>Lewati</b>) untuk membuka status <b>Progress</b>.</span>') +
         '</div>' +
         '<button type="button" class="mc-primary" id="fReceiptBtn" style="width:100%">' +
-          (receiptSent ? '📄 Link Nota Tanda Terima ✓ (Terkirim)' : '📄 Kirim Link Nota Tanda Terima (Wajib)') +
+          (receiptSent
+            ? (receiptSkipped ? '📄 Link Nota Tanda Terima (Dilewati)' : '📄 Link Nota Tanda Terima ✓ (Terkirim)')
+            : '📄 Kirim Link Nota Tanda Terima (Wajib)') +
         '</button>' +
       '</div>';
     }
@@ -1675,8 +1687,35 @@
     return '<label class="mc-field"><span class="mc-lbl">' + label + '</span>' + control + '</label>';
   }
 
-  function validWa(v) { return /^(\+?62|0)\d{8,14}$/.test(String(v || '').replace(/[\s-]/g, '')); }
-  function waNum(v) { return String(v).replace(/[\s-]/g, '').replace(/^0/, '62'); }
+  function validWa(v) { return /^(\+?62|0)\d{8,14}$/.test(String(v || '').replace(/[\s\-()]/g, '')); }
+  function waNum(v) { return String(v || '').replace(/[^\d]/g, '').replace(/^0/, '62'); }
+
+  function openExternalUrl(url) {
+    if (!url) return false;
+    var hasActiveTg = !!(w.Telegram && w.Telegram.WebApp && w.Telegram.WebApp.initData && typeof w.Telegram.WebApp.openLink === 'function');
+    if (hasActiveTg) {
+      try {
+        w.Telegram.WebApp.openLink(url, { try_instant_view: false });
+        return true;
+      } catch (e1) {
+        try { w.Telegram.WebApp.openLink(url); return true; } catch (e2) {}
+      }
+    }
+    try {
+      var a = document.createElement('a');
+      a.href = url;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { if (a.parentNode) a.parentNode.removeChild(a); }, 600);
+      return true;
+    } catch (e3) {
+      try { w.open(url, '_blank', 'noopener'); return true; } catch (e4) {}
+    }
+    return false;
+  }
 
   var SAVED_CONTACTS_KEY = 'mascim.savedContacts';
   var _contactSheetBusy = false;
@@ -1706,7 +1745,27 @@
     return !!map[key];
   }
 
-  function markContactSaved(wa, display) {
+  function resolveReceiptTargetWa(o) {
+    var map = readSavedContactsMap();
+    var directKey = normWaKey(o && o.whatsapp);
+    if (directKey && map[directKey] && map[directKey].waKey) {
+      return map[directKey].waKey;
+    }
+    if (directKey) return directKey;
+    var cName = String((o && o.customerName) || '').trim().toLowerCase();
+    if (cName) {
+      var keys = Object.keys(map);
+      for (var i = 0; i < keys.length; i++) {
+        var entry = map[keys[i]];
+        if (entry && String(entry.rawName || entry.name || '').trim().toLowerCase() === cName) {
+          return keys[i];
+        }
+      }
+    }
+    return waNum((o && o.whatsapp) || '');
+  }
+
+  function markContactSaved(wa, display, rawName) {
     var key = normWaKey(wa);
     if (!key) return;
     if (M.draft) {
@@ -1715,7 +1774,12 @@
     }
     try {
       var map = readSavedContactsMap();
-      map[key] = { name: String(display || ''), at: Date.now() };
+      map[key] = {
+        name: String(display || ''),
+        rawName: String(rawName || display || ''),
+        waKey: key,
+        at: Date.now()
+      };
       localStorage.setItem(SAVED_CONTACTS_KEY, JSON.stringify(map));
     } catch (e) {}
     var btnFast = document.getElementById('fSaveContactFast');
@@ -1729,10 +1793,10 @@
      Simpan Kontak Pelanggan ke HP atau WhatsApp
      Menghindari popup/unduhan ganda & langsung menembus aplikasi
      Kontak perangkat lewat Android Intent, Telegram openLink /api/vcard,
-     atau Web Share .vcf.
+     atau buka wa.me secara langsung.
   ------------------------------------------------------------ */
   function simpanKontakHPatauWA(nama, wa, ref, dev, isAuto) {
-    var rawWa = String(wa || '').replace(/[\s\-\(\)]/g, '');
+    var rawWa = String(wa || '').replace(/[\s\-()]/g, '');
     if (!validWa(rawWa)) {
       if (!isAuto) alertErr('Nomor WhatsApp belum valid (contoh: 081234567890)');
       return;
@@ -1746,10 +1810,10 @@
     var cleanName = String(nama || '').trim() || 'Pelanggan';
     var refStr = ref ? String(ref).replace(/^#/, '') : '';
     var display = cleanName + (refStr ? ' (#' + refStr + ')' : ' (Servis)');
-    var telLocal = rawWa.indexOf('62') === 0 ? '0' + rawWa.slice(2) : (rawWa.indexOf('+62') === 0 ? '0' + rawWa.slice(3) : rawWa);
     var telIntl = waNum(rawWa);
+    var telLocal = telIntl.indexOf('62') === 0 ? '0' + telIntl.slice(2) : rawWa;
     var noteTxt = 'Servis Mas Cim' + (refStr ? ' - Nota #' + refStr : '') + (dev ? ' - ' + dev : '');
-    var waUrl = 'https://api.whatsapp.com/send?phone=' + encodeURIComponent(telIntl);
+    var waUrl = 'https://wa.me/' + encodeURIComponent(telIntl);
 
     var vcard = [
       'BEGIN:VCARD',
@@ -1771,7 +1835,7 @@
       '&note=' + encodeURIComponent(noteTxt) +
       '&fn=' + encodeURIComponent(fileName);
 
-    bukaSheetAksiKontak(display, telLocal, telIntl, noteTxt, blob, fileName, vcardApiUrl, waUrl, isAuto);
+    bukaSheetAksiKontak(cleanName, display, telLocal, telIntl, noteTxt, blob, fileName, vcardApiUrl, waUrl, isAuto);
   }
 
   function triggerContactUrlDownload(vcardApiUrl, blob, fileName) {
@@ -1790,7 +1854,7 @@
     }
   }
 
-  function bukaSheetAksiKontak(display, telLocal, telIntl, noteTxt, blob, fileName, vcardApiUrl, waUrl, isAuto) {
+  function bukaSheetAksiKontak(cleanName, display, telLocal, telIntl, noteTxt, blob, fileName, vcardApiUrl, waUrl, isAuto) {
     var html = '<div class="mc-save-contact-box">' +
       '<div class="mc-save-contact-header">' +
         '<div class="mc-save-contact-avatar">👤</div>' +
@@ -1799,20 +1863,20 @@
           '<div class="mc-save-contact-tel">' + esc(telLocal) + ' &middot; <span class="mc-badge-intl">+' + esc(telIntl) + '</span></div>' +
         '</div>' +
       '</div>' +
-      '<p class="mc-hint sm">Pilih untuk simpan langsung ke Kontak HP atau buka di WhatsApp:</p>' +
+      '<p class="mc-hint sm">Pilih untuk buka di WhatsApp atau simpan langsung ke Kontak HP:</p>' +
       '<div class="mc-save-contact-grid">' +
+        '<a class="mc-act-contact-btn wa" id="mcActOpenWa" href="' + esc(waUrl) + '" target="_blank" rel="noopener noreferrer">' +
+          '<span class="mc-act-icon">💬</span>' +
+          '<span class="mc-act-text">' +
+            '<b>Buka di WhatsApp</b>' +
+            '<small>Buka chat &amp; tambah kontak WhatsApp</small>' +
+          '</span>' +
+        '</a>' +
         '<button type="button" class="mc-act-contact-btn hp" id="mcActSaveHp">' +
           '<span class="mc-act-icon">📱</span>' +
           '<span class="mc-act-text">' +
             '<b>Simpan ke Kontak HP</b>' +
             '<small>Buka aplikasi Kontak HP langsung</small>' +
-          '</span>' +
-        '</button>' +
-        '<button type="button" class="mc-act-contact-btn wa" id="mcActOpenWa">' +
-          '<span class="mc-act-icon">💬</span>' +
-          '<span class="mc-act-text">' +
-            '<b>Buka di WhatsApp</b>' +
-            '<small>Buka chat &amp; tambah kontak WhatsApp</small>' +
           '</span>' +
         '</button>' +
       '</div>' +
@@ -1831,26 +1895,22 @@
 
       if (btnHp) {
         btnHp.addEventListener('click', function () {
-          markContactSaved(telLocal, display);
+          markContactSaved(telLocal, display, cleanName);
           tutupSheet();
 
           var ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
           var isAndroid = /Android/i.test(ua);
           var isTelegramEnv = !!(w.Telegram && w.Telegram.WebApp && w.Telegram.WebApp.initData && typeof w.Telegram.WebApp.openLink === 'function');
 
-          // 1. Di dalam Telegram Mini App: Telegram WebView memblokir blob download & intent iframe.
-          //    openLink(/api/vcard) langsung membuka Chrome/handler sistem membawa file .vcf asli -> aplikasi Kontak HP!
           if (isTelegramEnv) {
             try {
-              w.Telegram.WebApp.openLink(vcardApiUrl);
+              w.Telegram.WebApp.openLink(vcardApiUrl, { try_instant_view: false });
               toast('Membuka Kontak HP untuk menyimpan...');
               if (w.TG && w.TG.haptic) w.TG.haptic('success');
               return;
             } catch (eTgOpen) {}
           }
 
-          // 2. Android Browser: langsung tembus aplikasi Kontak lewat top-level Intent ACTION_INSERT
-          //    disertai S.browser_fallback_url ke /api/vcard jika intent dialihkan.
           if (isAndroid) {
             try {
               var intentUrl = 'intent:#Intent;action=android.intent.action.INSERT;type=vnd.android.cursor.dir/contact;' +
@@ -1871,7 +1931,6 @@
             } catch (eInt) {}
           }
 
-          // 3. iOS Safari / Browser lain: Web Share .vcf atau endpoint /api/vcard langsung
           if (navigator.share && navigator.canShare) {
             try {
               var vcfFile = new File([blob], fileName, { type: 'text/vcard' });
@@ -1899,18 +1958,14 @@
       }
 
       if (btnWa) {
-        btnWa.addEventListener('click', function () {
-          markContactSaved(telLocal, display);
-          tutupSheet();
-          try {
-            if (w.Telegram && w.Telegram.WebApp && typeof w.Telegram.WebApp.openLink === 'function') {
-              w.Telegram.WebApp.openLink(waUrl);
-            } else {
-              w.open(waUrl, '_blank');
-            }
-          } catch (eWa) {
-            w.open(waUrl, '_blank');
+        btnWa.addEventListener('click', function (ev) {
+          markContactSaved(telLocal, display, cleanName);
+          var hasActiveTg = !!(w.Telegram && w.Telegram.WebApp && w.Telegram.WebApp.initData && typeof w.Telegram.WebApp.openLink === 'function');
+          if (hasActiveTg) {
+            ev.preventDefault();
+            openExternalUrl(waUrl);
           }
+          setTimeout(tutupSheet, 80);
           toast('Membuka WhatsApp...');
           if (w.TG && w.TG.haptic) w.TG.haptic('success');
         });
@@ -2345,10 +2400,22 @@
       if (brandLainIn) brandLainIn.addEventListener('input', function () { readDraft(); });
     }
 
-    // Tombol Save kontak muncul begitu nomor WhatsApp valid, tanpa perlu
-    // menggambar ulang seluruh form (supaya kursor tidak hilang).
+    // Tombol Save kontak muncul begitu nomor WhatsApp valid & ukuran kolom Nama/WA dinamis
+    var nameIn = $('#fName');
     var waIn = $('#fWa');
+    var nameWrap = $('#fNameWrap');
+    var waWrap = $('#fWaWrap');
     var saveContactFastBtn = $('#fSaveContactFast');
+    function syncDynamicPelangganWidth() {
+      if (!nameWrap || !waWrap) return;
+      var nLen = nameIn ? String(nameIn.value || '').trim().length : 0;
+      var wLen = waIn ? String(waIn.value || '').trim().length : 0;
+      var hasSaveBtn = !!(waIn && validWa(waIn.value));
+      var nWeight = Math.max(12, Math.min(34, nLen + 8));
+      var wWeight = Math.max(12, Math.min(34, wLen + 8 + (hasSaveBtn ? 6 : 0)));
+      nameWrap.style.flexGrow = String(nWeight);
+      waWrap.style.flexGrow = String(wWeight);
+    }
     function updateWaSaveBtnVisibility() {
       if (!saveContactFastBtn || !waIn) return;
       var hasValidWa = validWa(waIn.value);
@@ -2361,18 +2428,20 @@
         saveContactFastBtn.classList.remove('is-saved');
         saveContactFastBtn.textContent = '💾 Save';
       }
+      syncDynamicPelangganWidth();
+    }
+    if (nameIn) {
+      nameIn.addEventListener('input', syncDynamicPelangganWidth);
     }
     if (waIn) {
-      waIn.addEventListener('input', function () {
-        updateWaSaveBtnVisibility();
-      });
+      waIn.addEventListener('input', updateWaSaveBtnVisibility);
     }
     updateWaSaveBtnVisibility();
 
     if (saveContactFastBtn) {
       saveContactFastBtn.addEventListener('click', function (e) {
         e.preventDefault();
-        var cName = ($('#fName') ? $('#fName').value : '') || '';
+        var cName = (nameIn ? nameIn.value : '') || '';
         var cWa = waIn ? waIn.value : '';
         var dev = (M.draft && M.draft.device) ? M.draft.device : '';
         simpanKontakHPatauWA(cName, cWa, '', dev, false);
@@ -2678,17 +2747,22 @@
     function syncReceiptGateUI() {
       if (M.editing) return;
       var sent = !!(M.draft && M.draft._receiptSent);
+      var skipped = sent && M.draft._receiptSentVia === 'skipped';
       var gateEl = $('#fReceiptGate');
       var rBtn = $('#fReceiptBtn');
       var saveBtn = $('#fSaveOpen');
       if (gateEl) {
         gateEl.className = 'mc-receipt-gate ' + (sent ? 'ok' : 'pending');
         gateEl.innerHTML = sent
-          ? '<span>✓ <b>Tanda Terima Terkirim:</b> Status <b>Progress</b> sudah terbuka.</span>'
-          : '<span>🔒 <b>Syarat Wajib:</b> Kirim <b>Link Nota Tanda Terima</b> ke pelanggan untuk membuka status <b>Progress</b>.</span>';
+          ? (skipped
+              ? '<span>✓ <b>Kirim Link Dilewati:</b> Status <b>Progress</b> sudah terbuka.</span>'
+              : '<span>✓ <b>Tanda Terima Terkirim:</b> Status <b>Progress</b> sudah terbuka.</span>')
+          : '<span>🔒 <b>Syarat Wajib:</b> Kirim <b>Link Nota Tanda Terima</b> ke pelanggan (atau pilih <b>Lewati</b>) untuk membuka status <b>Progress</b>.</span>';
       }
       if (rBtn) {
-        rBtn.textContent = sent ? '📄 Link Nota Tanda Terima ✓ (Terkirim)' : '📄 Kirim Link Nota Tanda Terima (Wajib)';
+        rBtn.textContent = sent
+          ? (skipped ? '📄 Link Nota Tanda Terima (Dilewati)' : '📄 Link Nota Tanda Terima ✓ (Terkirim)')
+          : '📄 Kirim Link Nota Tanda Terima (Wajib)';
       }
       if (saveBtn) {
         saveBtn.classList.toggle('mc-save-locked', !sent);
@@ -4315,8 +4389,8 @@
       var sentNow = !!opts.alreadySent;
       body += '<div class="mc-receipt-gate ' + (sentNow ? 'ok' : 'pending') + '" id="rcptGateStatus" style="margin-top:10px">' +
         (sentNow
-          ? '<span>✓ <b>Tanda Terima Terkirim.</b> Status <b>Progress</b> siap dibuka.</span>'
-          : '<span>🔒 <b>Wajib kirim:</b> Pilih <b>Bagikan WhatsApp</b> atau <b>Salin Link Tanda Terima</b> di bawah untuk membuka status <b>Progress</b>.</span>') +
+          ? '<span>✓ <b>Syarat Terpenuhi.</b> Status <b>Progress</b> siap dibuka.</span>'
+          : '<span>🔒 <b>Wajib kirim:</b> Pilih <b>Kirim Link</b> (otomatis ke kontak tersimpan) atau <b>Lewati Kirim Link</b> untuk membuka status <b>Progress</b>.</span>') +
       '</div>';
     }
 
@@ -4337,6 +4411,7 @@
       var sheetBody = document.querySelector('.mc-sheet-body') || document;
       function tombol(teks, fn, mati, extraClass) {
         var b = document.createElement('button');
+        b.type = 'button';
         b.className = extraClass || 'mc-primary';
         b.style.marginTop = '10px';
         b.textContent = teks;
@@ -4352,7 +4427,9 @@
         var stBox = sheetBody.querySelector('#rcptGateStatus');
         if (stBox) {
           stBox.className = 'mc-receipt-gate ok';
-          stBox.innerHTML = '<span>✓ <b>Tanda Terima Terkirim!</b> Status <b>Progress</b> sudah terbuka.</span>';
+          stBox.innerHTML = via === 'skipped'
+            ? '<span>✓ <b>Kirim Link Dilewati!</b> Status <b>Progress</b> sudah terbuka.</span>'
+            : '<span>✓ <b>Tanda Terima Terkirim!</b> Status <b>Progress</b> sudah terbuka.</span>';
         }
         if (goProgressBtn) {
           goProgressBtn.classList.remove('mc-none');
@@ -4360,25 +4437,40 @@
       }
 
       if (link) {
-        taruh(tombol('Bagikan WhatsApp', function () {
-          var teks = 'Tanda terima unit ' + (o.customerName || '') +
+        var sendBtn = tombol('💬 Kirim Link', function () {
+          var targetWa = resolveReceiptTargetWa(o);
+          var teks = ('Tanda terima unit ' + (o.customerName || '') +
             ' (' + (o.device || '') + ')' +
             (o.complaint ? '\nKendala: ' + o.complaint : '') +
             (o.intakeCondition ? '\nKelengkapan: ' + o.intakeCondition : '') +
             '\nEstimasi biaya: ' + rupiah(o.totalCost) +
-            '\n\nLihat tanda terima:\n' + link;
-          var waTarget = validWa(o.whatsapp) ? ('phone=' + encodeURIComponent(waNum(o.whatsapp)) + '&') : '';
-          var url = 'https://api.whatsapp.com/send?' + waTarget + 'text=' + encodeURIComponent(teks);
-          if (w.TG && typeof TG.openLink === 'function') TG.openLink(url);
-          else w.open(url, '_blank');
+            '\n\nLihat tanda terima:\n' + link).replace(/&/g, '＆');
+          var url = targetWa
+            ? ('https://wa.me/' + encodeURIComponent(targetWa) + '?text=' + encodeURIComponent(teks))
+            : ('https://wa.me/?text=' + encodeURIComponent(teks));
+          openExternalUrl(url);
           markSent('whatsapp');
-        }));
+        });
+        sendBtn.id = 'rcptSendLinkBtn';
+        taruh(sendBtn);
+
+        if (opts.requireSend) {
+          var skipBtn = tombol('⏭ Lewati Kirim Link (Buka Progress)', function () {
+            markSent('skipped');
+            tutupSheet();
+            toast('Link dilewati — status Progress sudah terbuka');
+            if (w.TG && w.TG.haptic) w.TG.haptic('select');
+          }, false, 'mc-ghost-btn');
+          skipBtn.id = 'rcptSkipBtn';
+          taruh(skipBtn);
+        }
+
         taruh(tombol('Salin Link Tanda Terima', function () {
           copyText(link, 'Link tanda terima disalin');
           markSent('copy');
         }, false, 'mc-ghost-btn'));
         taruh(tombol('Buka Pratinjau Tanda Terima', function () {
-          w.open(link, '_blank');
+          openExternalUrl(link);
         }, false, 'mc-ghost-btn'));
       }
 
@@ -4552,8 +4644,8 @@
     var safePesan = pesan.replace(/&/g, '＆');
     var safeText = encodeURIComponent(safePesan);
     var url = target
-      ? 'https://api.whatsapp.com/send?phone=' + encodeURIComponent(target) + '&text=' + safeText
-      : 'https://api.whatsapp.com/send?text=' + safeText;
+      ? 'https://wa.me/' + encodeURIComponent(target) + '?text=' + safeText
+      : 'https://wa.me/?text=' + safeText;
 
     var belumTerbuka = setTimeout(function () {
       var msg = 'Pesan + link nota sudah disalin ke papan klip — tempel di chat pelanggan.';
@@ -4561,16 +4653,9 @@
     }, 2500);
     var tandai = function () { clearTimeout(belumTerbuka); };
 
-    try {
-      if (w.Telegram && w.Telegram.WebApp && typeof w.Telegram.WebApp.openLink === 'function') {
-        w.Telegram.WebApp.openLink(url);
-        tandai();
-      } else {
-        var win = w.open(url, '_blank', 'noopener');
-        if (win) { win.addEventListener('pagehide', tandai); setTimeout(tandai, 2000); }
-        else tandai();
-      }
-    } catch (e) {
+    if (openExternalUrl(url)) {
+      tandai();
+    } else {
       tandai();
       alertErr('Pesan + link nota sudah disalin ke papan klip — tempel di chat pelanggan.');
     }
