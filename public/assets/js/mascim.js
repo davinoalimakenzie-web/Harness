@@ -4399,21 +4399,21 @@
         '<span>Link tanda terima &mdash; untuk dikirim ke pelanggan</span>' +
         '<code>' + esc(link) + '</code>' +
         '<small>Bisa dibuka dari HP mana pun tanpa server.</small>' +
-      '</div>';
+      '</div>' +
+      '<div class="mc-receipt-actions" id="rcptActionsWrap"></div>';
     } else {
       body += '<div class="mc-warn">Tautan tanda terima belum bisa dibuat. ' +
-        'Simpan nota ini dulu lalu coba lagi.</div>';
+        'Simpan nota ini dulu lalu coba lagi.</div>' +
+      '<div class="mc-receipt-actions" id="rcptActionsWrap"></div>';
     }
 
-    sheetOrWarn('Tanda Terima', body, function () {
-      var wrap = document.querySelector('.mc-sheet-foot') ||
-        document.querySelector('.mc-sheet-body') || null;
-      var sheetBody = document.querySelector('.mc-sheet-body') || document;
+    sheetOrWarn('Tanda Terima', body, function (sheetBody) {
+      var scope = sheetBody || document.querySelector('#sheetBody .sheet-scope') || document.querySelector('#sheetBody') || document;
+      var wrap = scope.querySelector('#rcptActionsWrap') || scope;
       function tombol(teks, fn, mati, extraClass) {
         var b = document.createElement('button');
         b.type = 'button';
         b.className = extraClass || 'mc-primary';
-        b.style.marginTop = '10px';
         b.textContent = teks;
         b.disabled = !!mati;
         b.addEventListener('click', fn);
@@ -4424,7 +4424,7 @@
       var goProgressBtn = null;
       function markSent(via) {
         if (typeof opts.onSent === 'function') opts.onSent(via);
-        var stBox = sheetBody.querySelector('#rcptGateStatus');
+        var stBox = scope.querySelector('#rcptGateStatus');
         if (stBox) {
           stBox.className = 'mc-receipt-gate ok';
           stBox.innerHTML = via === 'skipped'
@@ -4455,7 +4455,7 @@
         taruh(sendBtn);
 
         if (opts.requireSend) {
-          var skipBtn = tombol('⏭ Lewati Kirim Link (Buka Progress)', function () {
+          var skipBtn = tombol('⏭ Lewati Kirim Link', function () {
             markSent('skipped');
             tutupSheet();
             toast('Link dilewati — status Progress sudah terbuka');
@@ -4520,9 +4520,10 @@
     }
     body += noteHtml(wn);
 
-    sheetOrWarn('Nota #' + wn.numberLabel, body, function () {
+    sheetOrWarn('Nota #' + wn.numberLabel, body, function (sheetBody) {
       function tombol(teks, fn, mati) {
         var b = document.createElement('button');
+        b.type = 'button';
         b.className = 'mc-primary';
         b.style.marginTop = '12px';
         b.textContent = teks;
@@ -4530,7 +4531,7 @@
         b.addEventListener('click', fn);
         return b;
       }
-      var wrap = document.querySelector('.mc-sheet-foot') || document.querySelector('.mc-sheet-body') || null;
+      var wrap = sheetBody || document.querySelector('#sheetBody .sheet-scope') || document.querySelector('#sheetBody') || null;
       function taruh(b) { if (wrap) wrap.appendChild(b); else b.style.display = 'block'; }
 
       var linkUtama = linkToken || linkMandiri;
