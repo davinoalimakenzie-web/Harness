@@ -3316,7 +3316,7 @@
       }
 
       html += '<div class="mc-money">' +
-        '<div><span>Jasa</span><b class="pos">' + rupiah(o.serviceFee) + '</b></div>' +
+        '<div><span>Jasa</span><b class="' + (Number(o.serviceFee) < 0 ? 'neg' : 'pos') + '">' + rupiah(o.serviceFee) + '</b></div>' +
       '</div>';
 
       if (o.serviceFeeWarning) html += '<p class="mc-warn">' + esc(o.serviceFeeWarning) + '</p>';
@@ -3409,7 +3409,7 @@
       // Jasa
       var adaDp = (o.paid > 0 && !tampilBayar);
       html += '<div class="mc-money">' +
-        '<div><span>Jasa</span><b class="pos">' + rupiah(o.serviceFee) + '</b></div>' +
+        '<div><span>Jasa</span><b class="' + (Number(o.serviceFee) < 0 ? 'neg' : 'pos') + '">' + rupiah(o.serviceFee) + '</b></div>' +
         (tampilBayar || adaDp
           ? '<div><span>' + (adaDp ? 'Uang Muka (DP)' : 'Sudah Dibayar') + '</span><b class="pos">' + rupiah(o.paid) + '</b></div>'
           : '') +
@@ -3483,14 +3483,6 @@
       } else if (o.canIssueNote) {
         html += '<button class="mc-next" id="nIssue">Terbitkan Nota Garansi ' +
           '<em>\u00b7 buat nomor, garansi 60 hari, dan link</em></button>';
-      }
-
-      // Link Nota Tanda Terima — HANYA pada status Input (Progress).
-      // Di status Done / Done Diambil / Cancel / Return tombol ini tidak ada.
-      if (o.serviceStatus === 'Progress') {
-        html += '<div class="mc-receipt-bar" style="margin:10px 0 6px">' +
-          '<button type="button" class="mc-ghost-btn" id="dReceiptBtn" style="width:100%">📄 Link Nota Tanda Terima</button>' +
-        '</div>';
       }
 
       // Ubah Status
@@ -3872,15 +3864,6 @@
     }
     var s = screen();
     var o = M.current;
-
-    // Tombol Link Nota Tanda Terima (hanya muncul saat status Input/Progress).
-    var dReceiptBtn = $('#dReceiptBtn');
-    if (dReceiptBtn) {
-      dReceiptBtn.addEventListener('click', function () {
-        if (!o) return;
-        showReceiptSheet(o);
-      });
-    }
 
     // Tombol "Ubah Status" sekarang dropdown inline (bukan sheet). Hanya
     // pilihan status yang valid sesuai status saat ini yang ditawarkan.
@@ -6405,14 +6388,18 @@
         if (!M.bbFilter) M.bbFilter = {};
         M.bbFilter.noteNo = e.target.value;
         M.bbResetStep = 0;
-        var posStart = e.target.selectionStart || 0;
-        var posEnd = e.target.selectionEnd || 0;
-        render();
-        var nextNotaInp = document.getElementById('bbInpNota');
-        if (nextNotaInp) {
-          nextNotaInp.focus();
-          try { nextNotaInp.setSelectionRange(posStart, posEnd); } catch (x) {}
-        }
+        clearTimeout(m._bbt);
+        m._bbt = setTimeout(function () {
+          var curNota = document.getElementById('bbInpNota');
+          var posStart = curNota ? (curNota.selectionStart || 0) : 0;
+          var posEnd = curNota ? (curNota.selectionEnd || 0) : 0;
+          render();
+          var nextNotaInp = document.getElementById('bbInpNota');
+          if (nextNotaInp) {
+            nextNotaInp.focus();
+            try { nextNotaInp.setSelectionRange(posStart, posEnd); } catch (x) {}
+          }
+        }, 180);
       }
     });
 

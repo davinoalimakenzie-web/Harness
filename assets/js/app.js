@@ -124,6 +124,9 @@
           w.MascimUI.close();
         }
       }
+      if (w.TxUI && typeof w.TxUI.renderIfDirty === 'function') {
+        w.TxUI.renderIfDirty(v);
+      }
     },
 
     home: function () { App.go('home'); }
@@ -575,10 +578,12 @@
     try { if (w.NavaTraderUI && w.NavaTraderUI.init) w.NavaTraderUI.init(); } catch (e) { console.error('NavaTraderUI init error:', e); }
     try { if (w.FbPosterUI && w.FbPosterUI.init) w.FbPosterUI.init(); } catch (e) { console.error('FbPosterUI init error:', e); }
     try { if (w.FbPosterSync && w.FbPosterSync.mulai) w.FbPosterSync.mulai(); } catch (e) { console.error('FbPosterSync init error:', e); }
-    // Auto refresh harga IHSG berkala, jangan user bukan klik tombol lagi.
+    // Auto refresh harga IHSG berkala hanya saat app terlihat & layar Nava Trader dibuka.
     if (w.NavaTraderQuote && typeof w.NavaTraderQuote.muat === 'function') {
       w.setInterval(function () {
         try {
+          if (document.hidden) return;
+          if (!(w.NavaTraderUI && w.NavaTraderUI.isOpen && w.NavaTraderUI.isOpen())) return;
           var codes = [];
           if (w.NavaTraderUI) {
             if (w.NavaTraderUI.codesWatchlist) codes = w.NavaTraderUI.codesWatchlist() || [];
@@ -866,22 +871,13 @@
 
 
     // ---- Penyimpanan terpusat ----
-    // initSyncUI() keluar lebih awal karena kendalanya sudah tidak
-    // ada di halaman, jadi status Supabase disambung terpisah.
+    // Tarikan otomatis sudah dikelola tunggal oleh Sync.init() (sync.js) agar
+    // tidak terjadi tarikan ganda setiap 15 detik. Di sini cukup segarkan
+    // indikator status saat tab Lainnya sedang terlihat.
     renderSyncStatus();
     w.setInterval(function () {
+      if (document.hidden || App.view !== 'more') return;
       renderSyncStatus();
-      /* Tarik perubahan dari perangkat/bot lain tiap 15 detik supaya
-         transaksi & catatan juga terasa real-time — dulu hanya ditarik
-         saat aplikasi dibuka/dikembalikan ke depan. */
-      if (w.Sync && w.Sync.pull) {
-        w.Sync.pull().then(function (r) {
-          if (r && (r.added || r.updated)) {
-            try { w.TxUI.render(); w.NotesUI.render(); } catch (e) {}
-            renderSyncStatus();
-          }
-        }).catch(function () {});
-      }
     }, 15000);
     // ---- Sinkronisasi dengan bot ----
     initSyncUI();
@@ -1052,27 +1048,23 @@
      aplikasi gagal (pelajaran: halaman kosong = aplikasi tidak render). */
   function capsPermanen() {
     try {
-      var seler = 'input[type=text], input[type=search], input:not([type]), textarea';
-      function pasang(el) {
-        if (!el || el.dataset.caps) return;
-        el.dataset.caps = '1';
-        /* Huruf besar tidak perlu disimpan TIAP ketikan. MENGGANTI
-           el.value pada tiap event input (seperti sebelumnya) merusak
-           IME Android: kursor loncat/nilai disusun ulang, sehingga spasi
-           dan huruf berikutnya menyatu dan "tulisannya ilang". Cukup
-           huruf-besar-kan saat field mengeluar (blur); tampilannya tetap
-           kapital via CSS (text-transform:uppercase). */
-        el.addEventListener('blur', function () {
-          var v = el.value;
-          if (!v || v === v.toUpperCase()) return;
-          el.value = v.toUpperCase();
-        });
-      }
-      document.querySelectorAll(seler).forEach(pasang);
-      /* Kolom yang ditambah belakangan (pilihan brand/seri, dst). */
-      setInterval(function () {
-        try { document.querySelectorAll(seler).forEach(pasang); } catch (e) {}
-      }, 1200);
+      if (document._capsDelegated) return;
+      document._capsDelegated = true;
+      /* Satu delegated listener focusout menggantikan polling setInterval 1,2 detik:
+         menghilangkan pemindaian DOM berkala sambil tetap mencakup field dinamis. */
+      document.addEventListener('focusout', function (e) {
+        var el = e && e.target;
+        if (!el || !el.tagName) return;
+        var tag = el.tagName;
+        if (tag !== 'TEXTAREA') {
+          if (tag !== 'INPUT') return;
+          var tp = (el.getAttribute('type') || 'text').toLowerCase();
+          if (tp !== 'text' && tp !== 'search') return;
+        }
+        var v = el.value;
+        if (!v || v === v.toUpperCase()) return;
+        el.value = v.toUpperCase();
+      });
     } catch (e) { try { console.warn('[app] capsPermanen:', e && e.message); } catch (e2) {} }
   }
 

@@ -173,16 +173,27 @@
     stop();
     // Jaga agar error di dalam timer tidak mematikan WebView Telegram.
     timer = w.setInterval(function () {
+      if (w.document && w.document.hidden) return;
       try { run(false); } catch (e) { console.error('backup: snapshot gagal', e); }
     }, intervalMs || APP_SNAP_EVERY_MS);
-    // Snap pertama dibuat setelah app stabil sebentar, supaya data awal
-    // sudah lengkap (seed Mas Cim, transaksi pertama, dll).
-    w.setTimeout(function () { run(false); }, 4000);
+    // Snap pertama dibuat setelah app stabil sebentar hanya bila belum ada snapshot baru (< 1 jam),
+    // agar startup aplikasi tetap ringan dan cepat.
+    w.setTimeout(function () {
+      try {
+        var cur = latest();
+        if (cur && cur.savedAt) {
+          var age = Date.now() - Date.parse(cur.savedAt);
+          if (isFinite(age) && age >= 0 && age < (intervalMs || APP_SNAP_EVERY_MS)) return;
+        }
+        run(false);
+      } catch (e) {}
+    }, 4000);
 
     // Salinan terpusat ke Supabase. Berjalan sendiri dan tidak
     // mengganggu snapshot lokal: kalau jaringan mati, snap lokal tetap
     // berjalan seperti biasa dan salinan dikirim ulang nanti.
     w.setInterval(function () {
+      if (w.document && w.document.hidden) return;
       try { if (w.Supa && w.Supa.cadangan) w.Supa.cadangan(); } catch (e) {}
     }, VAULT_EVERY_MS);
   }

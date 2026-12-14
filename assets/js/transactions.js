@@ -860,17 +860,63 @@
     }
   }
 
-  function render() {
-    renderHome();
-    renderGroupFilter();
-    renderHistory();
-    renderRecap();
-    renderBankView();
+  var _dirty = { home: true, history: true, bank: true };
+
+  function render(forceAll) {
+    var cur = (w.App && w.App.view) || 'home';
+    if (forceAll) {
+      _dirty.home = false;
+      _dirty.history = false;
+      _dirty.bank = false;
+      renderHome();
+      renderGroupFilter();
+      renderHistory();
+      renderRecap();
+      renderBankView();
+    } else if (cur === 'history') {
+      _dirty.history = false;
+      _dirty.home = true;
+      _dirty.bank = true;
+      renderGroupFilter();
+      renderHistory();
+    } else if (cur === 'bank' || cur === 'kas') {
+      _dirty.bank = false;
+      _dirty.home = true;
+      _dirty.history = true;
+      renderBankView();
+    } else if (cur === 'home' || cur === 'recap') {
+      _dirty.home = false;
+      _dirty.history = true;
+      _dirty.bank = true;
+      renderHome();
+      renderRecap();
+    } else {
+      // View aktif bukan Cashflow (mis. Mas Cim, Workflow, Ronce): tunda rebuild DOM sampai tab dibuka
+      _dirty.home = true;
+      _dirty.history = true;
+      _dirty.bank = true;
+    }
     try {
       if (w.TargetUI && typeof w.TargetUI.render === 'function' && w.App && w.App.view === 'target') {
         w.TargetUI.render();
       }
     } catch (e) {}
+  }
+
+  function renderIfDirty(view) {
+    var v = view || (w.App && w.App.view) || 'home';
+    if ((v === 'home' || v === 'recap') && _dirty.home) {
+      _dirty.home = false;
+      renderHome();
+      renderRecap();
+    } else if (v === 'history' && _dirty.history) {
+      _dirty.history = false;
+      renderGroupFilter();
+      renderHistory();
+    } else if ((v === 'bank' || v === 'kas') && _dirty.bank) {
+      _dirty.bank = false;
+      renderBankView();
+    }
   }
 
   /* =========================================================
@@ -2270,14 +2316,16 @@
       recapYM = S.shiftMonth(recapYM, -1);
       bankYM = recapYM;
       filter.from = recapYM + '-01'; filter.to = recapYM + '-31';
-      renderRecap(); renderHistory(); renderBankView(); TG.haptic('select');
+      _dirty.home = false; _dirty.history = true; _dirty.bank = true;
+      renderRecap(); TG.haptic('select');
     });
     var rNextBtn = $('#rNext');
     if (rNextBtn) rNextBtn.addEventListener('click', function () {
       recapYM = S.shiftMonth(recapYM, 1);
       bankYM = recapYM;
       filter.from = recapYM + '-01'; filter.to = recapYM + '-31';
-      renderRecap(); renderHistory(); renderBankView(); TG.haptic('select');
+      _dirty.home = false; _dirty.history = true; _dirty.bank = true;
+      renderRecap(); TG.haptic('select');
     });
 
     /* --- Dana Bank Month Switcher --- */
@@ -2286,14 +2334,16 @@
       bankYM = S.shiftMonth(bankYM || recapYM, -1);
       recapYM = bankYM;
       filter.from = recapYM + '-01'; filter.to = recapYM + '-31';
-      renderRecap(); renderHistory(); renderBankView(); TG.haptic('select');
+      _dirty.home = true; _dirty.history = true; _dirty.bank = false;
+      renderBankView(); TG.haptic('select');
     });
     var vbNextBtn = $('#vbNext');
     if (vbNextBtn) vbNextBtn.addEventListener('click', function () {
       bankYM = S.shiftMonth(bankYM || recapYM, 1);
       recapYM = bankYM;
       filter.from = recapYM + '-01'; filter.to = recapYM + '-31';
-      renderRecap(); renderHistory(); renderBankView(); TG.haptic('select');
+      _dirty.home = true; _dirty.history = true; _dirty.bank = false;
+      renderBankView(); TG.haptic('select');
     });
 
     /* --- Aksi di Tab Kas --- */
@@ -2361,11 +2411,11 @@
     });
 
     resetForm();
-    render();
+    render(true);
   }
 
   w.TxUI = {
-    init: init, render: render, money: money,
+    init: init, render: render, renderIfDirty: renderIfDirty, money: money,
     exportCSV: exportCSV, importCSV: importCSV,
     openAdd: openAdd, openEdit: openEdit, openDetail: openDetail,
     closeTxPage: closeTxPage, closeDetail: closeDetail,

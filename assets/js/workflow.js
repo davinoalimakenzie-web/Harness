@@ -1681,9 +1681,12 @@
       });
     }
 
-    // Cek segera setelah app siap, lalu pantau tiap 15 detik agar pengulangan tiap 5 menit tepat waktu
+    // Cek segera setelah app siap, lalu pantau tiap 15 detik saat terlihat agar pengulangan tetap tepat waktu
     setTimeout(checkReminderSchedule, 1800);
-    setInterval(checkReminderSchedule, 15000);
+    setInterval(function () {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      checkReminderSchedule();
+    }, 15000);
   }
 
   function setWorkflowTab(tabId) {

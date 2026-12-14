@@ -24,10 +24,10 @@
   'use strict';
 
   var KEY = 'ronce_data';
-  var PULL_MS = 15000;   // tarik tiap 15 detik
+  var PULL_MS = 30000;   // tarik tiap 30 detik
   var GAP = 1500;        // jeda minimum antar kiriman
 
-  var timer = null, sedangKirim = false, sedangTarik = false, terakhirKirim = 0;
+  var timer = null, sedangKirim = false, sedangTarik = false, terakhirKirim = 0, terakhirTarik = 0;
 
   function R() { return w.Ronce; }
   function siap() {
@@ -37,9 +37,11 @@
 
   /* Tarik dokumen dari server lalu gabung ke data lokal.
      senyap=true dipakai saat dipanggil internal (tidak melempar error). */
-  function tarik() {
+  function tarik(diam) {
     if (!siap() || sedangTarik) return Promise.resolve(false);
+    if (diam && (Date.now() - terakhirTarik) < 3000) return Promise.resolve(false);
     sedangTarik = true;
+    terakhirTarik = Date.now();
     return w.Supa.vaultGet(KEY).then(function (baris) {
       sedangTarik = false;
       var jauh = baris && baris.isi;
@@ -79,11 +81,11 @@
        baru (HP mitra) langsung menerima datanya. */
     tarik().then(function () { kirim(); });
     if (timer) w.clearInterval(timer);
-    timer = w.setInterval(function () { tarik(); }, PULL_MS);
+    timer = w.setInterval(function () { if (!w.document.hidden) tarik(true); }, PULL_MS);
     w.document.addEventListener('visibilitychange', function () {
-      if (!w.document.hidden) tarik();
+      if (!w.document.hidden) tarik(true);
     });
-    w.addEventListener('focus', function () { tarik(); });
+    w.addEventListener('focus', function () { tarik(true); });
     w.addEventListener('storage', function (e) {
       if (e && e.key && String(e.key).indexOf('nava_ronce') === 0) {
         try { R()._muat(); } catch (err) {}
