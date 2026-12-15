@@ -748,15 +748,26 @@
 
         (function () {
           var activeHomeTab = (M.homeTab === 'transaksi') ? 'transaksi' : 'cashflow';
-          return '<div class="mc-home-tabs" role="tablist" aria-label="Menu Beranda Mas Cim">' +
-            '<button type="button" class="mc-htab' + (activeHomeTab === 'cashflow' ? ' on' : '') + '" data-mc-htab="cashflow" role="tab" aria-selected="' + (activeHomeTab === 'cashflow' ? 'true' : 'false') + '">Cashflow</button>' +
-            '<button type="button" class="mc-htab' + (activeHomeTab === 'transaksi' ? ' on' : '') + '" data-mc-htab="transaksi" role="tab" aria-selected="' + (activeHomeTab === 'transaksi' ? 'true' : 'false') + '">Transaksi</button>' +
-            '<button type="button" class="mc-htab mc-htab-act" id="cfAdd">Out/Modal/Tool</button>' +
-          '</div>' +
-          '<div class="mc-cf-embed">' +
-            (activeHomeTab === 'transaksi'
-              ? renderDailyTxListHtml(M.cf)
-              : renderCashflowSectionHtml(M.cf, { showList: false, showAddBtn: false })) +
+          var icoCash = '<svg class="mc-htab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h4"/></svg>';
+          var icoTx = '<svg class="mc-htab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 17v-4M12 17v-6M15 17v-2"/></svg>';
+          var icoOut = '<svg class="mc-htab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M8.5 7.5L12 4l3.5 3.5"/><path d="M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>';
+          return '<div class="mc-folder-wrap">' +
+            '<div class="mc-home-tabs" role="tablist" aria-label="Menu Beranda Mas Cim">' +
+              '<button type="button" class="mc-htab mc-htab-1' + (activeHomeTab === 'cashflow' ? ' on' : '') + '" data-mc-htab="cashflow" role="tab" aria-selected="' + (activeHomeTab === 'cashflow' ? 'true' : 'false') + '">' +
+                icoCash + '<span class="mc-htab-lbl">Cashflow</span>' +
+              '</button>' +
+              '<button type="button" class="mc-htab mc-htab-2' + (activeHomeTab === 'transaksi' ? ' on' : '') + '" data-mc-htab="transaksi" role="tab" aria-selected="' + (activeHomeTab === 'transaksi' ? 'true' : 'false') + '">' +
+                icoTx + '<span class="mc-htab-lbl">Transaksi</span>' +
+              '</button>' +
+              '<button type="button" class="mc-htab mc-htab-3 mc-htab-act" id="cfAdd">' +
+                icoOut + '<span class="mc-htab-lbl">Out/Modal/Tool</span>' +
+              '</button>' +
+            '</div>' +
+            '<div class="mc-cf-embed">' +
+              (activeHomeTab === 'transaksi'
+                ? renderDailyTxListHtml(M.cf)
+                : renderCashflowSectionHtml(M.cf, { showList: false, showAddBtn: false })) +
+            '</div>' +
           '</div>';
         })() +
       '</div>';
