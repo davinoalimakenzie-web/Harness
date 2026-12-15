@@ -1487,22 +1487,30 @@
 
     html += '</div>'; // tutup .mc-sticky
 
-    // Pelanggan
+    var hasValidWaInit = validWa(d.whatsapp);
+    var savedWaInit = hasValidWaInit && isContactSaved(d.whatsapp);
+    var floppySvg = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>' +
+      '<polyline points="17 21 17 13 7 13 7 21"></polyline>' +
+      '<polyline points="7 3 7 8 15 8"></polyline>' +
+    '</svg>';
+
+    // Pelanggan — komposisi 1 baris sejajar: Nama 47,5% | WhatsApp 47,5% | Disket Save 5% (tampil saat WA valid)
     html += '<div class="mc-sec" id="qnPelanggan">Pelanggan &amp; WhatsApp</div>' +
       '<div class="mc-field mc-pelanggan"><span class="mc-lbl">Nama Pelanggan &amp; WhatsApp *</span>' +
-      '<div class="mc-pelanggan-flex" id="fPelangganRow">' +
-        '<div class="mc-dyn-col" id="fNameWrap">' +
+      '<div class="mc-pelanggan-flex' + (hasValidWaInit ? ' has-save-icon' : '') + '" id="fPelangganRow">' +
+        '<div class="mc-pel-col mc-pel-name" id="fNameWrap">' +
           '<input class="mc-inp" id="fName" value="' + esc(d.customer_name) +
             '" placeholder="Nama Pelanggan *" autocomplete="name">' +
         '</div>' +
-        '<div class="mc-wa mc-dyn-col" id="fWaWrap">' +
+        '<div class="mc-pel-col mc-pel-wa" id="fWaWrap">' +
           '<input class="mc-inp" id="fWa" inputmode="tel" value="' + esc(d.whatsapp) +
-            '" placeholder="WhatsApp * (Wajib)">' +
-          '<button type="button" class="mc-wa-save-btn' + (validWa(d.whatsapp) ? (isContactSaved(d.whatsapp) ? ' is-saved' : '') : ' mc-none') + '" id="fSaveContactFast" title="Simpan kontak ke HP atau WhatsApp">' + (validWa(d.whatsapp) && isContactSaved(d.whatsapp) ? '✓ Tersimpan' : '💾 Save') + '</button>' +
+            '" placeholder="WhatsApp *">' +
         '</div>' +
+        '<button type="button" class="mc-wa-save-btn' + (hasValidWaInit ? (savedWaInit ? ' is-saved' : '') : ' mc-none') + '" id="fSaveContactFast" title="' + (savedWaInit ? 'Kontak tersimpan (ketuk untuk buka ulang)' : 'Simpan kontak ke HP atau WhatsApp') + '" aria-label="' + (savedWaInit ? 'Kontak tersimpan' : 'Simpan kontak') + '">' + floppySvg + '</button>' +
       '</div></div>';
 
-    // Unit — brand + Estimasi Biaya (otomatis terisi ke Sparepart).
+    // Unit — Brand penuh di baris atas, lalu dropdown Estimasi Biaya & DP sejajar 1 baris di bawahnya.
     var autoPartHtml = '';
     if (d.parts && d.parts.length && (parseInt(d.parts[0].capital_cost, 10) > 0) && d.est_sel !== 'Lainnya') {
       var modalPart = parseInt(d.parts[0].capital_cost, 10) || 0;
@@ -1518,43 +1526,44 @@
     html += '<div class="mc-sec" id="qnDevice">Device &amp; Estimasi Biaya</div>' +
       '<div class="mc-field">' +
         '<span class="mc-lbl">Device *</span>' +
-        '<div class="mc-row2">' +
-          '<select class="mc-inp" id="fBrand"><option value="">Pilih brand</option>' +
-            (w.CalcUI && w.CalcUI.BRANDS ? w.CalcUI.BRANDS : []).map(function (b) {
-              return '<option value="' + esc(b.id) + '"' +
-                (d.brand_id === b.id ? ' selected' : '') + '>' + esc(b.name) + '</option>';
-            }).join('') +
-            // Brand di luar daftar tetap bisa dicatat: pilih "Lainnya…" lalu
-            // tulis namanya di kolom di bawah.
-            '<option value="Lainnya"' + (d.brand_id === 'Lainnya' ? ' selected' : '') +
-            '>Lainnya\u2026</option>' +
-          '</select>' +
-          '<select class="mc-inp" id="fEstimasi"><option value="">Estimasi Biaya</option>' +
-            '<option value="Lainnya">Lainnya (isi sendiri)\u2026</option></select>' +
-        '</div>' +
-        autoPartHtml +
+        '<select class="mc-inp" id="fBrand"><option value="">Pilih brand</option>' +
+          (w.CalcUI && w.CalcUI.BRANDS ? w.CalcUI.BRANDS : []).map(function (b) {
+            return '<option value="' + esc(b.id) + '"' +
+              (d.brand_id === b.id ? ' selected' : '') + '>' + esc(b.name) + '</option>';
+          }).join('') +
+          // Brand di luar daftar tetap bisa dicatat: pilih "Lainnya…" lalu
+          // tulis namanya di kolom di bawah.
+          '<option value="Lainnya"' + (d.brand_id === 'Lainnya' ? ' selected' : '') +
+          '>Lainnya\u2026</option>' +
+        '</select>' +
         '<input class="mc-inp sm' + (d.brand_id === 'Lainnya' ? '' : ' mc-none') +
         '" id="fBrandLain" value="' + esc(d.brand_lain || '') +
         '" placeholder="Nama brand (hanya jika pilih Lainnya\u2026)">' +
         // Kolom model HP hanya terbuka kalau harganya belum ada di Kalkulator.
         '<input class="mc-inp sm mc-none" id="fSeriLain" value="' + esc(d.seri_lain || '') +
         '" placeholder="Model HP">' +
-        '<div class="mc-est-dp-row" id="fEstGroup">' +
-          '<div class="mc-field mc-none" id="fEstManualCol">' +
-            '<span class="mc-lbl sm">Total Biaya (Estimasi)</span>' +
-            '<div class="mc-calc-field">' +
-              '<input class="mc-inp sm" id="fEstManual" inputmode="text" value="' +
-              esc(d.est_manual || '') + '" placeholder="Estimasi biaya (Rp)">' +
-              '<button type="button" class="mc-btn-calc" data-target="fEstManual" title="Buka Kalkulator Cerdas">🧮</button>' +
-            '</div>' +
+        '<div class="mc-row2 mc-est-dp-pair" id="fEstDpRow">' +
+          '<div class="mc-field" id="fEstSelectCol">' +
+            '<span class="mc-lbl sm">Estimasi Biaya</span>' +
+            '<select class="mc-inp" id="fEstimasi"><option value="">Estimasi Biaya</option>' +
+              '<option value="Lainnya">Lainnya (isi sendiri)\u2026</option></select>' +
           '</div>' +
           '<div class="mc-field" id="fDpCol">' +
-            '<span class="mc-lbl sm">Uang Muka / DP (Rp) <span class="mc-sec-note" id="fDpNote">opsional, jika pelanggan menitipkan DP</span></span>' +
+            '<span class="mc-lbl sm">Uang Muka / DP</span>' +
             '<div class="mc-calc-field">' +
-              '<input class="mc-inp sm" id="fDp" inputmode="numeric" value="' +
-              esc(d.dp_manual ? d.dp_manual : (d.dp ? rupiah(d.dp) : '')) + '" placeholder="Rp 0 (kosongkan bila belum bayar)">' +
+              '<input class="mc-inp" id="fDp" inputmode="numeric" value="' +
+              esc(d.dp_manual ? d.dp_manual : (d.dp ? rupiah(d.dp) : '')) + '" placeholder="Rp 0 (opsional)">' +
               '<button type="button" class="mc-btn-calc" data-target="fDp" title="Buka Kalkulator Cerdas">🧮</button>' +
             '</div>' +
+          '</div>' +
+        '</div>' +
+        autoPartHtml +
+        '<div class="mc-field mc-none" id="fEstManualCol" style="margin-top:8px">' +
+          '<span class="mc-lbl sm">Total Biaya (Estimasi)</span>' +
+          '<div class="mc-calc-field">' +
+            '<input class="mc-inp sm" id="fEstManual" inputmode="text" value="' +
+            esc(d.est_manual || '') + '" placeholder="Estimasi biaya (Rp)">' +
+            '<button type="button" class="mc-btn-calc" data-target="fEstManual" title="Buka Kalkulator Cerdas">🧮</button>' +
           '</div>' +
         '</div>' +
       '</div>';
@@ -1785,7 +1794,8 @@
     var btnFast = document.getElementById('fSaveContactFast');
     if (btnFast) {
       btnFast.classList.add('is-saved');
-      btnFast.textContent = '✓ Tersimpan';
+      btnFast.title = 'Kontak tersimpan (ketuk untuk buka ulang)';
+      btnFast.setAttribute('aria-label', 'Kontak tersimpan');
     }
   }
 
@@ -2331,25 +2341,16 @@
       isiEstimasi(brandSel, estSel, brandSel.value, estAktif);
 
       /* Kolom manual (nama brand, model, estimasi) hanya dibuka saat memang
-         dipakai, supaya form tetap ringkas. Saat "Lainnya" aktif, Total Biaya
-         dan Uang Muka / DP tampil sejajar dalam satu baris. */
+         dipakai, supaya form tetap ringkas. Brand penuh di atas, sedangkan
+         Estimasi Biaya dan Uang Muka / DP selalu sejajar dalam satu baris. */
       function syncUnitUI() {
         var brandLainIn = $('#fBrandLain');
         if (brandLainIn) brandLainIn.classList.toggle('mc-none', brandSel.value !== 'Lainnya');
         var manual = estSel.value === 'Lainnya';
         var seriLainIn = $('#fSeriLain');
-        var estGrp = $('#fEstGroup');
         var estManCol = $('#fEstManualCol');
-        var dpNote = $('#fDpNote');
-        var dpInpEl = $('#fDp');
         if (seriLainIn) seriLainIn.classList.toggle('mc-none', !manual);
         if (estManCol) estManCol.classList.toggle('mc-none', !manual);
-        if (estGrp) {
-          estGrp.classList.toggle('mc-row2', manual);
-          estGrp.classList.toggle('is-paired', manual);
-        }
-        if (dpNote) dpNote.classList.toggle('mc-none', manual);
-        if (dpInpEl) dpInpEl.placeholder = manual ? 'Rp 0 (opsional)' : 'Rp 0 (kosongkan bila belum bayar)';
       }
       syncUnitUI();
       /* Baris harga yang sedang tertampil menjadi patokan readDraft(): selama
@@ -2400,38 +2401,27 @@
       if (brandLainIn) brandLainIn.addEventListener('input', function () { readDraft(); });
     }
 
-    // Tombol Save kontak muncul begitu nomor WhatsApp valid & ukuran kolom Nama/WA dinamis
+    // Ikon Save disket (5%) hanya aktif & tampil setelah nomor WhatsApp valid;
+    // Nama pelanggan 47,5% & WhatsApp 47,5% tetap sejajar 1 baris tanpa melewati tepi.
     var nameIn = $('#fName');
     var waIn = $('#fWa');
-    var nameWrap = $('#fNameWrap');
-    var waWrap = $('#fWaWrap');
+    var pelangganRow = $('#fPelangganRow');
     var saveContactFastBtn = $('#fSaveContactFast');
-    function syncDynamicPelangganWidth() {
-      if (!nameWrap || !waWrap) return;
-      var nLen = nameIn ? String(nameIn.value || '').trim().length : 0;
-      var wLen = waIn ? String(waIn.value || '').trim().length : 0;
-      var hasSaveBtn = !!(waIn && validWa(waIn.value));
-      var nWeight = Math.max(12, Math.min(34, nLen + 8));
-      var wWeight = Math.max(12, Math.min(34, wLen + 8 + (hasSaveBtn ? 6 : 0)));
-      nameWrap.style.flexGrow = String(nWeight);
-      waWrap.style.flexGrow = String(wWeight);
-    }
     function updateWaSaveBtnVisibility() {
       if (!saveContactFastBtn || !waIn) return;
       var hasValidWa = validWa(waIn.value);
       saveContactFastBtn.classList.toggle('mc-none', !hasValidWa);
+      if (pelangganRow) pelangganRow.classList.toggle('has-save-icon', hasValidWa);
       if (hasValidWa) {
         var already = isContactSaved(waIn.value);
         saveContactFastBtn.classList.toggle('is-saved', already);
-        saveContactFastBtn.textContent = already ? '✓ Tersimpan' : '💾 Save';
+        saveContactFastBtn.title = already ? 'Kontak tersimpan (ketuk untuk buka ulang)' : 'Simpan kontak ke HP atau WhatsApp';
+        saveContactFastBtn.setAttribute('aria-label', already ? 'Kontak tersimpan' : 'Simpan kontak');
       } else {
         saveContactFastBtn.classList.remove('is-saved');
-        saveContactFastBtn.textContent = '💾 Save';
+        saveContactFastBtn.title = 'Simpan kontak ke HP atau WhatsApp';
+        saveContactFastBtn.setAttribute('aria-label', 'Simpan kontak');
       }
-      syncDynamicPelangganWidth();
-    }
-    if (nameIn) {
-      nameIn.addEventListener('input', syncDynamicPelangganWidth);
     }
     if (waIn) {
       waIn.addEventListener('input', updateWaSaveBtnVisibility);
@@ -4373,7 +4363,7 @@
       body += '<div class="mc-receipt-gate ' + (sentNow ? 'ok' : 'pending') + '" id="rcptGateStatus" style="margin-top:10px">' +
         (sentNow
           ? '<span>✓ <b>Syarat Terpenuhi.</b> Status <b>Progress</b> siap dibuka.</span>'
-          : '<span>🔒 <b>Wajib kirim:</b> Pilih <b>Kirim Link</b> (otomatis ke kontak tersimpan) atau <b>Lewati Kirim Link</b> untuk membuka status <b>Progress</b>.</span>') +
+          : '<span>🔒 <b>Wajib kirim:</b> Pilih <b>Kirim Link</b> atau <b>Lewati</b> di bawah untuk membuka status <b>Progress</b>.</span>') +
       '</div>';
     }
 
@@ -4404,7 +4394,6 @@
       }
       function taruh(b) { if (wrap) wrap.appendChild(b); }
 
-      var goProgressBtn = null;
       function markSent(via) {
         if (typeof opts.onSent === 'function') opts.onSent(via);
         var stBox = scope.querySelector('#rcptGateStatus');
@@ -4414,57 +4403,45 @@
             ? '<span>✓ <b>Kirim Link Dilewati!</b> Status <b>Progress</b> sudah terbuka.</span>'
             : '<span>✓ <b>Tanda Terima Terkirim!</b> Status <b>Progress</b> sudah terbuka.</span>';
         }
-        if (goProgressBtn) {
-          goProgressBtn.classList.remove('mc-none');
-        }
       }
 
-      if (link) {
-        var sendBtn = tombol('💬 Kirim Link', function () {
-          var targetWa = resolveReceiptTargetWa(o);
-          var teks = ('Tanda terima unit ' + (o.customerName || '') +
-            ' (' + (o.device || '') + ')' +
-            (o.complaint ? '\nKendala: ' + o.complaint : '') +
-            (o.intakeCondition ? '\nKelengkapan: ' + o.intakeCondition : '') +
-            '\nEstimasi biaya: ' + rupiah(o.totalCost) +
-            '\n\nLihat tanda terima:\n' + link).replace(/&/g, '＆');
-          var url = targetWa
-            ? ('https://wa.me/' + encodeURIComponent(targetWa) + '?text=' + encodeURIComponent(teks))
-            : ('https://wa.me/?text=' + encodeURIComponent(teks));
-          openExternalUrl(url);
-          markSent('whatsapp');
-        });
-        sendBtn.id = 'rcptSendLinkBtn';
-        taruh(sendBtn);
-
+      var sendBtn = tombol('Kirim Link', function () {
+        if (!link) return;
+        var targetWa = resolveReceiptTargetWa(o);
+        var teks = ('Tanda terima unit ' + (o.customerName || '') +
+          ' (' + (o.device || '') + ')' +
+          (o.complaint ? '\nKendala: ' + o.complaint : '') +
+          (o.intakeCondition ? '\nKelengkapan: ' + o.intakeCondition : '') +
+          '\nEstimasi biaya: ' + rupiah(o.totalCost) +
+          '\n\nLihat tanda terima:\n' + link).replace(/&/g, '＆');
+        var url = targetWa
+          ? ('https://wa.me/' + encodeURIComponent(targetWa) + '?text=' + encodeURIComponent(teks))
+          : ('https://wa.me/?text=' + encodeURIComponent(teks));
+        openExternalUrl(url);
+        markSent('whatsapp');
         if (opts.requireSend) {
-          var skipBtn = tombol('⏭ Lewati Kirim Link', function () {
-            markSent('skipped');
-            tutupSheet();
-            toast('Link dilewati — status Progress sudah terbuka');
-            if (w.TG && w.TG.haptic) w.TG.haptic('select');
-          }, false, 'mc-ghost-btn');
-          skipBtn.id = 'rcptSkipBtn';
-          taruh(skipBtn);
-        }
-
-        taruh(tombol('Salin Link Tanda Terima', function () {
-          copyText(link, 'Link tanda terima disalin');
-          markSent('copy');
-        }, false, 'mc-ghost-btn'));
-        taruh(tombol('Buka Pratinjau Tanda Terima', function () {
-          openExternalUrl(link);
-        }, false, 'mc-ghost-btn'));
-      }
-
-      if (opts.requireSend && typeof opts.onProceedProgress === 'function') {
-        goProgressBtn = tombol('✓ Lanjut Simpan & Buka Progress', function () {
           tutupSheet();
-          opts.onProceedProgress();
-        }, false, 'mc-primary' + (opts.alreadySent ? '' : ' mc-none'));
-        goProgressBtn.id = 'rcptGoProgress';
-        taruh(goProgressBtn);
-      }
+          toast('Link dikirim — status Progress sudah terbuka');
+        }
+      }, !link, 'mc-primary');
+      sendBtn.id = 'rcptSendLinkBtn';
+      taruh(sendBtn);
+
+      var skipBtn = tombol('Lewati', function () {
+        markSent('skipped');
+        tutupSheet();
+        if (opts.requireSend) toast('Link dilewati — status Progress sudah terbuka');
+        if (w.TG && w.TG.haptic) w.TG.haptic('select');
+      }, false, 'mc-ghost-btn');
+      skipBtn.id = 'rcptSkipBtn';
+      taruh(skipBtn);
+
+      var previewBtn = tombol('Preview', function () {
+        if (!link) return;
+        openExternalUrl(link);
+      }, !link, 'mc-ghost-btn');
+      previewBtn.id = 'rcptPreviewBtn';
+      taruh(previewBtn);
     });
   }
 
