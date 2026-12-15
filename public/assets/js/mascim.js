@@ -1510,12 +1510,14 @@
         '<button type="button" class="mc-wa-save-btn' + (hasValidWaInit ? (savedWaInit ? ' is-saved' : '') : ' mc-none') + '" id="fSaveContactFast" title="' + (savedWaInit ? 'Kontak tersimpan (ketuk untuk buka ulang)' : 'Simpan kontak ke HP atau WhatsApp') + '" aria-label="' + (savedWaInit ? 'Kontak tersimpan' : 'Simpan kontak') + '">' + floppySvg + '</button>' +
       '</div></div>';
 
-    // Unit — Brand penuh di baris atas, lalu dropdown Estimasi Biaya & DP sejajar 1 baris di bawahnya.
+    // Unit — Baris 1: Brand & Estimasi Biaya sejajar; kolom manual Brand/Model di bawahnya bila Lainnya;
+    // Baris 2: Total Biaya (auto dari Estimasi & bisa diedit) & Uang Muka / DP selalu sejajar 1 baris.
+    var totalEstNum = parseInt(String(d.total_cost || '').replace(/\D/g, ''), 10) || 0;
+    var estDisplayVal = d.est_manual ? d.est_manual : (totalEstNum > 0 ? rupiah(totalEstNum) : '');
     var autoPartHtml = '';
     if (d.parts && d.parts.length && (parseInt(d.parts[0].capital_cost, 10) > 0) && d.est_sel !== 'Lainnya') {
       var modalPart = parseInt(d.parts[0].capital_cost, 10) || 0;
-      var totalEst = parseInt(d.total_cost, 10) || 0;
-      var jasaEst = totalEst > modalPart ? (totalEst - modalPart) : 0;
+      var jasaEst = totalEstNum > modalPart ? (totalEstNum - modalPart) : 0;
       autoPartHtml = '<div class="mc-money sm" id="fPartAutoBox" style="margin-top:8px">' +
         '<div><span>Sparepart Otomatis</span><b>' + esc(d.parts[0].part_name) + '</b></div>' +
         '<div><span>Modal Part (Kalkulator)</span><b class="neg">' + rupiah(modalPart) + '</b></div>' +
@@ -1525,28 +1527,37 @@
 
     html += '<div class="mc-sec" id="qnDevice">Device &amp; Estimasi Biaya</div>' +
       '<div class="mc-field">' +
-        '<span class="mc-lbl">Device *</span>' +
-        '<select class="mc-inp" id="fBrand"><option value="">Pilih brand</option>' +
-          (w.CalcUI && w.CalcUI.BRANDS ? w.CalcUI.BRANDS : []).map(function (b) {
-            return '<option value="' + esc(b.id) + '"' +
-              (d.brand_id === b.id ? ' selected' : '') + '>' + esc(b.name) + '</option>';
-          }).join('') +
-          // Brand di luar daftar tetap bisa dicatat: pilih "Lainnya…" lalu
-          // tulis namanya di kolom di bawah.
-          '<option value="Lainnya"' + (d.brand_id === 'Lainnya' ? ' selected' : '') +
-          '>Lainnya\u2026</option>' +
-        '</select>' +
-        '<input class="mc-inp sm' + (d.brand_id === 'Lainnya' ? '' : ' mc-none') +
-        '" id="fBrandLain" value="' + esc(d.brand_lain || '') +
-        '" placeholder="Nama brand (hanya jika pilih Lainnya\u2026)">' +
-        // Kolom model HP hanya terbuka kalau harganya belum ada di Kalkulator.
-        '<input class="mc-inp sm mc-none" id="fSeriLain" value="' + esc(d.seri_lain || '') +
-        '" placeholder="Model HP">' +
-        '<div class="mc-row2 mc-est-dp-pair" id="fEstDpRow">' +
+        '<div class="mc-row2 mc-unit-pair" id="fUnitRow">' +
+          '<div class="mc-field" id="fBrandCol">' +
+            '<span class="mc-lbl sm">Device / Brand *</span>' +
+            '<select class="mc-inp" id="fBrand"><option value="">Pilih brand</option>' +
+              (w.CalcUI && w.CalcUI.BRANDS ? w.CalcUI.BRANDS : []).map(function (b) {
+                return '<option value="' + esc(b.id) + '"' +
+                  (d.brand_id === b.id ? ' selected' : '') + '>' + esc(b.name) + '</option>';
+              }).join('') +
+              '<option value="Lainnya"' + (d.brand_id === 'Lainnya' ? ' selected' : '') +
+              '>Lainnya\u2026</option>' +
+            '</select>' +
+          '</div>' +
           '<div class="mc-field" id="fEstSelectCol">' +
             '<span class="mc-lbl sm">Estimasi Biaya</span>' +
             '<select class="mc-inp" id="fEstimasi"><option value="">Estimasi Biaya</option>' +
               '<option value="Lainnya">Lainnya (isi sendiri)\u2026</option></select>' +
+          '</div>' +
+        '</div>' +
+        '<input class="mc-inp sm' + (d.brand_id === 'Lainnya' ? '' : ' mc-none') +
+        '" id="fBrandLain" value="' + esc(d.brand_lain || '') +
+        '" placeholder="Nama brand (hanya jika pilih Lainnya\u2026)">' +
+        '<input class="mc-inp sm mc-none" id="fSeriLain" value="' + esc(d.seri_lain || '') +
+        '" placeholder="Model HP">' +
+        '<div class="mc-row2 mc-est-dp-pair" id="fEstDpRow">' +
+          '<div class="mc-field" id="fEstManualCol">' +
+            '<span class="mc-lbl sm">Total Biaya</span>' +
+            '<div class="mc-calc-field">' +
+              '<input class="mc-inp" id="fEstManual" inputmode="text" value="' +
+              esc(estDisplayVal) + '" placeholder="Rp 0">' +
+              '<button type="button" class="mc-btn-calc" data-target="fEstManual" title="Buka Kalkulator Cerdas">🧮</button>' +
+            '</div>' +
           '</div>' +
           '<div class="mc-field" id="fDpCol">' +
             '<span class="mc-lbl sm">Uang Muka / DP</span>' +
@@ -1558,14 +1569,6 @@
           '</div>' +
         '</div>' +
         autoPartHtml +
-        '<div class="mc-field mc-none" id="fEstManualCol" style="margin-top:8px">' +
-          '<span class="mc-lbl sm">Total Biaya (Estimasi)</span>' +
-          '<div class="mc-calc-field">' +
-            '<input class="mc-inp sm" id="fEstManual" inputmode="text" value="' +
-            esc(d.est_manual || '') + '" placeholder="Estimasi biaya (Rp)">' +
-            '<button type="button" class="mc-btn-calc" data-target="fEstManual" title="Buka Kalkulator Cerdas">🧮</button>' +
-          '</div>' +
-        '</div>' +
       '</div>';
 
     // Kendala & kondisi unit
@@ -2043,12 +2046,12 @@
     d.est_manual = (($('#fEstManual') || {}).value || '').trim();
     d.modal_manual = '';
     d.jasa_manual = '';
-    var seri = '', est = '';
+    var seri = '', est = '', presetEst = '';
     var partFromEst = null;
     if (d.est_sel && d.est_sel !== 'Lainnya') {
-      /* Nilai dropdown = "SERI|ruleId". Estimasi diambil ULANG dari data
-         Kalkulator (bukan dari teks label) supaya Total Biaya nota persis
-         sama dengan angka Kalkulator walau labelnya dirapikan nanti. */
+      /* Nilai dropdown = "SERI|ruleId". Estimasi diambil dari Kalkulator
+         untuk mengisi otomatis Total Biaya, namun tetap bisa disunting
+         langsung lewat kolom Total Biaya. */
       var bits = String(d.est_sel).split('|');
       seri = bits[0] || '';
       var pilih = ((w.Store && w.Store.state && w.Store.state.templates) || [])
@@ -2057,7 +2060,7 @@
           return p && p.brandId === brandId && p.series === seri && p.ruleId === bits[1];
         })[0];
       if (pilih) {
-        est = String(parseInt(pilih.est, 10) || 0);
+        presetEst = String(parseInt(pilih.est, 10) || 0);
         var partCost = parseInt(pilih.part, 10) || 0;
         var r = ruleByRuleId(pilih.ruleId);
         var partName = (r && (r.name || r.id)) || pilih.ruleId || 'Sparepart';
@@ -2066,10 +2069,18 @@
         }
       }
     } else if (d.est_sel === 'Lainnya') {
-      // Model + estimasi diketik manual: harga ini yang jadi Total Biaya nota.
       seri = d.seri_lain;
-      var evalEst = smartVal(d.est_manual);
-      if (evalEst) est = String(evalEst);
+    }
+
+    var evalEst = smartVal(d.est_manual);
+    if (d.est_sel !== estAwalForm) {
+      est = d.est_manual ? (evalEst ? String(evalEst) : '') : presetEst;
+    } else if (d.est_manual !== estManualAwal) {
+      est = evalEst ? String(evalEst) : '';
+    } else if (presetEst) {
+      est = presetEst;
+    } else if (evalEst) {
+      est = String(evalEst);
     }
 
     /* Update sparepart:
@@ -2098,12 +2109,8 @@
       var lama = pisahDevice(d.device);
       if (lama[0] && lama[0] === brandId && lama[1]) seri = lama[1];
     }
-    /* Total Biaya mengikuti pilihan Estimasi Biaya HANYA kalau sumber
-       angkanya benar-benar berubah sejak form digambar (dropdown diganti
-       ATAU angka manual diketik ulang). Kalau tidak berubah, angka yang
-       tersimpan dibiarkan apa adanya — pemakai boleh mengoreksinya manual
-       di layar detail, dan mengedit hal lain di form ini tidak boleh
-       menghapus koreksi itu. */
+    /* Total Biaya mengikuti pilihan Estimasi Biaya atau suntingan langsung
+       pada kolom Total Biaya (selalu tampil di baris kedua). */
     if (d.est_sel !== estAwalForm || d.est_manual !== estManualAwal) {
       d.total_cost = est;
     } else if (d.total_cost === '' && est) d.total_cost = est;
@@ -2340,31 +2347,48 @@
       }
       isiEstimasi(brandSel, estSel, brandSel.value, estAktif);
 
-      /* Kolom manual (nama brand, model, estimasi) hanya dibuka saat memang
-         dipakai, supaya form tetap ringkas. Brand penuh di atas, sedangkan
-         Estimasi Biaya dan Uang Muka / DP selalu sejajar dalam satu baris. */
+      /* Kolom manual (nama brand, model) dibuka tepat di bawah Baris 1 saat
+         memilih Lainnya, sedangkan Total Biaya dan Uang Muka / DP selalu
+         tampil sejajar dalam satu baris di bawahnya. */
       function syncUnitUI() {
         var brandLainIn = $('#fBrandLain');
         if (brandLainIn) brandLainIn.classList.toggle('mc-none', brandSel.value !== 'Lainnya');
         var manual = estSel.value === 'Lainnya';
         var seriLainIn = $('#fSeriLain');
-        var estManCol = $('#fEstManualCol');
         if (seriLainIn) seriLainIn.classList.toggle('mc-none', !manual);
-        if (estManCol) estManCol.classList.toggle('mc-none', !manual);
       }
       syncUnitUI();
+
+      function syncTotalFromPreset(clearWhenEmpty) {
+        var estManEl = $('#fEstManual');
+        if (!estManEl) return;
+        var val = estSel.value || '';
+        if (val && val !== 'Lainnya') {
+          var bits = String(val).split('|');
+          var seriSel = bits[0] || '';
+          var pilih = ((w.Store && w.Store.state && w.Store.state.templates) || [])
+            .map(function (t) { return t.payload || t; })
+            .filter(function (p) {
+              return p && p.brandId === brandSel.value && p.series === seriSel && p.ruleId === bits[1];
+            })[0];
+          var estNum = pilih ? (parseInt(pilih.est, 10) || 0) : 0;
+          estManEl.value = estNum > 0 ? rupiah(estNum) : '';
+        } else if (clearWhenEmpty && estAwalForm && estAwalForm !== 'Lainnya') {
+          estManEl.value = '';
+        }
+      }
+
       /* Baris harga yang sedang tertampil menjadi patokan readDraft(): selama
          pemakai tidak mengubahnya, Total Biaya nota tidak diturunkan ulang
          dari Kalkulator. */
       estAwalForm = estSel.value || '';
       /* Angka manual ikut dicatat sebagai patokan yang sama, supaya Total
-         Biaya di layar detail tidak dianggap "berubah" hanya karena kolom
-         ini belum pernah disentuh. */
+         Biaya yang sudah disunting tidak dianggap berubah kalau tidak disentuh. */
       estManualAwal = (($('#fEstManual') || {}).value || '').trim();
 
       var estManIn = $('#fEstManual');
       if (estManIn) {
-        setupSmartCalcInput(estManIn, 'Total Biaya (Estimasi)', function () {
+        setupSmartCalcInput(estManIn, 'Total Biaya', function () {
           readDraft();
         });
         estManIn.addEventListener('input', function () { readDraft(); });
@@ -2386,14 +2410,19 @@
           // Dropdown estimasi diisi ulang dari brand yang baru; "Lainnya"
           // ditandai otomatis kalau brand itu belum punya harga di Kalkulator.
           isiEstimasi(brandSel, estSel, brandSel.value, '');
-          // readDraft() dulu supaya M.draft.device terisi dari select yang
-          // barusan berubah, dan field lain yang sudah diketik tidak hilang.
+          syncTotalFromPreset(true);
+          // readDraft() dulu supaya M.draft.device & total_cost terisi dari
+          // select yang barusan berubah.
           readDraft();
           render();
         });
       });
       estSel.addEventListener('change', function () {
-        dgnFokus(function () { readDraft(); render(); });
+        dgnFokus(function () {
+          syncTotalFromPreset(true);
+          readDraft();
+          render();
+        });
       });
       // Mengetik di kolom manual tidak perlu menggambar ulang form (kursor
       // akan hilang), cukup disalin ke draft supaya ikut tersimpan.
