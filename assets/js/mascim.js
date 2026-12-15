@@ -42,8 +42,10 @@
   var estManualAwal = '';
 
   var M = {
-    view: 'home',        // home | list | form | detail | money
+    view: 'home',        // home | list | form | detail | money | calc
     tab: 'cashflow',     // cashflow | bank
+    homeTab: 'cashflow', // cashflow | transaksi
+    homeOpenDay: '',     // YYYY-MM-DD tanggal yang sedang dibuka di tab Transaksi
     editing: null,       // id nota saat edit
     draft: null,         // isian form
     lock: false,         // kunci tombol Simpan saat proses berjalan
@@ -744,10 +746,19 @@
           '</button>' +
         '</div>' +
 
-        '<div class="mc-cf-embed">' +
-          '<div class="mc-sec">Cashflow</div>' +
-          renderCashflowSectionHtml(M.cf) +
-        '</div>' +
+        (function () {
+          var activeHomeTab = (M.homeTab === 'transaksi') ? 'transaksi' : 'cashflow';
+          return '<div class="mc-home-tabs" role="tablist" aria-label="Menu Beranda Mas Cim">' +
+            '<button type="button" class="mc-htab' + (activeHomeTab === 'cashflow' ? ' on' : '') + '" data-mc-htab="cashflow" role="tab" aria-selected="' + (activeHomeTab === 'cashflow' ? 'true' : 'false') + '">Cashflow</button>' +
+            '<button type="button" class="mc-htab' + (activeHomeTab === 'transaksi' ? ' on' : '') + '" data-mc-htab="transaksi" role="tab" aria-selected="' + (activeHomeTab === 'transaksi' ? 'true' : 'false') + '">Transaksi</button>' +
+            '<button type="button" class="mc-htab mc-htab-act" id="cfAdd">Out/Modal/Tool</button>' +
+          '</div>' +
+          '<div class="mc-cf-embed">' +
+            (activeHomeTab === 'transaksi'
+              ? renderDailyTxListHtml(M.cf)
+              : renderCashflowSectionHtml(M.cf, { showList: false, showAddBtn: false })) +
+          '</div>';
+        })() +
       '</div>';
 
     bindMoney();
@@ -5676,7 +5687,66 @@
     return s;
   }
 
-  function renderCashflowSectionHtml(d) {
+  function dayLabelMc(dateStr) {
+    if (!dateStr || dateStr === 'lainnya') return 'Lainnya';
+    if (w.Store && typeof w.Store.dayLabel === 'function') return w.Store.dayLabel(dateStr);
+    var today = hariIni();
+    if (dateStr === today) return 'Hari ini';
+    var ms = Date.parse(dateStr + 'T00:00:00Z');
+    if (isNaN(ms)) return dateStr;
+    return new Date(ms).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'short', timeZone: 'UTC' });
+  }
+
+  function renderDailyTxListHtml(d) {
+    if (!d) {
+      return '<div class="mc-card"><div class="mc-skel"></div><div class="mc-skel"></div></div>';
+    }
+    var entries = Array.isArray(d.entries) ? d.entries : [];
+    if (!entries.length) {
+      return '<p class="mc-empty">Belum ada transaksi pada bulan ini.</p>';
+    }
+    var byDay = {};
+    entries.forEach(function (e) {
+      var dayKey = toWibYMD(e.entryDate || e.createdAt) || 'lainnya';
+      if (!byDay[dayKey]) byDay[dayKey] = [];
+      byDay[dayKey].push(e);
+    });
+    var dates = Object.keys(byDay).sort().reverse();
+    var html = '<div class="mc-count">' + entries.length + ' transaksi · ' + dates.length + ' hari</div>';
+    html += '<div class="mc-day-list">';
+    html += dates.map(function (dayKey) {
+      var items = byDay[dayKey];
+      var rin = 0, rout = 0;
+      items.forEach(function (it) {
+        rin += Number(it.moneyIn) || 0;
+        rout += Number(it.moneyOut) || 0;
+      });
+      var isOpen = (M.homeOpenDay === dayKey);
+      return '<div class="day-group mc-day-group' + (isOpen ? ' open' : '') + '" data-day="' + esc(dayKey) + '">' +
+        '<button type="button" class="day-head mc-day-head" data-mc-day="' + esc(dayKey) + '" aria-expanded="' + (isOpen ? 'true' : 'false') + '">' +
+          '<div class="day-head-left">' +
+            '<span class="day-chevron" aria-hidden="true">▶</span>' +
+            '<span class="day-title">' + esc(dayLabelMc(dayKey)) + '</span>' +
+            '<span class="day-badge">' + items.length + '</span>' +
+          '</div>' +
+          '<div class="day-head-right">' +
+            (rin ? '<span class="amt-pos">+' + ringkas(rin) + '</span> ' : '') +
+            (rout ? '<span class="amt-neg">\u2212' + ringkas(rout) + '</span>' : '') +
+          '</div>' +
+        '</button>' +
+        '<div class="day-items mc-day-items"' + (isOpen ? '' : ' style="display:none;"') + '>' +
+          items.map(cfRow).join('') +
+        '</div>' +
+      '</div>';
+    }).join('');
+    html += '</div>';
+    return html;
+  }
+
+  function renderCashflowSectionHtml(d, opts) {
+    opts = opts || {};
+    var showList = (opts.showList !== false);
+    var showAddBtn = (opts.showAddBtn !== false);
     if (!d) {
       return '<div class="mc-card"><div class="mc-skel"></div><div class="mc-skel"></div></div>';
     }
@@ -5688,7 +5758,6 @@
     var dpUnpaid = sm.dpUnpaid != null ? sm.dpUnpaid : 0;
     var totalSetelah = (sm.netAfterPartOutBon != null) ? sm.netAfterPartOutBon
       : (sm.netServiceFee != null ? sm.netServiceFee : (moneyIn - partModal - otherExpense));
-    var entries = Array.isArray(d.entries) ? d.entries : [];
 
     var html = '';
     // Baris 1: Uang Masuk & Sparepart
@@ -5705,10 +5774,13 @@
       '<b class="pos" style="color:#f59e0b;">' + rupiah(dpUnpaid) + '</b></div>' +
       '<div><span>Total setelah Part/Out/Modal</span><b class="' + (totalSetelah >= 0 ? 'pos' : 'neg') + '">' + rupiah(totalSetelah) + '</b></div></div>';
 
-    html += '<button class="mc-primary sm" id="cfAdd" style="margin-top:8px;">+ Out/Modal/Tool</button>';
+    if (showAddBtn) {
+      html += '<button class="mc-primary sm" id="cfAdd" style="margin-top:8px;">+ Out/Modal/Tool</button>';
+    }
 
-    html += '<div class="mc-count">' + entries.length + ' transaksi</div>';
-    html += entries.length ? entries.map(cfRow).join('') : '<p class="mc-empty">Belum ada transaksi pada bulan ini.</p>';
+    if (showList) {
+      html += renderDailyTxListHtml(d);
+    }
     return html;
   }
 
@@ -5952,6 +6024,34 @@
 
     var sEl = screen();
     if (sEl) {
+      Array.prototype.forEach.call(sEl.querySelectorAll('[data-mc-htab]'), function (btn) {
+        btn.addEventListener('click', function () {
+          var nextTab = btn.getAttribute('data-mc-htab') === 'transaksi' ? 'transaksi' : 'cashflow';
+          if (M.homeTab === nextTab) return;
+          M.homeTab = nextTab;
+          if (w.TG && w.TG.haptic) w.TG.haptic('select');
+          render();
+        });
+      });
+      Array.prototype.forEach.call(sEl.querySelectorAll('[data-mc-day]'), function (btn) {
+        btn.addEventListener('click', function () {
+          var clickedDay = btn.getAttribute('data-mc-day') || '';
+          var willOpen = (M.homeOpenDay !== clickedDay);
+          M.homeOpenDay = willOpen ? clickedDay : '';
+          var groups = sEl.querySelectorAll('.mc-day-group');
+          for (var gi = 0; gi < groups.length; gi++) {
+            var g = groups[gi];
+            var gDay = g.getAttribute('data-day');
+            var openNow = (gDay === M.homeOpenDay);
+            g.classList.toggle('open', openNow);
+            var hd = g.querySelector('[data-mc-day]');
+            if (hd) hd.setAttribute('aria-expanded', openNow ? 'true' : 'false');
+            var bodyEl = g.querySelector('.mc-day-items');
+            if (bodyEl) bodyEl.style.display = openNow ? '' : 'none';
+          }
+          if (w.TG && w.TG.haptic) w.TG.haptic('select');
+        });
+      });
       Array.prototype.forEach.call(sEl.querySelectorAll('[data-cf-del]'), function (btn) {
         btn.addEventListener('click', function () {
           var id = btn.dataset.cfDel;
@@ -6100,8 +6200,15 @@
               tutupSheet();
               if (w.TG && w.TG.haptic) w.TG.haptic('success');
               toast('Transaksi Out/Modal/Tool tercatat');
+              M.homeTab = 'transaksi';
+              M.homeOpenDay = date;
+              var savedYM = ymOf(date);
+              if (savedYM) {
+                M.dashYM = savedYM;
+                M.cfYM = savedYM;
+              }
               if (M.view === 'home') reload();
-              else { loadMoney(); reload(); }
+              else { M.view = 'home'; reload(); }
             }).catch(function (e) {
               b.disabled = false;
               b.textContent = 'Verifikasi PIN & Simpan';
@@ -6242,6 +6349,10 @@
     m.setAttribute('aria-hidden', 'false');
     document.body.classList.add('mc-open');
     if (initial) M.view = initial;
+    if (!initial || initial === 'home') {
+      M.homeTab = 'cashflow';
+      M.homeOpenDay = '';
+    }
     if (initial === 'form') {
       M.draft = blankDraft();
       M.editing = null;
@@ -6292,12 +6403,14 @@
       // Navigasi Filter Bulan Dashboard Mascim
       if (e.target.id === 'dashPrevMonth' || e.target.closest('#dashPrevMonth')) {
         M.dashYM = shiftMonth(M.dashYM || ymOf(hariIni()), -1);
+        M.homeOpenDay = '';
         reload();
         if (w.TG && w.TG.haptic) w.TG.haptic('select');
         return;
       }
       if (e.target.id === 'dashNextMonth' || e.target.closest('#dashNextMonth')) {
         M.dashYM = shiftMonth(M.dashYM || ymOf(hariIni()), 1);
+        M.homeOpenDay = '';
         reload();
         if (w.TG && w.TG.haptic) w.TG.haptic('select');
         return;
