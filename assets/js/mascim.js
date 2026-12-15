@@ -608,9 +608,45 @@
     } catch (eOr) {}
   }
 
+  function restoreCalcDom() {
+    var pane = document.getElementById('ronceTab-servis');
+    var ronceApp = document.getElementById('ronceApp');
+    if (!pane || !ronceApp) return;
+    if (pane.parentElement !== ronceApp) {
+      var afterRonce = document.getElementById('kalkPane-ronce');
+      if (afterRonce && afterRonce.parentNode === ronceApp) {
+        ronceApp.insertBefore(pane, afterRonce.nextSibling);
+      } else {
+        ronceApp.appendChild(pane);
+      }
+    }
+    if (w.RonceUI && typeof w.RonceUI.renderMainTab === 'function' && w.App && w.App.view === 'ronce') {
+      w.RonceUI.renderMainTab();
+    } else {
+      pane.hidden = true;
+    }
+  }
+
+  function renderCalc(s) {
+    setBar('Kalkulator Servis');
+    s.innerHTML = '<div class="mc-pad mc-calc-host" id="mcCalcHost"></div>';
+    var host = document.getElementById('mcCalcHost');
+    var pane = document.getElementById('ronceTab-servis');
+    if (!host || !pane) {
+      if (host) host.innerHTML = '<p class="mc-empty">Kalkulator Servis tidak tersedia.</p>';
+      return;
+    }
+    host.appendChild(pane);
+    pane.hidden = false;
+    if (w.CalcUI && typeof w.CalcUI.renderList === 'function') {
+      try { w.CalcUI.renderList(); } catch (eCalc) {}
+    }
+  }
+
   function render() {
     var s = screen();
     if (!s) return;
+    restoreCalcDom();
     if (M.view === 'list') {
       enterLandscape();
       renderList(s);
@@ -620,11 +656,12 @@
       else if (M.view === 'form') renderForm(s);
       else if (M.view === 'detail') renderDetail(s);
       else if (M.view === 'money') renderMoney(s);
+      else if (M.view === 'calc') renderCalc(s);
     }
   }
 
   /* =========================================================
-     BERANDA — ringkasan + tombol utama + 5 servis terbaru
+     BERANDA — ringkasan + sabuk + cashflow menyatu
      ========================================================= */
   function renderHome(s) {
     setBar('Beranda');
@@ -639,7 +676,7 @@
 
     s.innerHTML =
       '<div class="mc-pad">' +
-        // Hero Card Saldo Cashflow dengan filter bulan (persis sama seperti Cashflow Arus Kas)
+        // Hero Card Saldo Cashflow dengan filter bulan
         '<div class="mc-hero" style="padding:12px 14px;">' +
           '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">' +
             '<div style="display:flex;align-items:center;gap:8px;">' +
@@ -699,19 +736,21 @@
               '</svg>' +
             '</button>' +
           '</div>' +
-          '<button type="button" class="mc-kr-wing mc-kr-right" data-mv="money">' +
+          '<button type="button" class="mc-kr-wing mc-kr-right" data-mv="calc">' +
             '<span class="mc-kr-buckle-in">' +
-              '<b>Cashflow</b>' +
-              '<span>Arus kas</span>' +
+              '<b>Kalkulator</b>' +
+              '<span>Harga servis</span>' +
             '</span>' +
           '</button>' +
         '</div>' +
 
-        '<div class="mc-sec">5 Servis Terbaru</div>' +
-        (d.recent && d.recent.length
-          ? d.recent.map(orderCard).join('')
-          : '<p class="mc-empty">Belum ada garapan pada ' + esc(monthLabel(ymCurrent)) + '. Tekan <b>Input</b> untuk mulai.</p>') +
+        '<div class="mc-cf-embed">' +
+          '<div class="mc-sec">Cashflow</div>' +
+          renderCashflowSectionHtml(M.cf) +
+        '</div>' +
       '</div>';
+
+    bindMoney();
   }
 
   /* ------------------------------------------------------------------
@@ -5630,6 +5669,49 @@
      "Tunai"/"Rekening Saya". Tombol Out/Bon dan Atur Saldo Awal
      juga pindah ke sana.
      ========================================================= */
+  function cfLabel(t) {
+    var s = String(t || '').trim();
+    if (s === 'Pembayaran Servis' || s === 'Pembayaran Service') return 'Komisi';
+    if (s === 'Modal Sparepart') return 'Sparepart';
+    return s;
+  }
+
+  function renderCashflowSectionHtml(d) {
+    if (!d) {
+      return '<div class="mc-card"><div class="mc-skel"></div><div class="mc-skel"></div></div>';
+    }
+    var sm = d.summary || {};
+    var moneyIn = sm.moneyIn != null ? sm.moneyIn : 0;
+    var partModal = sm.partModal != null ? sm.partModal : 0;
+    var otherExpense = sm.otherExpense != null ? sm.otherExpense : 0;
+    var qrisTf = sm.qrisTf != null ? sm.qrisTf : 0;
+    var dpUnpaid = sm.dpUnpaid != null ? sm.dpUnpaid : 0;
+    var totalSetelah = (sm.netAfterPartOutBon != null) ? sm.netAfterPartOutBon
+      : (sm.netServiceFee != null ? sm.netServiceFee : (moneyIn - partModal - otherExpense));
+    var entries = Array.isArray(d.entries) ? d.entries : [];
+
+    var html = '';
+    // Baris 1: Uang Masuk & Sparepart
+    html += '<div class="mc-money"><div><span>Uang Masuk</span><b class="pos">' + rupiah(moneyIn) + '</b></div>' +
+      '<div><span>Sparepart</span><b class="neg">' + rupiah(partModal) + '</b></div></div>';
+
+    // Baris 2: Out/Modal/Tool & QRIS / TF
+    html += '<div class="mc-money"><div><span>Out/Modal/Tool</span><b class="neg">' + rupiah(otherExpense) + '</b></div>' +
+      '<div><span>QRIS / TF</span><b class="pos" style="color:#38bdf8;">' + rupiah(qrisTf) + '</b></div></div>';
+
+    // Baris 3: Tombol/Kartu DP & Total setelah Part/Out/Modal
+    html += '<div class="mc-money"><div id="cfBtnDp" style="cursor:pointer;" title="Klik untuk lihat rincian DP nota belum lunas">' +
+      '<span style="display:flex;align-items:center;justify-content:space-between;">DP <small style="font-size:9.5px;color:#94a3b8;cursor:pointer;">(Belum Lunas) ℹ️</small></span>' +
+      '<b class="pos" style="color:#f59e0b;">' + rupiah(dpUnpaid) + '</b></div>' +
+      '<div><span>Total setelah Part/Out/Modal</span><b class="' + (totalSetelah >= 0 ? 'pos' : 'neg') + '">' + rupiah(totalSetelah) + '</b></div></div>';
+
+    html += '<button class="mc-primary sm" id="cfAdd" style="margin-top:8px;">+ Out/Modal/Tool</button>';
+
+    html += '<div class="mc-count">' + entries.length + ' transaksi</div>';
+    html += entries.length ? entries.map(cfRow).join('') : '<p class="mc-empty">Belum ada transaksi pada bulan ini.</p>';
+    return html;
+  }
+
   function renderMoney(s) {
     setBar('Cashflow');
     var d = M.cf;
@@ -5639,14 +5721,6 @@
     var monthBal = (sm && sm.balance != null) ? sm.balance : 0;
     var totalAvail = (M.cfAll && M.cfAll.summary && M.cfAll.summary.balance != null)
       ? M.cfAll.summary.balance : monthBal;
-
-    var moneyIn = sm.moneyIn != null ? sm.moneyIn : 0;
-    var partModal = sm.partModal != null ? sm.partModal : 0;
-    var otherExpense = sm.otherExpense != null ? sm.otherExpense : 0;
-    var qrisTf = sm.qrisTf != null ? sm.qrisTf : 0;
-    var dpUnpaid = sm.dpUnpaid != null ? sm.dpUnpaid : 0;
-    var totalSetelah = (sm.netAfterPartOutBon != null) ? sm.netAfterPartOutBon
-      : (sm.netServiceFee != null ? sm.netServiceFee : (moneyIn - partModal - otherExpense));
 
     // Strip Filter Bulan, Saldo Perbulan Ini (di bawah bulan) & Total Saldo Akumulasi (di sebelah kanan)
     html += '<div class="card" style="margin-bottom:12px;padding:10px 14px;background:#141a17;border:1px solid #26302b;border-radius:14px;">' +
@@ -5666,25 +5740,7 @@
       '</div>' +
     '</div>';
 
-    // Baris 1: Uang Masuk & Modal Sparepart
-    html += '<div class="mc-money"><div><span>Uang Masuk</span><b class="pos">' + rupiah(moneyIn) + '</b></div>' +
-      '<div><span>Modal Sparepart</span><b class="neg">' + rupiah(partModal) + '</b></div></div>';
-
-    // Baris 2: Out/Modal/Tool & QRIS / TF (posisi di atas Total setelah Part/Out/Modal)
-    html += '<div class="mc-money"><div><span>Out/Modal/Tool</span><b class="neg">' + rupiah(otherExpense) + '</b></div>' +
-      '<div><span>QRIS / TF</span><b class="pos" style="color:#38bdf8;">' + rupiah(qrisTf) + '</b></div></div>';
-
-    // Baris 3: Tombol/Kartu DP & Total setelah Part/Out/Modal
-    html += '<div class="mc-money"><div id="cfBtnDp" style="cursor:pointer;" title="Klik untuk lihat rincian DP nota belum lunas">' +
-      '<span style="display:flex;align-items:center;justify-content:space-between;">DP <small style="font-size:9.5px;color:#94a3b8;cursor:pointer;">(Belum Lunas) ℹ️</small></span>' +
-      '<b class="pos" style="color:#f59e0b;">' + rupiah(dpUnpaid) + '</b></div>' +
-      '<div><span>Total setelah Part/Out/Modal</span><b class="' + (totalSetelah >= 0 ? 'pos' : 'neg') + '">' + rupiah(totalSetelah) + '</b></div></div>';
-
-    html += '<button class="mc-primary sm" id="cfAdd" style="margin-top:8px;">+ Out/Modal/Tool</button>';
-
-    html += '<div class="mc-count">' + d.entries.length + ' transaksi</div>';
-    html += d.entries.length ? d.entries.map(cfRow).join('') : '<p class="mc-empty">Belum ada transaksi pada bulan ini.</p>';
-
+    html += renderCashflowSectionHtml(d);
     html += '</div>';
     s.innerHTML = html;
     bindMoney();
@@ -5726,7 +5782,7 @@
 
   function cfRow(e) {
     return '<div class="mc-row">' +
-      '<div class="mc-row-l"><b>' + esc(e.entryType) + '</b><span>' + tgl(e.entryDate) +
+      '<div class="mc-row-l"><b>' + esc(cfLabel(e.entryType)) + '</b><span>' + tgl(e.entryDate) +
         (e.description ? ' · ' + esc(e.description) : '') + '</span>' +
         (e.lastEditReason ? '<span class="mc-cf-edited-note">✎ Revisi: ' + esc(e.lastEditReason) + '</span>' : '') +
       '</div>' +
@@ -5762,7 +5818,7 @@
     var html =
       '<div class="mc-pin-dialog">' +
         '<div class="mc-cf-del-summary">' +
-          '<div class="mc-cf-del-top"><b>' + esc(entry.entryType) + '</b><b class="' + (entry.moneyIn ? 'pos' : 'neg') + '">' + esc(nomText) + '</b></div>' +
+          '<div class="mc-cf-del-top"><b>' + esc(cfLabel(entry.entryType)) + '</b><b class="' + (entry.moneyIn ? 'pos' : 'neg') + '">' + esc(nomText) + '</b></div>' +
           '<div class="mc-cf-del-meta">' + tgl(entry.entryDate) + (entry.description ? ' · ' + esc(entry.description) : '') + '</div>' +
         '</div>' +
         '<p class="mc-warn" style="margin:0;">Menghapus transaksi ini akan <b>menghapus permanen</b> entri ini sekaligus <b>mencabut mutasi terkait</b> pada Cashflow Mas Cim, Cashflow Alima, dan Dana Bank.</p>' +
@@ -5855,8 +5911,8 @@
           tutupSheet();
           if (w.TG && w.TG.haptic) w.TG.haptic('success');
           toast('Transaksi dihapus & mutasi Cashflow Alima / Dana Bank dicabut');
-          loadMoney();
-          reload();
+          if (M.view === 'home') reload();
+          else { loadMoney(); reload(); }
         }).catch(function (er) {
           delBtn.disabled = false;
           delBtn.textContent = 'Hapus Permanen & Cabut Transaksi';
@@ -5872,6 +5928,7 @@
     if (prev) {
       prev.addEventListener('click', function () {
         M.cfYM = shiftMonth(M.cfYM || ymOf(hariIni()), -1);
+        M.dashYM = M.cfYM;
         loadMoney();
         if (w.TG && w.TG.haptic) w.TG.haptic('select');
       });
@@ -5880,6 +5937,7 @@
     if (next) {
       next.addEventListener('click', function () {
         M.cfYM = shiftMonth(M.cfYM || ymOf(hariIni()), 1);
+        M.dashYM = M.cfYM;
         loadMoney();
         if (w.TG && w.TG.haptic) w.TG.haptic('select');
       });
@@ -6042,8 +6100,8 @@
               tutupSheet();
               if (w.TG && w.TG.haptic) w.TG.haptic('success');
               toast('Transaksi Out/Modal/Tool tercatat');
-              loadMoney();
-              reload();
+              if (M.view === 'home') reload();
+              else { loadMoney(); reload(); }
             }).catch(function (e) {
               b.disabled = false;
               b.textContent = 'Verifikasi PIN & Simpan';
@@ -6085,16 +6143,28 @@
 
   function reload() {
     // Tampilkan memuat lebih dulu supaya layar tidak pernah kosong
-    // selagi server sedang answering.
+    // selagi mesin lokal sedang menyiapkan ringkasan & cashflow.
     if (M.view === 'home' && !M.dash) showLoading();
     if (!M.dashYM) M.dashYM = ymOf(hariIni());
-    return api('GET', '/api/mascim/dashboard' + qs({ ym: M.dashYM }))
-      .then(function (r) { M.dash = r.dashboard; render(); updateToolInfo(); })
-      .catch(function (e) { if (M.view === 'home') renderOffline(e.message); });
+    M.cfYM = M.dashYM;
+    var mFrom = M.cfYM + '-01';
+    var mTo = M.cfYM + '-31';
+    return Promise.all([
+      api('GET', '/api/mascim/dashboard' + qs({ ym: M.dashYM })),
+      api('GET', '/api/mascim/cashflow' + qs({ from: mFrom, to: mTo })),
+      api('GET', '/api/mascim/cashflow?from=2000-01-01')
+    ]).then(function (res) {
+      M.dash = res[0].dashboard;
+      M.cf = res[1];
+      M.cfAll = res[2];
+      render();
+      updateToolInfo();
+    }).catch(function (e) { if (M.view === 'home') renderOffline(e.message); });
   }
 
   /** Placeholder memuat. */
   function showLoading() {
+    restoreCalcDom();
     var s = screen();
     if (!s) return;
     s.innerHTML = '<div class="mc-pad"><div class="mc-hero"><div class="mc-hero-lbl">Memuat data…</div>' +
@@ -6110,6 +6180,7 @@
      jaringan, jadi pesan "server tidak terjangkau" tidak lagi relevan.
   */
   function renderOffline(msg) {
+    restoreCalcDom();
     screen().innerHTML = '<div class="mc-pad"><p class="mc-empty">' +
       esc(msg || 'Data lokal tidak bisa dibuka') + '<br><br>' +
       'Modul ini menyimpan data di perangkat. Coba muat ulang aplikasi, ' +
@@ -6178,10 +6249,12 @@
     }
     if (M.view === 'money') loadMoney();
     else if (M.view === 'list') loadList();
+    else if (M.view === 'calc') render();
     else reload();
   }
 
   function close() {
+    restoreCalcDom();
     exitLandscape();
     var m = document.getElementById('mc');
     if (!m) return;
@@ -6301,6 +6374,7 @@
           };
         }
         if (v === 'form') { M.draft = blankDraft(); M.editing = null; render(); }
+        else if (v === 'calc') { render(); }
         else if (v === 'list') {
           enterLandscape();
           triggerNativeFullscreen();
@@ -6450,7 +6524,7 @@
     }
     if (M.view === 'form') { exitForm(); return; }
     if (M.view === 'detail') { M.view = 'list'; loadList(); return; }
-    if (M.view === 'list' || M.view === 'money') { M.view = 'home'; reload(); return; }
+    if (M.view === 'list' || M.view === 'money' || M.view === 'calc') { M.view = 'home'; reload(); return; }
     if (w.App && w.App.go) w.App.go('home');
     else close();
   }

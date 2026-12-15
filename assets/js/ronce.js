@@ -705,9 +705,18 @@
       rTabs.style.display = (mainTabAktif === 'ronce') ? '' : 'none';
     }
 
+    var ronceApp = $('#ronceApp');
     var paneRonce = $('#kalkPane-ronce');
     var paneServis = $('#ronceTab-servis');
     var paneRiasan = $('#kalkPane-riasan');
+
+    if (paneServis && ronceApp && paneServis.parentElement !== ronceApp) {
+      if (paneRonce && paneRonce.parentNode === ronceApp) {
+        ronceApp.insertBefore(paneServis, paneRonce.nextSibling);
+      } else {
+        ronceApp.appendChild(paneServis);
+      }
+    }
 
     if (paneRonce) paneRonce.hidden = (mainTabAktif !== 'ronce');
     if (paneServis) paneServis.hidden = (mainTabAktif !== 'servis');
