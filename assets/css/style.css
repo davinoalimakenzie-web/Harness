@@ -1909,30 +1909,46 @@ body.mc-open{ overflow:hidden; }
   color:#d29922; border-color:#d29922;
   background:rgba(210,153,34,.16); font-weight:700;
 }
-/* Nama + WhatsApp: ukuran awal seimbang & melebar dinamis sesuai panjang teks tanpa keluar tepi. */
+/* Nama 47,5% + WhatsApp 47,5% + Ikon Save Disket 5% sejajar 1 baris tanpa melewati tepi. */
 .mc-pelanggan-flex{
   display:flex;
-  flex-wrap:wrap;
-  gap:6px;
+  flex-wrap:nowrap;
+  gap:0;
   width:100%;
   max-width:100%;
   align-items:stretch;
   box-sizing:border-box;
+  overflow:hidden;
 }
-.mc-dyn-col{
-  flex:12 1 135px;
+.mc-pel-col{
   min-width:0;
   max-width:100%;
   box-sizing:border-box;
 }
-.mc-dyn-col > .mc-inp{
+.mc-pel-name{
+  flex:1 1 50%;
+  padding-right:4px;
+}
+.mc-pel-wa{
+  flex:1 1 50%;
+  padding-right:0;
+}
+.mc-pelanggan-flex.has-save-icon .mc-pel-name{
+  flex:0 0 47.5%;
+  width:47.5%;
+  padding-right:4px;
+}
+.mc-pelanggan-flex.has-save-icon .mc-pel-wa{
+  flex:0 0 47.5%;
+  width:47.5%;
+  padding-right:4px;
+}
+.mc-pel-col > .mc-inp{
   width:100%;
   min-width:0;
   max-width:100%;
   box-sizing:border-box;
 }
-.mc-pelanggan .mc-wa{ min-width:0; display:flex; gap:6px; }
-.mc-pelanggan .mc-wa .mc-inp{ min-width:0; flex:1 1 0; width:100%; }
 /* === TPL BRAND FILTER (daftar harga tersimpan) === */
 .tpl-brand-row {
   display: flex;
@@ -2330,12 +2346,14 @@ select.mc-inp{ appearance:none; }
 .mc-wa{ display:flex; gap:6px; }
 .mc-wa .mc-inp{ flex:1; }
 .mc-wa-save-btn{
-  flex:0 0 auto; display:inline-flex; align-items:center; justify-content:center; gap:4px;
-  padding:0 12px; background:var(--mc-grn, #22c55e); border:1px solid var(--mc-grn, #22c55e);
-  color:#04140b; border-radius:10px; font-size:13px; font-weight:700;
-  cursor:pointer; white-space:nowrap; transition:all .15s ease;
+  flex:0 0 5%; width:5%; max-width:5%; min-width:0; min-height:46px; height:46px;
+  display:inline-flex; align-items:center; justify-content:center;
+  padding:0; background:var(--mc-grn, #22c55e); border:1px solid var(--mc-grn, #22c55e);
+  color:#04140b; border-radius:8px; box-sizing:border-box; overflow:hidden;
+  cursor:pointer; transition:all .15s ease;
 }
-.mc-wa-save-btn:active{ transform:scale(0.96); opacity:0.9; }
+.mc-wa-save-btn svg{ display:block; width:82%; max-width:16px; height:auto; flex:0 0 auto; }
+.mc-wa-save-btn:active{ transform:scale(0.95); opacity:0.9; }
 .mc-wa-save-btn:hover{ filter:brightness(1.08); }
 .mc-wa-save-btn.is-saved{
   background:rgba(34,197,94,0.18);
@@ -2510,15 +2528,16 @@ select.mc-inp{ appearance:none; }
 }
 .mc-chip.on{ background:var(--mc-grn-d); border-color:var(--mc-grn); color:#eafff3; }
 .mc-chip.range{ margin-bottom:8px; }
-.mc-row2{ display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:6px; margin-bottom:6px; width:100%; max-width:100%; }
-.mc-row2 > *{ min-width:0; max-width:100%; }
+.mc-row2{ display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:6px; margin-bottom:6px; width:100%; max-width:100%; box-sizing:border-box; }
+.mc-row2 > *{ min-width:0; max-width:100%; box-sizing:border-box; }
 .mc-row2 > .mc-field{ margin:0; }
 .mc-row2 > .mc-ghost-btn{ margin:0; }
-.mc-est-dp-row{ margin-top:8px; width:100%; max-width:100%; }
-.mc-est-dp-row > .mc-field{ margin-bottom:0; }
-.mc-est-dp-row.mc-row2{ margin-top:6px; margin-bottom:0; align-items:end; }
-.mc-est-dp-row.is-paired .mc-lbl{
+.mc-est-dp-pair{ margin-top:8px; margin-bottom:0; align-items:end; }
+.mc-est-dp-pair .mc-lbl{
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:11.5px;
+}
+.mc-est-dp-pair .mc-inp{
+  height:46px; min-height:46px; width:100%; min-width:0; max-width:100%; box-sizing:border-box;
 }
 .mc-count{ font-size:12px; color:var(--mc-txt2); margin:10px 0 8px; }
 
@@ -3066,11 +3085,14 @@ select.mc-inp{ appearance:none; }
 }
 .mc-note-link small{ display:block; font-size:11px; color:var(--mc-txt2); margin-top:5px; line-height:1.5; }
 .mc-receipt-actions{
-  display:flex; flex-direction:column; gap:8px; margin-top:10px; padding-bottom:6px;
+  display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:6px;
+  margin-top:10px; padding-bottom:6px; width:100%; max-width:100%; box-sizing:border-box;
 }
 .mc-receipt-actions .mc-primary,
 .mc-receipt-actions .mc-ghost-btn{
-  width:100%; margin:0;
+  width:100%; min-width:0; margin:0; padding:0 6px; min-height:44px;
+  font-size:13px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  display:inline-flex; align-items:center; justify-content:center; box-sizing:border-box;
 }
 .mc-note-link.alt code{ background:rgba(239,68,68,.04); border-style:dashed; }
 .mc-noterevoked{
