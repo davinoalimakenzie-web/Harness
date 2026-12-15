@@ -4486,6 +4486,17 @@ button, .btn, .tool, .mini-btn, .tpl-brand-btn, .k-pick-btn, .nav-btn, .seg butt
 /* tombol status satu ketuk */
 .mc-next{ display:block; width:100%; margin:0 0 8px; }
 
+/* Cashflow menyatu di bawah Sabuk Kamen Rider pada Beranda Mas Cim */
+.mc-cf-embed{ margin-top:4px; padding-top:4px; }
+.mc-cf-embed .mc-sec{ margin-top:6px; }
+
+/* Kalkulator Servis saat dibuka dari sayap kanan sabuk Mas Cim */
+.mc-calc-host{ padding-top:8px; padding-bottom:20px; }
+#mcCalcHost #ronceTab-servis{
+  margin-left:0; margin-right:0; padding:0;
+  border-radius:14px; background:transparent;
+}
+
 /* ==========================================================================
    NAVA FUTURISTIC SKIN (2026-10-22)
    Bahasa visual Mas Cim dipakai di modul lain: Kalkulator Servis HP,

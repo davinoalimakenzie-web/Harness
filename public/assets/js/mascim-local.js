@@ -2279,7 +2279,7 @@
         var isCheckoutPay = !!(p.idemKey && String(p.idemKey).indexOf('taken-lunas-') === 0);
         if (!isCheckoutPay && p.paymentType !== 'DP' && o.takenAt == null) {
           // Legacy checkout without idemKey: hanya bila paymentType Pembayaran / Pelunasan
-          if (p.paymentType === 'Pembayaran' || p.paymentType === 'Pembayaran Servis' || p.paymentType === 'Pelunasan') {
+          if (p.paymentType === 'Pembayaran' || p.paymentType === 'Pembayaran Servis' || p.paymentType === 'Komisi' || p.paymentType === 'Pelunasan') {
             isCheckoutPay = true;
           }
         }
@@ -2302,7 +2302,7 @@
           }
           // Fallback untuk entri lama yang belum menyimpan paymentId
           var matchLegacyCf = removedPays.some(function (rp) {
-            if ((c.entryType === 'Pembayaran Servis' || c.entryType === 'Pelunasan') && c.moneyIn === rp.amount) {
+            if ((c.entryType === 'Komisi' || c.entryType === 'Pembayaran Servis' || c.entryType === 'Pelunasan') && c.moneyIn === rp.amount) {
               var t1 = Date.parse(c.createdAt || c.entryDate || '');
               var t2 = Date.parse(rp.createdAt || rp.paidAt || '');
               return isFinite(t1) && isFinite(t2) && Math.abs(t1 - t2) < 15000;
@@ -2600,7 +2600,7 @@
     if (!isCancelDiambil) {
       // Modal part otomatis jadi pengeluaran cashflow.
       addCashflowEntry({
-        orderId: orderId, entryType: 'Modal Sparepart',
+        orderId: orderId, entryType: 'Sparepart',
         description: name + ' — nota ' + refOf(order),
         moneyIn: 0, moneyOut: cost, entryDate: now
       });
@@ -2665,17 +2665,17 @@
       try { w.NavaBank.remove(bfBatalId); } catch (eNbOld2) {}
     }
 
-    // Cabut langsung entri Modal Sparepart di Mas Cim Cashflow (tanpa menciptakan entri Koreksi)
+    // Cabut langsung entri Sparepart di Mas Cim Cashflow (tanpa menciptakan entri Koreksi)
     if (p.capitalCost > 0) {
       var candCfs = db.cashflow.filter(function (c) {
-        if (!c || c.orderId !== order.id || c.entryType !== 'Modal Sparepart') return false;
+        if (!c || c.orderId !== order.id || (c.entryType !== 'Sparepart' && c.entryType !== 'Modal Sparepart')) return false;
         if (c.moneyOut !== p.capitalCost) return false;
         if (p.partName && String(c.description || '').indexOf(p.partName) === 0) return true;
         return false;
       });
       if (!candCfs.length) {
         candCfs = db.cashflow.filter(function (c) {
-          return c && c.orderId === order.id && c.entryType === 'Modal Sparepart' && c.moneyOut === p.capitalCost;
+          return c && c.orderId === order.id && (c.entryType === 'Sparepart' || c.entryType === 'Modal Sparepart') && c.moneyOut === p.capitalCost;
         });
       }
       var matchedCf = null;
@@ -2844,7 +2844,7 @@
       idemKey: p.idem_key || null, createdAt: now
     });
     addCashflowEntry({
-      orderId: orderId, paymentId: payId, entryType: type === 'DP' ? 'DP' : 'Pembayaran Servis',
+      orderId: orderId, paymentId: payId, entryType: type === 'DP' ? 'DP' : 'Komisi',
       description: (type === 'DP' ? 'DP Nota ' : 'Nota ') + refOf(order) + ' — ' + order.customerName,
       moneyIn: amount, moneyOut: 0, entryDate: paidAt
     });
@@ -2985,7 +2985,7 @@
       if (!c) return false;
       if (c.paymentId && c.paymentId === paymentId) return true;
       return c.orderId === row.orderId &&
-        (c.entryType === 'DP' || c.entryType === 'Pembayaran Servis' || c.entryType === 'Pelunasan') &&
+        (c.entryType === 'DP' || c.entryType === 'Komisi' || c.entryType === 'Pembayaran Servis' || c.entryType === 'Pelunasan') &&
         c.moneyIn === row.amount;
     })[0];
     if (matchedCfPay) {
@@ -3158,7 +3158,7 @@
     // Uang Masuk dari nota yang sudah lunas & transaksi pemasukan lainnya
     var pelunasanLunas = 0;
     list.forEach(function (r) {
-      if (r.entryType === 'Pembayaran Servis' || r.entryType === 'Pelunasan') {
+      if (r.entryType === 'Komisi' || r.entryType === 'Pembayaran Servis' || r.entryType === 'Pelunasan') {
         pelunasanLunas += r.moneyIn;
       } else if (r.entryType === 'DP') {
         // Jika nota pemilik DP ini sudah lunas, DP tergabung ke pelunasan lunas
@@ -3175,7 +3175,7 @@
     // Sesuai aturan:
     // "Saat belum lunas, nilai DP tercantum di tombol DP dan menambah di Uang Masuk. Saat pelunasan nota, DP tergabung dengan sisa pelunasan, ditarik dari tombol DP serta Uang Masuk, lalu terjadi pelunasan seperti biasa (tombol DP hanya mencatat DP dari nota yang BELUM lunas)."
     var totalMoneyIn = pelunasanLunas + dpUnpaid;
-    var partModal = bt('Modal Sparepart', 'out') - bt('Koreksi', 'in');
+    var partModal = bt('Sparepart', 'out') + bt('Modal Sparepart', 'out') - bt('Koreksi', 'in');
     var otherExpense = bt('Pengeluaran Lain', 'out') + bt('Out / Bon', 'out') + bt('Out/Modal/Tool', 'out');
     var netAfterPartOutBon = totalMoneyIn - partModal - otherExpense;
 
@@ -3356,7 +3356,7 @@
     recordDeletedId('deletedCashflowIds', id);
 
     // 2. Cabut mutasi terkait di Pembayaran, Sparepart, Order, Cashflow Alima & Dana Bank
-    if (r.entryType === 'Pembayaran Servis' || r.entryType === 'Pelunasan' || r.entryType === 'DP' || r.paymentId) {
+    if (r.entryType === 'Komisi' || r.entryType === 'Pembayaran Servis' || r.entryType === 'Pelunasan' || r.entryType === 'DP' || r.paymentId) {
       var matchedPay = null;
       if (r.paymentId) {
         matchedPay = db.payments.filter(function (p) { return p && p.id === r.paymentId; })[0] || null;
@@ -3404,7 +3404,7 @@
           ordPay.updatedAt = now;
         }
       }
-    } else if (r.entryType === 'Modal Sparepart') {
+    } else if (r.entryType === 'Sparepart' || r.entryType === 'Modal Sparepart') {
       var ordSp = r.orderId ? db.orders.filter(function (o) { return o && o.id === r.orderId; })[0] : null;
       var refStr = ordSp ? refOf(ordSp) : '';
       var rPartTs = Date.parse(r.createdAt || r.entryDate || '');
