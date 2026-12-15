@@ -4486,9 +4486,88 @@ button, .btn, .tool, .mini-btn, .tpl-brand-btn, .k-pick-btn, .nav-btn, .seg butt
 /* tombol status satu ketuk */
 .mc-next{ display:block; width:100%; margin:0 0 8px; }
 
-/* Cashflow menyatu di bawah Sabuk Kamen Rider pada Beranda Mas Cim */
-.mc-cf-embed{ margin-top:4px; padding-top:4px; }
+/* Bar tiga tombol sejajar di bawah Sabuk Kamen Rider (Cashflow | Transaksi | Out/Modal/Tool) */
+.mc-home-tabs{
+  display:grid;
+  grid-template-columns:minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.18fr);
+  gap:6px;
+  margin:10px 0 8px;
+}
+.mc-htab{
+  min-height:44px;
+  padding:0 8px;
+  border-radius:12px;
+  border:1px solid rgba(34,211,238,.18);
+  background:rgba(20,26,23,.95);
+  color:var(--mc-txt2, #8fa39a);
+  font:inherit;
+  font-size:12px;
+  font-weight:700;
+  letter-spacing:.25px;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  cursor:pointer;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  transition:transform .14s cubic-bezier(.16,1,.3,1), border-color .15s ease, background .15s ease, color .15s ease;
+}
+.mc-htab:active{ transform:scale(.97); }
+.mc-htab.on{
+  background:linear-gradient(135deg, var(--mc-cy, #22d3ee), #34d399);
+  color:#04140b;
+  border-color:transparent;
+  box-shadow:0 0 14px rgba(34,211,238,.28);
+}
+.mc-htab.mc-htab-act{
+  background:linear-gradient(135deg, #22c55e 0%, #16a34a 60%, #0e8f4b 100%);
+  color:#04140b;
+  border-color:transparent;
+  box-shadow:0 4px 14px rgba(34,197,94,.26), inset 0 1px 0 rgba(255,255,255,.3);
+}
+
+/* Cashflow & Transaksi menyatu di bawah Sabuk Kamen Rider pada Beranda Mas Cim */
+.mc-cf-embed{ margin-top:2px; padding-top:2px; }
 .mc-cf-embed .mc-sec{ margin-top:6px; }
+.mc-cf-embed .mc-count{ margin:2px 0 8px; }
+
+/* Grup transaksi harian terlipat ala Cashflow Alima dalam tema gelap Mas Cim */
+.mc-day-list{ display:flex; flex-direction:column; }
+.mc-day-group{
+  background:linear-gradient(180deg, rgba(27,35,31,.95), rgba(18,24,21,.95));
+  border:1px solid rgba(34,211,238,.14);
+  border-radius:12px;
+  margin-bottom:8px;
+  box-shadow:0 6px 18px rgba(0,0,0,.28);
+}
+.mc-day-group.open{ border-color:rgba(34,211,238,.36); }
+.mc-day-head{
+  min-height:46px;
+  padding:10px 12px;
+  background:transparent;
+  color:var(--mc-txt, #e8f0ec);
+}
+.mc-day-head:active{ background:rgba(34,211,238,.06); }
+.mc-day-head .day-chevron{ color:var(--mc-txt2, #8fa39a); }
+.mc-day-group.open .mc-day-head .day-chevron{ color:var(--mc-cy, #22d3ee); }
+.mc-day-head .day-title{
+  color:var(--mc-txt, #e8f0ec);
+  font-size:13.5px;
+  text-transform:none;
+}
+.mc-day-head .day-badge{
+  background:rgba(34,211,238,.14);
+  color:var(--mc-cy, #22d3ee);
+}
+.mc-day-head .day-head-right .amt-pos{ color:#30d97a; }
+.mc-day-head .day-head-right .amt-neg{ color:#ff6369; }
+.mc-day-items{
+  background:rgba(7,12,11,.72);
+  border-top:1px solid rgba(34,211,238,.12);
+  padding:7px;
+}
+.mc-day-items .mc-row:last-child{ margin-bottom:0; }
 
 /* Kalkulator Servis saat dibuka dari sayap kanan sabuk Mas Cim */
 .mc-calc-host{ padding-top:8px; padding-bottom:20px; }
