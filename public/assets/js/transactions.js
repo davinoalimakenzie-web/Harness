@@ -886,10 +886,11 @@
       renderBankView();
     } else if (cur === 'home' || cur === 'recap') {
       _dirty.home = false;
-      _dirty.history = true;
+      _dirty.history = false;
       _dirty.bank = true;
       renderHome();
       renderRecap();
+      renderHistory();
     } else {
       // View aktif bukan Cashflow (mis. Mas Cim, Workflow, Ronce): tunda rebuild DOM sampai tab dibuka
       _dirty.home = true;
@@ -905,10 +906,12 @@
 
   function renderIfDirty(view) {
     var v = view || (w.App && w.App.view) || 'home';
-    if ((v === 'home' || v === 'recap') && _dirty.home) {
+    if ((v === 'home' || v === 'recap') && (_dirty.home || _dirty.history)) {
       _dirty.home = false;
+      _dirty.history = false;
       renderHome();
       renderRecap();
+      renderHistory();
     } else if (v === 'history' && _dirty.history) {
       _dirty.history = false;
       renderGroupFilter();
@@ -1593,9 +1596,22 @@
     resetForm();
   }
 
+  function focusHistoryDate(dateStr) {
+    if (!dateStr) return;
+    openDays[dateStr] = true;
+    var ym = S.ymOf(dateStr);
+    if (ym && ym !== recapYM) {
+      recapYM = ym;
+      bankYM = ym;
+      filter.from = ym + '-01';
+      filter.to = ym + '-31';
+    }
+  }
+
   function submit() {
     if (saving) return;
     clearErr();
+    var txDateVal = (el.txDate && el.txDate.value) ? el.txDate.value : S.todayStr();
 
     // JIKA ADA TRANSAKSI DI POOL:
     if (txPool && txPool.length > 0) {
@@ -1605,7 +1621,7 @@
         if (!(type === 'in' && isLockedIncome(type, group, sub))) {
           var curForm = {
             type: type, group: group, sub: sub,
-            amount: curAmt, date: el.txDate.value,
+            amount: curAmt, date: txDateVal,
             note: (el.note.value || '').trim(),
             account_id: accountId || (Accounts.first() || { id: 'acc-cash' }).id
           };
@@ -1619,32 +1635,44 @@
       saving = true;
       el.okBtn.disabled = true;
 
-      setTimeout(function () {
-        var count = 0;
-        var batchId = Date.now();
-        txPool.forEach(function (tItem, i) {
-          Tx.create({
-            type: tItem.type,
-            group: tItem.group,
-            sub: tItem.sub,
-            amount: Number(tItem.amount),
-            date: tItem.date,
-            note: tItem.note,
-            account_id: tItem.account_id
-          }, 'pool-' + batchId + '-' + i);
+      var count = 0;
+      var saveFailed = false;
+      var batchId = Date.now();
+      var lastDate = null;
+      txPool.forEach(function (tItem, i) {
+        var rPool = Tx.create({
+          type: tItem.type,
+          group: tItem.group,
+          sub: tItem.sub,
+          amount: Number(tItem.amount),
+          date: tItem.date || txDateVal,
+          note: tItem.note,
+          account_id: tItem.account_id
+        }, 'pool-' + batchId + '-' + i);
+        if (!rPool || !rPool.ok || rPool.saved === false) {
+          saveFailed = true;
+        } else {
+          lastDate = tItem.date || txDateVal;
+          openDays[lastDate] = true;
           count++;
-        });
+        }
+      });
 
-        txPool = [];
-        renderTxPool();
-        saving = false;
-        el.okBtn.disabled = false;
-        toast(count + ' transaksi dari pool berhasil disimpan!');
+      if (lastDate) focusHistoryDate(lastDate);
+      txPool = [];
+      renderTxPool();
+      saving = false;
+      el.okBtn.disabled = false;
+      closeTxPage();
+      render();
+      if (saveFailed) {
+        toast('Sebagian transaksi gagal tersimpan permanen di memori HP!', 3200);
+        TG.haptic('warning');
+      } else {
+        toast(count + ' transaksi dari pool berhasil disimpan!', 2200, 'ok');
         TG.haptic('success');
-        closeTxPage();
-        render();
-        if (w.Sync) w.Sync.push().then(function () {});
-      }, 200);
+      }
+      if (w.Sync && typeof w.Sync.push === 'function') w.Sync.push();
       return;
     }
 
@@ -1657,7 +1685,7 @@
     var finalAmt = amountValue();
     var form = {
       type: type, group: group, sub: sub,
-      amount: finalAmt, date: el.txDate.value,
+      amount: finalAmt, date: txDateVal,
       note: (el.note.value || '').trim(),
       account_id: accountId || (Accounts.first() || { id: 'acc-cash' }).id
     };
@@ -1667,34 +1695,45 @@
     saving = true;
     el.okBtn.disabled = true;
 
-    setTimeout(function () {
-      var res;
-      if (editingId) {
-        res = Tx.update(editingId, {
-          type: form.type, group: form.group, sub: form.sub,
-          amount: Number(form.amount), date: form.date, note: form.note,
-          account_id: form.account_id
-        });
-        if (!res.ok) {
-          saving = false; el.okBtn.disabled = false; showErr(res.msg); return;
-        }
-      } else {
-        res = Tx.create({
-          type: form.type, group: form.group, sub: form.sub,
-          amount: Number(form.amount), date: form.date, note: form.note,
-          account_id: form.account_id
-        }, idemKey);
-      }
-      saving = false;
-      el.okBtn.disabled = false;
-      toast(res.duplicate ? 'Transaksi sudah tersimpan'
-        : (type === 'in' ? 'Pemasukan ' : 'Pengeluaran ') + money(form.amount) + ' tersimpan');
-      TG.haptic('success');
-      closeTxPage();
-      render();
-      // Kirim ke server bot (kalau terkonfigurasi & online)
-      if (w.Sync) w.Sync.push().then(function () {});
-    }, 200);
+    var res;
+    if (editingId) {
+      res = Tx.update(editingId, {
+        type: form.type, group: form.group, sub: form.sub,
+        amount: Number(form.amount), date: form.date, note: form.note,
+        account_id: form.account_id
+      });
+    } else {
+      res = Tx.create({
+        type: form.type, group: form.group, sub: form.sub,
+        amount: Number(form.amount), date: form.date, note: form.note,
+        account_id: form.account_id
+      }, idemKey);
+    }
+
+    saving = false;
+    el.okBtn.disabled = false;
+
+    if (!res || !res.ok) {
+      showErr((res && res.msg) || 'Gagal menyimpan transaksi');
+      TG.haptic('warning');
+      return;
+    }
+    if (res.saved === false) {
+      showErr('Memori penyimpanan perangkat penuh! Hapus cache atau cadangkan data.');
+      TG.haptic('warning');
+      return;
+    }
+
+    focusHistoryDate(form.date);
+    var savedMsg = res.duplicate
+      ? 'Transaksi sudah tersimpan'
+      : (form.type === 'in' ? 'Pemasukan ' : 'Pengeluaran ') + money(form.amount) + ' tersimpan';
+    closeTxPage();
+    render();
+    toast(savedMsg, 2200, 'ok');
+    TG.haptic('success');
+    // Sinkron otomatis langsung ke Supabase
+    if (w.Sync && typeof w.Sync.push === 'function') w.Sync.push();
   }
 
   /* =========================================================
@@ -1852,6 +1891,7 @@
       render();
       TG.haptic('success');
       showUndo(id);
+      if (w.Sync && typeof w.Sync.push === 'function') w.Sync.push();
     });
   }
 
@@ -1868,11 +1908,15 @@
   }
   function doUndo() {
     if (!undoId) return;
-    Tx.restore(undoId);
+    var restored = Tx.restore(undoId);
+    if (restored && restored.tx && restored.tx.transaction_date) {
+      focusHistoryDate(restored.tx.transaction_date);
+    }
     hideUndo();
     render();
     TG.haptic('success');
-    toast('Transaksi dipulihkan');
+    toast('Transaksi dipulihkan', 2200, 'ok');
+    if (w.Sync && typeof w.Sync.push === 'function') w.Sync.push();
   }
 
   /* =========================================================
@@ -2316,16 +2360,16 @@
       recapYM = S.shiftMonth(recapYM, -1);
       bankYM = recapYM;
       filter.from = recapYM + '-01'; filter.to = recapYM + '-31';
-      _dirty.home = false; _dirty.history = true; _dirty.bank = true;
-      renderRecap(); TG.haptic('select');
+      _dirty.home = false; _dirty.history = false; _dirty.bank = true;
+      renderRecap(); renderHistory(); TG.haptic('select');
     });
     var rNextBtn = $('#rNext');
     if (rNextBtn) rNextBtn.addEventListener('click', function () {
       recapYM = S.shiftMonth(recapYM, 1);
       bankYM = recapYM;
       filter.from = recapYM + '-01'; filter.to = recapYM + '-31';
-      _dirty.home = false; _dirty.history = true; _dirty.bank = true;
-      renderRecap(); TG.haptic('select');
+      _dirty.home = false; _dirty.history = false; _dirty.bank = true;
+      renderRecap(); renderHistory(); TG.haptic('select');
     });
 
     /* --- Dana Bank Month Switcher --- */

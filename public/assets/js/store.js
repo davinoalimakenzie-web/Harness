@@ -416,6 +416,8 @@
         transaction_date: t.transaction_date || todayStr(),
         note: t.note || '',
         created_at: t.created_at || new Date().toISOString(),
+        updated_at: t.updated_at || null,
+        restored_at: t.restored_at || null,
         deleted_at: t.deleted_at || null,
         idem_key: t.idem_key || uid(),
         source: t.source || 'local'
@@ -426,12 +428,21 @@
 
   var state = load();
 
+  function writeLocal() {
+    try {
+      localStorage.setItem(KEY, JSON.stringify(state));
+      return true;
+    } catch (e) {
+      console.error('store: gagal simpan', e);
+      return false;
+    }
+  }
+
   var saveTimer = null;
   function save() {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(function () {
-      try { localStorage.setItem(KEY, JSON.stringify(state)); }
-      catch (e) { console.error('store: gagal simpan', e); }
+      writeLocal();
       try {
         if (w.Sync && typeof w.Sync.schedulePush === 'function') {
           w.Sync.schedulePush();
@@ -439,14 +450,17 @@
       } catch (eSync) {}
     }, 120);
   }
-  function saveNow() {
+  function saveNow(skipSchedulePush) {
     clearTimeout(saveTimer);
-    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
-    try {
-      if (w.Sync && typeof w.Sync.schedulePush === 'function') {
-        w.Sync.schedulePush();
-      }
-    } catch (eSync) {}
+    var ok = writeLocal();
+    if (!skipSchedulePush) {
+      try {
+        if (w.Sync && typeof w.Sync.schedulePush === 'function') {
+          w.Sync.schedulePush();
+        }
+      } catch (eSync) {}
+    }
+    return ok;
   }
 
   /* ---------------- Audio (IndexedDB) ---------------- */
@@ -851,6 +865,7 @@
       var accId = input.account_id && Accounts.get(input.account_id)
         ? input.account_id
         : (Accounts.first() || { id: 'acc-cash' }).id;
+      var nowIso = new Date().toISOString();
       var t = {
         id: uid(),
         account_id: accId,
@@ -861,19 +876,21 @@
         amount: Math.round(Number(input.amount)),
         transaction_date: input.date,
         note: String(input.note || '').trim(),
-        created_at: new Date().toISOString(),
+        created_at: nowIso,
+        updated_at: nowIso,
+        restored_at: null,
         deleted_at: null,
         idem_key: idemKey
       };
       state.txs.push(t);
-      Tx.queueForPush(t, 'upsert');
-      save();
+      Tx.queueForPush(t, 'upsert', true);
       try {
         if (w.NavaBank && typeof w.NavaBank.syncAutoWajib === 'function') {
           w.NavaBank.syncAutoWajib(state.txs.filter(function (x) { return !x.deleted_at; }));
         }
       } catch (eBank) {}
-      return { ok: true, duplicate: false, tx: t };
+      var saved = saveNow();
+      return { ok: true, duplicate: false, tx: t, saved: saved };
     },
 
     // Edit = pembaruan pada record yang sama (PRD 4)
@@ -889,44 +906,50 @@
       t.amount = Math.round(Number(input.amount));
       t.transaction_date = input.date;
       t.note = String(input.note || '').trim();
-      Tx.queueForPush(t, 'upsert');
-      save();
+      t.updated_at = new Date().toISOString();
+      Tx.queueForPush(t, 'upsert', true);
       try {
         if (w.NavaBank && typeof w.NavaBank.syncAutoWajib === 'function') {
           w.NavaBank.syncAutoWajib(state.txs.filter(function (x) { return !x.deleted_at; }));
         }
       } catch (eBank) {}
-      return { ok: true, tx: t };
+      var saved = saveNow();
+      return { ok: true, tx: t, saved: saved };
     },
 
     // Soft delete (PRD 7)
     remove: function (id) {
       var t = Tx.get(id);
       if (!t) return { ok: false, msg: 'Transaksi tidak ditemukan' };
-      t.deleted_at = new Date().toISOString();
-      Tx.queueForPush(t, 'delete');
-      save();
+      var nowIso = new Date().toISOString();
+      t.deleted_at = nowIso;
+      t.updated_at = nowIso;
+      Tx.queueForPush(t, 'delete', true);
       try {
         if (w.NavaBank && typeof w.NavaBank.syncAutoWajib === 'function') {
           w.NavaBank.syncAutoWajib(state.txs.filter(function (x) { return !x.deleted_at; }));
         }
       } catch (eBank) {}
-      return { ok: true, tx: t };
+      var saved = saveNow();
+      return { ok: true, tx: t, saved: saved };
     },
 
     // Pulihkan (Undo)
     restore: function (id) {
       var t = Tx.get(id);
       if (!t) return { ok: false, msg: 'Transaksi tidak ditemukan' };
+      var nowIso = new Date().toISOString();
       t.deleted_at = null;
-      Tx.queueForPush(t, 'upsert');
-      save();
+      t.updated_at = nowIso;
+      t.restored_at = nowIso;
+      Tx.queueForPush(t, 'upsert', true);
       try {
         if (w.NavaBank && typeof w.NavaBank.syncAutoWajib === 'function') {
           w.NavaBank.syncAutoWajib(state.txs.filter(function (x) { return !x.deleted_at; }));
         }
       } catch (eBank) {}
-      return { ok: true, tx: t };
+      var saved = saveNow();
+      return { ok: true, tx: t, saved: saved };
     },
 
     // Riwayat dengan filter & pencarian (FR-07)
@@ -1067,6 +1090,8 @@
           transaction_date: r.transaction_date || todayStr(),
           note: r.note || '',
           created_at: r.created_at || new Date().toISOString(),
+          updated_at: r.updated_at || null,
+          restored_at: r.restored_at || null,
           deleted_at: r.deleted_at || null,
           idem_key: r.idem_key || r.id,
           source: r.source || 'bot'
@@ -1091,19 +1116,20 @@
 
     // Tandai transaksi lokal supaya ikut dikirim ke server.
     // idemKey memastikan tidak ada duplikasi saat dikirim ulang.
-    queueForPush: function (tx, op) {
+    queueForPush: function (tx, op, skipSave) {
       op = op || 'upsert';
       var found = state.pendingPush.filter(function (p) { return p.id === tx.id; })[0];
       if (found) { found.op = op; found.at = new Date().toISOString(); }
       else state.pendingPush.push({ id: tx.id, op: op, at: new Date().toISOString() });
-      save();
+      if (!skipSave) save();
     },
     pendingPush: function () { return state.pendingPush.slice(); },
-    clearPushed: function (ids) {
+    clearPushed: function (ids, skipSchedule) {
       var set = {};
       (ids || []).forEach(function (i) { set[i] = true; });
+      var prevLen = state.pendingPush.length;
       state.pendingPush = state.pendingPush.filter(function (p) { return !set[p.id]; });
-      save();
+      if (state.pendingPush.length !== prevLen) saveNow(!!skipSchedule);
     }
   };
 
