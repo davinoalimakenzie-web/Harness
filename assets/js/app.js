@@ -875,6 +875,9 @@
     // tidak terjadi tarikan ganda setiap 15 detik. Di sini cukup segarkan
     // indikator status saat tab Lainnya sedang terlihat.
     renderSyncStatus();
+    w.addEventListener('nava:syncstatus', function () {
+      if (App.view === 'more') renderSyncStatus();
+    });
     w.setInterval(function () {
       if (document.hidden || App.view !== 'more') return;
       renderSyncStatus();

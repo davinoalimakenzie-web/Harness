@@ -25,7 +25,7 @@
   'use strict';
 
   var VAULT_KEY = 'cashflow_data';
-  var PUSH_DEBOUNCE_MS = 1200;
+  var PUSH_DEBOUNCE_MS = 400;
   var AUTO_PULL_MS = 30000;
   var SILENT_COOLDOWN_MS = 3000;
 
@@ -42,7 +42,18 @@
   var autoTimer = null;
   var isPulling = false;
   var isPushing = false;
+  var pendingRepush = false;
+  var pushPromise = null;
   var lastPullAt = 0;
+  var lastLocalMutationAt = 0;
+
+  function emitSyncStatus() {
+    try {
+      if (w.dispatchEvent && typeof w.CustomEvent === 'function') {
+        w.dispatchEvent(new w.CustomEvent('nava:syncstatus'));
+      }
+    } catch (e) {}
+  }
 
   function S() { return w.Store; }
 
@@ -70,6 +81,7 @@
 
     var added = 0;
     var updated = 0;
+    var remoteNeedsPush = false;
 
     // Gabungkan lokal
     (localList || []).forEach(function (l) {
@@ -83,15 +95,34 @@
         byKey[l.id] = copyL;
         if (l.idem_key) byKey[l.idem_key] = copyL;
         added++;
+        remoteNeedsPush = true;
       } else {
         var changed = false;
-        // 1. Tombstone soft delete (penghapusan harus sinkron)
+        // 1. Tombstone soft delete vs pemulihan (restore) terbaru
         if (l.deleted_at && !match.deleted_at) {
-          match.deleted_at = l.deleted_at;
-          changed = true;
+          if (match.restored_at && match.restored_at > l.deleted_at) {
+            l.deleted_at = null;
+            l.restored_at = match.restored_at;
+            l.updated_at = match.updated_at || match.restored_at;
+            changed = true;
+          } else {
+            match.deleted_at = l.deleted_at;
+            match.updated_at = l.updated_at || l.deleted_at;
+            changed = true;
+            remoteNeedsPush = true;
+          }
         } else if (match.deleted_at && !l.deleted_at) {
-          l.deleted_at = match.deleted_at;
-          changed = true;
+          if (l.restored_at && l.restored_at > match.deleted_at) {
+            match.deleted_at = null;
+            match.restored_at = l.restored_at;
+            match.updated_at = l.updated_at || l.restored_at;
+            changed = true;
+            remoteNeedsPush = true;
+          } else {
+            l.deleted_at = match.deleted_at;
+            l.updated_at = match.updated_at || match.deleted_at;
+            changed = true;
+          }
         }
 
         // 2. Data terbaru menang (perbandingan waktu)
@@ -100,6 +131,7 @@
         if (lTime > mTime) {
           Object.assign(match, l);
           changed = true;
+          remoteNeedsPush = true;
         } else if (mTime > lTime) {
           Object.assign(l, match);
           changed = true;
@@ -108,7 +140,7 @@
       }
     });
 
-    return { list: result, added: added, updated: updated };
+    return { list: result, added: added, updated: updated, remoteNeedsPush: remoteNeedsPush };
   }
 
   /* ------------------------------------------------------------
@@ -441,7 +473,8 @@
     if (!w.Supa || typeof w.Supa.vaultGet !== 'function') return Promise.resolve({ skipped: true });
 
     isPulling = true;
-    lastPullAt = Date.now();
+    var pullStartedAt = Date.now();
+    lastPullAt = pullStartedAt;
     status.isSyncing = true;
 
     return w.Supa.vaultGet(VAULT_KEY)
@@ -485,7 +518,7 @@
         var localLen = localTxs.length;
         var remoteLen = (remote.txs || []).length;
         var hasLocalChanges = (merged.list.length !== localLen) || (merged.added > 0) || (merged.updated > 0);
-        var hasRemoteChanges = (merged.list.length !== remoteLen) || (merged.added > 0);
+        var hasRemoteChanges = !!merged.remoteNeedsPush || (merged.list.length !== remoteLen) || (merged.added > 0) || (lastLocalMutationAt > pullStartedAt);
 
         var localNotes = store.state.notes || [];
         var mergedNotes = (remote.notes && remote.notes.length)
@@ -519,7 +552,7 @@
           if (tfChanged && mergedTF) {
             store.state.settings.targetFinancial = mergedTF;
           }
-          try { store.saveNow(); } catch (e) {}
+          try { store.saveNow(true); } catch (e) {}
 
           // Refresh UI
           try { if (w.TxUI && typeof w.TxUI.render === 'function') w.TxUI.render(); } catch (e) {}
@@ -589,10 +622,15 @@
         status.lastSync = new Date().toISOString();
         status.lastCount = merged.list.filter(function (t) { return !t.deleted_at; }).length;
         status.lastError = null;
+        emitSyncStatus();
 
         // Jika lokal memiliki data yang belum ada di remote, dorong kembali ke remote
-        if (hasRemoteChanges) {
-          schedulePush();
+        if (hasRemoteChanges || (store.Tx && typeof store.Tx.pendingPush === 'function' && store.Tx.pendingPush().length > 0)) {
+          if (lastLocalMutationAt > pullStartedAt) {
+            push();
+          } else {
+            schedulePush();
+          }
         }
 
         return { added: merged.added, updated: merged.updated, total: status.lastCount };
@@ -601,6 +639,7 @@
         isPulling = false;
         status.isSyncing = false;
         status.lastError = err && err.message ? err.message : String(err);
+        emitSyncStatus();
         return { error: status.lastError };
       });
   }
@@ -609,17 +648,30 @@
      PUSH: Kirim data lokal saat ini ke Supabase vault
      ------------------------------------------------------------ */
   function push() {
-    if (isPushing) return Promise.resolve({ skipped: true });
+    if (pushTimer) {
+      clearTimeout(pushTimer);
+      pushTimer = null;
+    }
+    if (isPushing) {
+      pendingRepush = true;
+      return pushPromise || Promise.resolve({ queued: true });
+    }
     if (!w.Supa || typeof w.Supa.vaultPut !== 'function') return Promise.resolve({ skipped: true });
 
     var store = S();
     if (!store || !store.state) return Promise.resolve({ skipped: true });
 
     isPushing = true;
+    status.isSyncing = true;
+    emitSyncStatus();
+
     var txs = store.state.txs || [];
     var notes = store.state.notes || [];
     var accounts = store.state.accounts || [];
     var categories = (store.state.settings && store.state.settings.categories) || [];
+    var pushedIds = (store.Tx && typeof store.Tx.pendingPush === 'function')
+      ? store.Tx.pendingPush().map(function (p) { return p.id; })
+      : [];
 
     var mascimData = null;
     try {
@@ -647,22 +699,64 @@
       bank: bankData
     };
 
-    var ok = w.Supa.vaultPut(VAULT_KEY, payload);
-    isPushing = false;
-    if (ok) {
-      status.lastSync = payload.updatedAt;
-      status.online = true;
-      status.lastError = null;
+    var queuedOk = w.Supa.vaultPut(VAULT_KEY, payload);
+    if (!queuedOk) {
+      isPushing = false;
+      status.isSyncing = false;
+      pushPromise = null;
+      emitSyncStatus();
+      return Promise.resolve({ pushed: false, txCount: txs.length });
     }
-    return Promise.resolve({ pushed: ok, txCount: txs.length });
+
+    var drainPromise = (typeof w.Supa.kuras === 'function')
+      ? w.Supa.kuras(true)
+      : Promise.resolve({ ok: true });
+
+    pushPromise = Promise.resolve(drainPromise).then(function (kRes) {
+      var ok = !kRes || kRes.ok !== false;
+      isPushing = false;
+      status.isSyncing = false;
+      pushPromise = null;
+      if (ok) {
+        status.lastSync = payload.updatedAt;
+        status.online = true;
+        status.lastError = null;
+        if (pushedIds.length && store.Tx && typeof store.Tx.clearPushed === 'function') {
+          try { store.Tx.clearPushed(pushedIds, true); } catch (eClr) {}
+        }
+      } else {
+        status.lastError = (kRes && kRes.err) ? kRes.err : 'Menunggu sinkronisasi';
+      }
+      emitSyncStatus();
+      if (pendingRepush) {
+        pendingRepush = false;
+        return push();
+      }
+      return { pushed: ok, txCount: txs.length, err: status.lastError };
+    }).catch(function (err) {
+      isPushing = false;
+      status.isSyncing = false;
+      pushPromise = null;
+      status.lastError = (err && err.message) ? err.message : 'jaringan';
+      emitSyncStatus();
+      if (pendingRepush) {
+        pendingRepush = false;
+        return push();
+      }
+      return { pushed: false, txCount: txs.length, err: status.lastError };
+    });
+
+    return pushPromise;
   }
 
   /* ------------------------------------------------------------
      Jadwalkan PUSH (Debounced)
      ------------------------------------------------------------ */
   function schedulePush() {
+    lastLocalMutationAt = Date.now();
     if (pushTimer) clearTimeout(pushTimer);
     pushTimer = setTimeout(function () {
+      pushTimer = null;
       push();
     }, PUSH_DEBOUNCE_MS);
   }
@@ -676,6 +770,19 @@
     });
   }
 
+  function flushIfPending() {
+    try {
+      var hasTimer = !!pushTimer;
+      var hasTxPending = !!(w.Store && w.Store.Tx && w.Store.Tx.pendingPush && w.Store.Tx.pendingPush().length);
+      var hasSupaQueue = !!(w.Supa && w.Supa.status && w.Supa.status().antrean > 0);
+      if (hasTimer || hasTxPending) {
+        push();
+      } else if (hasSupaQueue && w.Supa && typeof w.Supa.kuras === 'function') {
+        w.Supa.kuras(true);
+      }
+    } catch (e) {}
+  }
+
   /* ------------------------------------------------------------
      Mulai & Event Listeners
      ------------------------------------------------------------ */
@@ -685,18 +792,23 @@
       sync();
     }, 800);
 
-    // Sinkronisasi saat kembali aktif ke aplikasi/tab
+    // Sinkronisasi saat kembali aktif atau sebelum meninggalkan tab/aplikasi
     document.addEventListener('visibilitychange', function () {
-      if (!document.hidden) pull(true);
+      if (document.hidden) flushIfPending();
+      else pull(true);
     });
+    w.addEventListener('pagehide', flushIfPending);
     w.addEventListener('focus', function () {
       pull(true);
     });
 
-    // Sinkronisasi berkala tiap 15 detik
+    // Sinkronisasi berkala tiap 30 detik
     if (autoTimer) clearInterval(autoTimer);
     autoTimer = setInterval(function () {
-      if (!document.hidden) pull(true);
+      if (!document.hidden) {
+        flushIfPending();
+        pull(true);
+      }
     }, AUTO_PULL_MS);
 
     // Deteksi perubahan dari tab/jendela lain

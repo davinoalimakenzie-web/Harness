@@ -25,13 +25,15 @@
 
   var ANTARE = 'mascim_sb_queue';
   var KUNCI_VAULT = 'mascim_sb_status';
-  var KADAR_MS = 2000;           // jeda minimum antar pengiriman
-  var BAWAAN = 400;               // timeout satu permintaan
+  var KADAR_MS = 1200;           // jeda minimum antar pengiriman otomatis
+  var BAWAAN = 12000;            // timeout satu permintaan (12 detik)
 
   var antrean = null;
   var status = null;
   var terakhirKirim = 0;
   var berjalan = false;
+  var berjalanPromise = null;
+  var retryTimer = null;
 
   /* ------------------------------------------------------------------
      Pembantu kecil
@@ -95,7 +97,7 @@
         res(hasil);
       }
       try {
-        kendali = setTimeout(function () { tutup({ ok: false, err: 'timeout' }); }, BAWAAN + 4000);
+        kendali = setTimeout(function () { tutup({ ok: false, err: 'timeout' }); }, BAWAAN);
       } catch (e) { kendali = null; }
 
       var opsi = {
@@ -107,7 +109,8 @@
         }
       };
       if (body !== undefined) opsi.body = JSON.stringify(body);
-      if (kirimBalik) opsi.headers['Prefer'] = 'return=representation,resolution=merge-duplicates';
+      if (kirimBalik === 'minimal') opsi.headers['Prefer'] = 'return=minimal,resolution=merge-duplicates';
+      else if (kirimBalik) opsi.headers['Prefer'] = 'return=representation,resolution=merge-duplicates';
 
       // fetch tidak ada di WebView sangat lama. Abaikan diam-diam.
       if (typeof w.fetch !== 'function') { tutup({ ok: false, err: 'no-fetch' }); return; }
@@ -185,6 +188,15 @@
   function taruh(kerja) {
     kerja.asa = Date.now();
     var a = baca();
+    if (kerja && kerja.tipe === 'vault' && kerja.kunci) {
+      // Pertahankan item index 0 bila sedang dikirim, ganti antrean vault lama dengan kunci sama
+      var startIdx = berjalan ? 1 : 0;
+      for (var i = a.length - 1; i >= startIdx; i--) {
+        if (a[i] && a[i].tipe === 'vault' && a[i].kunci === kerja.kunci) {
+          a.splice(i, 1);
+        }
+      }
+    }
     a.push(kerja);
     // Batasi antrean supaya localStorage tidak membengkak.
     if (a.length > 300) a = a.slice(-300);
@@ -213,27 +225,27 @@
         if (r.code === '23505' || String(r.err || '').toLowerCase().indexOf('duplicate key') >= 0) {
           return { ok: true, duplikat: true };
         }
-        return { ok: false, err: r.err };
+        return { ok: false, err: r.err, code: r.code };
       });
     }
     if (kerja.tipe === 'nota-patch') {
       return req('PATCH', '/rest/v1/notas?local_id=eq.' + encodeURIComponent(kerja.id),
         kerja.baris, false).then(function (r) {
-          return r.ok ? { ok: true } : { ok: false, err: r.err };
+          return r.ok ? { ok: true } : { ok: false, err: r.err, code: r.code };
         });
     }
     if (kerja.tipe === 'vault') {
-      return req('POST', '/rest/v1/vault', { kunci: kerja.kunci, isi: kerja.isi }, true)
+      return req('POST', '/rest/v1/vault', { kunci: kerja.kunci, isi: kerja.isi }, 'minimal')
         .then(function (r) {
           if (r.ok) return { ok: true };
           // Konflik: sudah ada, jadi perbarui.
           if (r.code === 409) {
             return req('PATCH', '/rest/v1/vault?kunci=eq.' + encodeURIComponent(kerja.kunci),
               { isi: kerja.isi }, false).then(function (r2) {
-                return r2.ok ? { ok: true } : { ok: false, err: r2.err };
+                return r2.ok ? { ok: true } : { ok: false, err: r2.err, code: r2.code };
               });
           }
-          return { ok: false, err: r.err };
+          return { ok: false, err: r.err, code: r.code };
         });
     }
     return Promise.resolve({ ok: true });
@@ -244,15 +256,25 @@
      perubahan tetap terjaga.
      ------------------------------------------------------------------ */
   function kuras(paksa) {
-    if (berjalan) return Promise.resolve();
-    if (typeof w.fetch !== 'function') { st('status', 'offline'); return Promise.resolve(); }
+    if (paksa && retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    if (berjalan && berjalanPromise) return berjalanPromise;
+    if (typeof w.fetch !== 'function') {
+      st('status', 'offline');
+      return Promise.resolve({ ok: false, pending: baca().length, err: 'offline' });
+    }
     var a = baca();
-    if (!a.length) { st('status', 'selesai'); st('nilai', 0); return Promise.resolve(); }
-    // Cooldown hanya menahan pengiriman yang sukses. Kalau percobaan
-    // tadi gagal, percobaan berikutnya boleh langsung jalan supaya
-    // data tidak tertahan lama saat jaringan baru saja kembali.
+    if (!a.length) {
+      st('status', 'selesai');
+      st('nilai', 0);
+      st('coba_lagi', 0);
+      st('kesalahan', null);
+      return Promise.resolve({ ok: true, pending: 0 });
+    }
     if (!paksa && st('status') !== 'gagal' && Date.now() - terakhirKirim < KADAR_MS) {
-      return Promise.resolve();
+      return Promise.resolve({ ok: false, pending: a.length, throttled: true });
     }
     if (paksa && st('status') === 'gagal') st('status', 'belum');
 
@@ -263,37 +285,57 @@
     function langkah() {
       var a2 = baca();
       if (!a2.length) {
-        berjalan = false; st('status', 'selesai'); st('nilai', 0);
+        berjalan = false;
+        berjalanPromise = null;
+        st('status', 'selesai');
+        st('nilai', 0);
+        st('coba_lagi', 0);
+        st('kesalahan', null);
         if (w.SBFallback) { try { w.SBFallback(); } catch (e) {} }
-        return Promise.resolve();
+        return Promise.resolve({ ok: true, pending: 0 });
       }
       var kerja = a2[0];
       return kirim(kerja).then(function (r) {
         if (r && r.ok) {
           var b = baca();
           if (b[0] === kerja) { b.shift(); antrean = b; tulis(); }
+          st('nilai', baca().length);
+          st('coba_lagi', 0);
+          st('kesalahan', null);
           return langkah();
         }
-        // Gagal: tahan pekerjaan itu, jangan membuang.
+        // Gagal: tahan pekerjaan itu, jangan membuang data vault!
         berjalan = false;
+        berjalanPromise = null;
+        var errMsg = r && r.err ? r.err : 'tidak diketahui';
+        var tries = (st('coba_lagi') || 0) + 1;
         st('status', 'gagal');
-        st('kesalahan', r && r.err ? r.err : 'tidak diketahui');
-        st('coba_lagi', (st('coba_lagi') || 0) + 1);
-        // Setelah beberapa kali gagal yang sama persis, lepaskan agar
-        // antrean tidak membesar terus dan item valid di belakang bisa
-        // dikirim. Catatan: kesalahan tetap disimpan untuk dicari.
-        if ((st('coba_lagi') || 0) >= 3) {
-          var b2 = baca(); b2.shift(); antrean = b2; tulis();
-          st('coba_lagi', 0); st('kesalahan', st('kesalahan')); st('status', 'gagal');
+        st('kesalahan', errMsg);
+        st('coba_lagi', tries);
+
+        // Hanya item non-vault yang ditolak permanen 4xx (bukan timeout/rate-limit) yang dilepas setelah 3x
+        var isHardClientReject = kerja.tipe !== 'vault' && r && r.code >= 400 && r.code < 500 && r.code !== 408 && r.code !== 429;
+        if (isHardClientReject && tries >= 3) {
+          var b2 = baca();
+          if (b2[0] === kerja) { b2.shift(); antrean = b2; tulis(); }
+          st('coba_lagi', 0);
+          st('nilai', baca().length);
         }
-        w.setTimeout(function(){ kuras(true); }, 2000);
-        return Promise.resolve();
-      }).catch(function () {
-        berjalan = false; st('status', 'gagal');
-        w.setTimeout(function(){ kuras(true); }, 5000);
+        var waitMs = Math.min(30000, 2000 * Math.pow(2, Math.min(tries - 1, 4)));
+        if (retryTimer) clearTimeout(retryTimer);
+        retryTimer = w.setTimeout(function () { retryTimer = null; kuras(true); }, waitMs);
+        return { ok: false, pending: baca().length, err: errMsg };
+      }).catch(function (e) {
+        berjalan = false;
+        berjalanPromise = null;
+        st('status', 'gagal');
+        if (retryTimer) clearTimeout(retryTimer);
+        retryTimer = w.setTimeout(function () { retryTimer = null; kuras(true); }, 5000);
+        return { ok: false, pending: baca().length, err: (e && e.message) || 'jaringan' };
       });
     }
-    return langkah();
+    berjalanPromise = langkah();
+    return berjalanPromise;
   }
 
   /* ------------------------------------------------------------------
@@ -550,7 +592,7 @@
   function vaultPut(kunci, isi) {
     if (!URL || !KEY) return false;
     taruh({ tipe: 'vault', kunci: kunci, isi: isi });
-    w.setTimeout(function () { kuras(true); }, 20);
+    w.setTimeout(function () { kuras(true); }, 10);
     return true;
   }
 
