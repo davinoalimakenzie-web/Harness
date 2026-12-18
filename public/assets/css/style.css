@@ -6586,7 +6586,8 @@ body.mc-bb-rotated-css .mc-bb-filter-bar {
 }
 .wf-table th.wf-col-time,
 .wf-table td.wf-col-time {
-  width: 82px;
+  width: 92px;
+  text-align: center;
   white-space: nowrap;
 }
 .wf-table th.wf-col-late,
@@ -6673,17 +6674,35 @@ body.mc-bb-rotated-css .mc-bb-filter-bar {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+}
+.wf-time-txt,
+.wf-table td.wf-col-time .wf-time-dash {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  min-width: 84px;
+  padding: 0 8px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  box-sizing: border-box;
 }
 .wf-time-txt {
-  font-size: 12px;
-  font-weight: 700;
-  color: #0284c7;
+  color: #38bdf8;
+  background: rgba(2, 132, 199, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.3);
 }
 .wf-time-dash {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   color: var(--text-muted);
+}
+.wf-table td.wf-col-time .wf-time-dash {
+  border: 1px solid transparent;
 }
 
 /* Tombol Aksi Cepat Absensi (Masuk / Telat / Libur) */
@@ -6948,15 +6967,20 @@ body.mc-bb-rotated-css .mc-bb-filter-bar {
   font-weight: 700;
   border-radius: 10px;
 }
+#wfPane-absensi input[type="time"].wf-time-input,
 .wf-time-input {
   font: inherit;
-  font-size: 12px;
-  padding: 4px 5px;
-  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 8px;
   border: 1px solid var(--line);
   background: var(--bg-elev);
   color: var(--text);
-  width: 74px;
+  width: auto;
+  min-width: 84px;
   max-width: 100%;
   box-sizing: border-box;
   font-variant-numeric: tabular-nums;
