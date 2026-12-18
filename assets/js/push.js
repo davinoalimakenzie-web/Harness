@@ -341,60 +341,95 @@
 
   function enable() {
     state.lastError = '';
-    var permPromise = (typeof w.Notification !== 'undefined')
-      ? (w.Notification.permission === 'default'
-          ? w.Notification.requestPermission()
-          : Promise.resolve(w.Notification.permission))
-      : Promise.resolve('unsupported');
+    var tgId = getTelegramChatId();
+    var isTg = !!(w.TG && w.TG.isTelegram);
 
-    return permPromise.then(function (perm) {
-      state.permission = perm;
-      emitChange();
+    // Selalu segarkan status server terlebih dahulu agar tombol Aktifkan tidak macet pada state lama
+    var cfgPromise = state.apiAvailable ? Promise.resolve(true) : fetchConfig();
 
-      // Daftarkan chat Telegram bila sedang di dalam Mini App Telegram
-      var tgId = getTelegramChatId();
-      if (perm !== 'granted') {
-        if (tgId && state.apiAvailable) {
-          return postSubscription(null).then(function () {
-            return doSyncNow();
-          }).then(function () {
-            return { ok: state.telegramBotEnabled && state.hasTelegramChatId, permission: perm, channel: 'telegram' };
-          });
-        }
-        state.lastError = perm === 'denied'
-          ? 'Izin notifikasi diblokir di pengaturan browser.'
-          : 'Izin notifikasi belum diberikan.';
-        emitChange();
-        return { ok: false, permission: perm, error: state.lastError };
+    return cfgPromise.then(function () {
+      // Di dalam Telegram Mini App, izin notifikasi browser biasanya tidak didukung —
+      // alarm latar dikirim lewat chat Bot Telegram begitu terhubung ke server.
+      if (isTg && tgId && state.apiAvailable && state.telegramBotEnabled) {
+        return postSubscription(null).then(function () {
+          return doSyncNow();
+        }).then(function () {
+          if (state.hasTelegramChatId) {
+            return { ok: true, permission: state.permission, channel: 'telegram' };
+          }
+          state.lastError = 'Gagal mendaftarkan chat Telegram ke server.';
+          emitChange();
+          return { ok: false, permission: state.permission, error: state.lastError };
+        });
       }
 
-      var regPromise = state.swReg ? Promise.resolve(state.swReg) : registerSW();
-      return regPromise.then(function (reg) {
-        if (!reg || !reg.pushManager || !state.apiAvailable || !state.vapidPublicKey) {
-          // Tetap aktif untuk notifikasi lokal/SW meski tanpa server Web Push
+      if (isTg && !state.apiAvailable) {
+        state.lastError = 'Link Mini App ini belum terhubung ke server notifikasi. Buka lewat link server aplikasi agar alarm Telegram aktif.';
+        emitChange();
+        return { ok: false, permission: state.permission, error: state.lastError };
+      }
+
+      var permPromise = (typeof w.Notification !== 'undefined')
+        ? (w.Notification.permission === 'default'
+            ? w.Notification.requestPermission()
+            : Promise.resolve(w.Notification.permission))
+        : Promise.resolve('unsupported');
+
+      return permPromise.then(function (perm) {
+        state.permission = perm;
+        emitChange();
+
+        if (perm !== 'granted') {
           if (tgId && state.apiAvailable) {
-            return postSubscription(null).then(function () { return doSyncNow(); }).then(function () {
-              return { ok: true, permission: perm, channel: 'local+telegram' };
+            return postSubscription(null).then(function () {
+              return doSyncNow();
+            }).then(function () {
+              var tgOk = state.telegramBotEnabled && state.hasTelegramChatId;
+              if (!tgOk) {
+                state.lastError = state.telegramBotEnabled
+                  ? 'Chat Telegram belum terhubung. Coba tutup lalu buka ulang Mini App.'
+                  : 'Server terhubung, namun TELEGRAM_BOT_TOKEN belum terbaca di server.';
+                emitChange();
+              }
+              return { ok: tgOk, permission: perm, channel: 'telegram', error: tgOk ? '' : state.lastError };
             });
           }
-          return { ok: true, permission: perm, channel: 'local' };
-        }
-        return reg.pushManager.getSubscription().then(function (existing) {
-          if (existing) return existing;
-          return reg.pushManager.subscribe({
-            userVisibleOnly: true,
-            applicationServerKey: urlBase64ToUint8Array(state.vapidPublicKey)
-          });
-        }).then(function (sub) {
-          return postSubscription(sub).then(function () {
-            return doSyncNow();
-          }).then(function () {
-            return { ok: true, permission: perm, channel: 'webpush' };
-          });
-        }).catch(function (err) {
-          state.lastError = (err && err.message) ? err.message : 'Gagal mendaftarkan Web Push.';
+          state.lastError = perm === 'denied'
+            ? 'Izin notifikasi diblokir di pengaturan browser/HP.'
+            : (perm === 'unsupported'
+                ? 'Browser ini tidak mendukung izin notifikasi web. Gunakan Chrome/Edge/PWA atau chat Bot Telegram.'
+                : 'Izin notifikasi belum diberikan.');
           emitChange();
           return { ok: false, permission: perm, error: state.lastError };
+        }
+
+        var regPromise = state.swReg ? Promise.resolve(state.swReg) : registerSW();
+        return regPromise.then(function (reg) {
+          if (!reg || !reg.pushManager || !state.apiAvailable || !state.vapidPublicKey) {
+            if (tgId && state.apiAvailable) {
+              return postSubscription(null).then(function () { return doSyncNow(); }).then(function () {
+                return { ok: true, permission: perm, channel: 'local+telegram' };
+              });
+            }
+            return { ok: true, permission: perm, channel: 'local' };
+          }
+          return reg.pushManager.getSubscription().then(function (existing) {
+            if (existing) return existing;
+            return reg.pushManager.subscribe({
+              userVisibleOnly: true,
+              applicationServerKey: urlBase64ToUint8Array(state.vapidPublicKey)
+            });
+          }).then(function (sub) {
+            return postSubscription(sub).then(function () {
+              return doSyncNow();
+            }).then(function () {
+              return { ok: true, permission: perm, channel: 'webpush' };
+            });
+          }).catch(function (err) {
+            state.lastError = (err && err.message) ? err.message : 'Gagal mendaftarkan Web Push.';
+            emitChange();
+            return { ok: false, permission: perm, error: state.lastError };
+          });
         });
       });
     });
@@ -524,13 +559,31 @@
       btnEnable.textContent = 'Aktif';
       btnEnable.disabled = true;
       if (btnTest) btnTest.classList.remove('hidden');
+    } else if (st.isTelegram && !st.apiAvailable) {
+      bar.classList.add('is-warn');
+      statusEl.textContent = 'Belum terhubung ke server notifikasi';
+      if (hintEl) {
+        hintEl.textContent = 'Link Mini App ini berjalan di hosting statis. Buka lewat link server aplikasi (atau publish ulang) agar alarm chat Bot Telegram otomatis aktif.';
+      }
+      btnEnable.textContent = 'Cek Ulang';
+      btnEnable.disabled = false;
+      if (btnTest) btnTest.classList.add('hidden');
+    } else if (st.isTelegram && st.apiAvailable && !st.telegramBotEnabled) {
+      bar.classList.add('is-warn');
+      statusEl.textContent = 'Bot Telegram belum terbaca di server';
+      if (hintEl) {
+        hintEl.textContent = 'Server terhubung, tetapi TELEGRAM_BOT_TOKEN belum aktif di environment server ini. Publish/muat ulang aplikasi.';
+      }
+      btnEnable.textContent = 'Cek Ulang';
+      btnEnable.disabled = false;
+      if (btnTest) btnTest.classList.add('hidden');
     } else if (st.permission === 'granted') {
       bar.classList.add('is-warn');
       statusEl.textContent = 'Notifikasi tab aktif';
       if (hintEl) {
-        hintEl.textContent = st.isTelegram && !st.telegramBotEnabled
-          ? 'Agar masuk ke chat Telegram saat ditutup, atur TELEGRAM_BOT_TOKEN di Secrets server.'
-          : (st.apiAvailable ? 'Ketuk Aktifkan agar Web Push tetap masuk saat aplikasi ditutup.' : 'Buka lewat server aplikasi agar Web Push latar aktif.');
+        hintEl.textContent = st.apiAvailable
+          ? 'Ketuk Aktifkan agar Web Push tetap masuk saat aplikasi ditutup.'
+          : 'Buka lewat link server aplikasi agar Web Push latar aktif.';
       }
       btnEnable.textContent = 'Aktifkan';
       btnEnable.disabled = !st.apiAvailable;
@@ -545,9 +598,9 @@
     } else {
       statusEl.textContent = 'Alarm latar belum aktif';
       if (hintEl) {
-        hintEl.textContent = st.isTelegram && !st.telegramBotEnabled
-          ? 'Aktifkan izin notifikasi (dan isi TELEGRAM_BOT_TOKEN di server untuk kirim ke chat Telegram saat ditutup).'
-          : 'Aktifkan agar alarm High/Mid & Absensi tetap muncul saat Mini App ditutup.';
+        hintEl.textContent = st.isTelegram
+          ? 'Ketuk Aktifkan untuk menghubungkan alarm ke chat Bot Telegram (pastikan sudah /start bot sekali).'
+          : 'Ketuk Aktifkan untuk memberi izin notifikasi browser agar alarm tetap muncul saat ditutup.';
       }
       btnEnable.textContent = 'Aktifkan';
       btnEnable.disabled = false;
