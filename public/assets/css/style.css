@@ -7113,9 +7113,10 @@ body.wf-standalone-mode #wfPane-payroll.active {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: clamp(5px, 0.9dvh, 8px);
   overflow-y: auto;
-  padding: 8px 8px calc(env(safe-area-inset-bottom, 0px) + 8px);
+  overflow-x: hidden;
+  padding: clamp(5px, 0.9dvh, 8px) 8px calc(env(safe-area-inset-bottom, 0px) + clamp(6px, 1dvh, 8px));
 }
 body.wf-standalone-mode #wfPane-notes.active {
   flex: 1 1 0;
@@ -8963,9 +8964,12 @@ body.tf-standalone-mode #app {
 
 /* =========================================================
    WORKFLOW > PAYROLL — MINIMALIS FUTURISTIK 1 LAYAR PENUH
+   Ukuran font & nominal seragam standar header, dinamis & anti-overflow
    ========================================================= */
 #wfPane-payroll {
-  padding: 6px 8px 10px;
+  padding: clamp(5px, 0.9dvh, 8px) 8px clamp(6px, 1dvh, 10px);
+  overflow-x: hidden;
+  box-sizing: border-box;
   background:
     radial-gradient(circle at 12% 0%, rgba(16, 185, 129, 0.11), transparent 46%),
     radial-gradient(circle at 90% 18%, rgba(6, 182, 212, 0.10), transparent 44%);
@@ -8976,13 +8980,18 @@ body.tf-standalone-mode #app {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 8px 12px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: clamp(6px, 1dvh, 9px) clamp(10px, 2.8vw, 12px);
   margin-bottom: 0;
   border-radius: 13px;
   background: linear-gradient(160deg, rgba(20, 29, 47, 0.96) 0%, rgba(13, 20, 36, 0.98) 100%);
   border: 1px solid rgba(52, 211, 153, 0.28);
   box-shadow: 0 6px 18px rgba(2, 6, 23, 0.36);
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 #wfPane-payroll .wf-pr-top-left {
@@ -8994,7 +9003,7 @@ body.tf-standalone-mode #app {
 }
 
 #wfPane-payroll .wf-pr-title {
-  font-size: 12.5px;
+  font-size: clamp(12.5px, 3.4vw, 14px);
   font-weight: 800;
   letter-spacing: 0.2px;
   color: #f8fafc;
@@ -9002,12 +9011,13 @@ body.tf-standalone-mode #app {
 }
 
 #wfPane-payroll .wf-pr-period {
-  font-size: 10px;
+  font-size: clamp(11px, 3vw, 13px);
   font-weight: 700;
   color: #34d399;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
 }
 
 #wfPane-payroll .wf-pr-period:empty {
@@ -9018,11 +9028,15 @@ body.tf-standalone-mode #app {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  flex: 0 0 auto;
-  font-size: 10.5px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  font-size: clamp(11.5px, 3.1vw, 13.5px);
   font-weight: 800;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 #wfPane-payroll .wf-pr-top-in {
@@ -9043,6 +9057,10 @@ body.tf-standalone-mode #app {
   flex: 1 0 auto;
   display: flex;
   flex-direction: column;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   border-radius: 16px;
   background: linear-gradient(165deg, rgba(22, 30, 48, 0.95) 0%, rgba(15, 23, 42, 0.98) 100%);
   border: 1px solid rgba(56, 189, 248, 0.22);
@@ -9065,6 +9083,7 @@ body.tf-standalone-mode #app {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  min-width: 0;
 }
 
 #wfPane-payroll .wf-pr-row {
@@ -9072,10 +9091,11 @@ body.tf-standalone-mode #app {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 7px 12px;
+  gap: clamp(5px, 1.8vw, 8px);
+  padding: clamp(5px, 0.85dvh, 8px) clamp(10px, 2.8vw, 12px);
   border-bottom: 1px solid rgba(148, 163, 184, 0.1);
   min-width: 0;
+  max-width: 100%;
   box-sizing: border-box;
 }
 
@@ -9094,7 +9114,7 @@ body.tf-standalone-mode #app {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: clamp(5px, 1.8vw, 8px);
   width: 100%;
   min-width: 0;
 }
@@ -9106,7 +9126,7 @@ body.tf-standalone-mode #app {
 
 #wfPane-payroll .wf-pr-row-name {
   display: block;
-  font-size: 12px;
+  font-size: clamp(12.5px, 3.4vw, 14px);
   font-weight: 700;
   color: #f8fafc;
   line-height: 1.2;
@@ -9114,8 +9134,8 @@ body.tf-standalone-mode #app {
 
 #wfPane-payroll .wf-pr-row-note {
   display: block;
-  margin-top: 1px;
-  font-size: 10px;
+  margin-top: 2px;
+  font-size: clamp(10.5px, 2.8vw, 12px);
   font-weight: 500;
   color: #94a3b8;
   line-height: 1.2;
@@ -9133,11 +9153,15 @@ body.tf-standalone-mode #app {
 }
 
 #wfPane-payroll .wf-pr-row-val {
-  flex: 0 0 auto;
-  font-size: 13px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  font-size: clamp(12.5px, 3.4vw, 14px);
   font-weight: 800;
   text-align: right;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-variant-numeric: tabular-nums;
 }
 
@@ -9152,8 +9176,8 @@ body.tf-standalone-mode #app {
 #wfPane-payroll .wf-pr-inline-title {
   display: flex;
   align-items: center;
-  flex-wrap: nowrap;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 3px 6px;
   min-width: 0;
 }
 
@@ -9162,27 +9186,31 @@ body.tf-standalone-mode #app {
   align-items: center;
   gap: 4px;
   min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
 }
 
 #wfPane-payroll .wf-pr-unit-lbl,
 #wfPane-payroll .wf-pr-rp-prefix {
-  font-size: 10.5px;
+  font-size: clamp(11px, 3vw, 12.5px);
   font-weight: 700;
   color: #94a3b8;
+  flex-shrink: 0;
 }
 
 #wfPane-payroll .wf-pr-input {
-  height: 28px;
-  padding: 2px 7px;
+  height: clamp(26px, 3.6dvh, 30px);
+  padding: 2px 6px;
   border-radius: 8px;
   border: 1px solid rgba(148, 163, 184, 0.25);
   background: rgba(10, 15, 29, 0.8);
   color: #f8fafc;
-  font-size: 12px;
+  font-size: clamp(12px, 3.3vw, 13.5px);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   outline: none;
   box-sizing: border-box;
+  min-width: 0;
   transition: border-color .16s ease, box-shadow .16s ease;
 }
 
@@ -9202,12 +9230,12 @@ body.tf-standalone-mode #app {
 }
 
 #wfPane-payroll .wf-pr-input-sm {
-  width: 56px;
+  width: clamp(46px, 14vw, 60px);
   text-align: center;
 }
 
 #wfPane-payroll .wf-pr-input-md {
-  width: 96px;
+  width: clamp(68px, 22vw, 96px);
   max-width: 100%;
   text-align: right;
 }
@@ -9218,15 +9246,15 @@ body.tf-standalone-mode #app {
 
 #wfPane-payroll .wf-pr-disiplin-box {
   width: auto;
-  min-width: 58px;
-  max-width: 96px;
-  height: 23px;
-  padding: 1px 7px;
+  min-width: 54px;
+  max-width: 92px;
+  height: clamp(22px, 3dvh, 25px);
+  padding: 1px 6px;
   border-radius: 7px;
-  font-size: 10px;
+  font-size: clamp(10.5px, 2.8vw, 12px);
   font-weight: 800;
   text-align: center;
-  letter-spacing: 0.3px;
+  letter-spacing: 0.2px;
   flex: 0 1 auto;
   cursor: pointer;
 }
@@ -9255,7 +9283,7 @@ body.tf-standalone-mode #app {
   background: rgba(244, 63, 94, 0.1);
   border: 1px solid rgba(244, 63, 94, 0.25);
   color: #fda4af;
-  font-size: 10px;
+  font-size: clamp(10.5px, 2.8vw, 12px);
   font-weight: 600;
   line-height: 1.3;
   margin-top: 4px;
@@ -9271,11 +9299,11 @@ body.tf-standalone-mode #app {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
+  gap: clamp(5px, 1.8vw, 8px);
 }
 
 #wfPane-payroll .wf-pr-maps-name {
-  height: 28px;
+  height: clamp(26px, 3.6dvh, 30px);
   display: inline-flex;
   align-items: center;
   white-space: nowrap;
@@ -9284,7 +9312,7 @@ body.tf-standalone-mode #app {
 #wfPane-payroll .wf-pr-maps-pair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
+  gap: clamp(4px, 1.4vw, 6px);
   min-width: 0;
   width: 100%;
 }
@@ -9297,9 +9325,9 @@ body.tf-standalone-mode #app {
 }
 
 #wfPane-payroll .wf-pr-maps-lbl {
-  font-size: 8.5px;
+  font-size: clamp(9px, 2.4vw, 10.5px);
   font-weight: 700;
-  letter-spacing: 0.35px;
+  letter-spacing: 0.3px;
   color: #94a3b8;
   line-height: 1;
 }
@@ -9307,14 +9335,15 @@ body.tf-standalone-mode #app {
 #wfPane-payroll .wf-pr-maps-field .wf-pr-input {
   width: 100%;
   min-width: 0;
-  height: 27px;
+  height: clamp(25px, 3.4dvh, 29px);
   padding: 2px 4px;
   text-align: center;
-  font-size: 11.5px;
+  font-size: clamp(12px, 3.2vw, 13.5px);
 }
 
 #wfPane-payroll .wf-pr-maps-row .wf-pr-row-val {
-  height: 28px;
+  height: clamp(26px, 3.6dvh, 30px);
+  max-width: none;
   display: inline-flex;
   align-items: center;
 }
@@ -9331,7 +9360,7 @@ body.tf-standalone-mode #app {
 #wfPane-payroll .wf-pr-divider {
   flex: 0 0 1px;
   height: 1px;
-  margin: 0 12px;
+  margin: 0 clamp(10px, 2.8vw, 12px);
   background: linear-gradient(90deg, rgba(16, 185, 129, 0.35), rgba(148, 163, 184, 0.18), rgba(244, 63, 94, 0.38));
 }
 
@@ -9348,7 +9377,7 @@ body.tf-standalone-mode #app {
   border: 1px solid rgba(52, 211, 153, 0.34);
   background: rgba(16, 185, 129, 0.12);
   color: #6ee7b7;
-  font-size: 10px;
+  font-size: clamp(10.5px, 2.8vw, 12px);
   font-weight: 700;
   white-space: nowrap;
   flex-shrink: 0;
@@ -9380,7 +9409,7 @@ body.tf-standalone-mode #app {
   background: transparent;
   border: 0;
   color: #cbd5e1;
-  font-size: 11px;
+  font-size: clamp(11.5px, 3vw, 13px);
   text-align: left;
 }
 
@@ -9400,7 +9429,7 @@ body.tf-standalone-mode #app {
 #wfPane-payroll .wf-tier-rate {
   flex-shrink: 0;
   white-space: nowrap;
-  font-size: 10.5px;
+  font-size: clamp(11px, 2.9vw, 12.5px);
   font-weight: 700;
   color: #94a3b8;
   font-variant-numeric: tabular-nums;
@@ -9415,13 +9444,17 @@ body.tf-standalone-mode #app {
   position: relative;
   overflow: hidden;
   flex: 0 0 auto;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   margin-top: 0;
-  padding: 10px 12px;
+  padding: clamp(7px, 1.1dvh, 10px) clamp(10px, 2.8vw, 12px);
   border-radius: 14px;
   background: linear-gradient(145deg, rgba(14, 165, 233, 0.16) 0%, rgba(16, 185, 129, 0.14) 55%, rgba(15, 23, 42, 0.96) 100%);
   border: 1px solid rgba(56, 189, 248, 0.42);
   box-shadow: 0 8px 22px rgba(2, 6, 23, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  gap: 4px;
+  gap: 3px;
 }
 
 #wfPane-payroll .wf-slip-total-wrap.locked {
@@ -9441,16 +9474,16 @@ body.tf-standalone-mode #app {
   align-items: center;
   justify-content: space-between;
   flex-wrap: nowrap;
-  gap: 8px;
+  gap: clamp(6px, 2vw, 8px);
   width: 100%;
   min-width: 0;
 }
 
 #wfPane-payroll .wf-slip-total-lbl {
   flex: 0 0 auto;
-  font-size: 13.5px;
+  font-size: clamp(12.5px, 3.4vw, 14px);
   font-weight: 800;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.4px;
   color: #f8fafc;
   white-space: nowrap;
 }
@@ -9470,23 +9503,28 @@ body.tf-standalone-mode #app {
   gap: 4px;
   flex: 1 1 0;
   min-width: 0;
-  max-width: 185px;
-  height: 36px;
-  padding: 0 10px;
+  max-width: clamp(135px, 46vw, 190px);
+  height: clamp(32px, 4.3dvh, 36px);
+  padding: 0 clamp(8px, 2.2vw, 10px);
   border-radius: 10px;
   background: rgba(10, 15, 29, 0.8);
   border: 1px solid rgba(56, 189, 248, 0.45);
   box-sizing: border-box;
 }
 
+#wfPane-payroll .wf-thp-rp {
+  font-size: clamp(12px, 3.2vw, 13.5px);
+}
+
+#view-workflow #wfPane-payroll input.wf-thp-input,
 #wfPane-payroll .wf-thp-input {
-  font-size: 15px;
+  font-size: clamp(12.5px, 3.5vw, 14px);
 }
 
 #wfPane-payroll .wf-thp-lock-btn {
-  width: 36px;
-  height: 36px;
-  flex: 0 0 36px;
+  width: clamp(32px, 4.3dvh, 36px);
+  height: clamp(32px, 4.3dvh, 36px);
+  flex: 0 0 auto;
   border-radius: 10px;
   border: 1px solid rgba(56, 189, 248, 0.48);
   background: linear-gradient(135deg, rgba(14, 165, 233, 0.28), rgba(37, 99, 235, 0.24));
@@ -9502,7 +9540,7 @@ body.tf-standalone-mode #app {
 
 #wfPane-payroll .wf-thp-status-note {
   display: block;
-  font-size: 9.5px;
+  font-size: clamp(10px, 2.7vw, 11.5px);
   color: #94a3b8;
   line-height: 1.2;
   white-space: nowrap;
