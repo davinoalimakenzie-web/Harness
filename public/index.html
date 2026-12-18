@@ -8,7 +8,7 @@
      Mini App membacanya tiap dibuka untuk tahu ke mana menarik data. -->
 <title>Cashflow Alima</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<link rel="stylesheet" href="assets/css/style.css?v=20261215b">
+<link rel="stylesheet" href="assets/css/style.css?v=20261218a">
 </head>
 <body>
 
@@ -466,10 +466,25 @@
 
       <!-- Quick Action Bar & Tabel Absensi Harian -->
       <div class="card wf-table-card">
-        <div class="wf-table-header">
-          <div class="wf-table-header-left">
-            <strong>📅 Presensi Absensi Harian</strong>
-            <div class="muted xs" id="wfSelectedDateLabel">Target: <b id="wfActiveDateTxt">Hari ini</b></div>
+        <button type="button" class="wf-quick-collapsed-bar hidden" id="wfQuickCollapsedBar" aria-expanded="false" aria-controls="wfQuickActionCard">
+          <span class="wf-quick-collapsed-left">
+            <span class="wf-quick-collapsed-icon" id="wfQuickCollapsedIcon">✓</span>
+            <span class="wf-quick-collapsed-text" id="wfQuickCollapsedText">Absensi hari ini tercatat</span>
+          </span>
+          <span class="wf-quick-collapsed-toggle">Buka ▾</span>
+        </button>
+
+        <div class="wf-table-header" id="wfQuickActionCard">
+          <div class="wf-table-header-top">
+            <div class="wf-table-header-left">
+              <strong>📅 Presensi Absensi Harian</strong>
+              <div class="muted xs" id="wfSelectedDateLabel">Target: <b id="wfActiveDateTxt">Hari ini</b></div>
+            </div>
+            <button type="button" class="wf-quick-fold-btn hidden" id="wfBtnFoldQuick" title="Lipat kartu masuk-telat-libur">Lipat ▴</button>
+          </div>
+          <div class="wf-quick-alarm-banner hidden" id="wfQuickAlarmBanner">
+            <span class="wf-quick-alarm-txt">🔔 Alarm Absensi 09:00 WIB</span>
+            <button type="button" class="wf-quick-alarm-stop" id="wfBtnStopAlarm">Matikan Alarm</button>
           </div>
           <div class="wf-quick-actions wf-action-buttons">
             <button type="button" class="btn wf-btn-action wf-action-masuk" id="wfBtnQuickMasuk" title="Catat Masuk Tepat Waktu (09:00)">
@@ -1439,7 +1454,7 @@
 <script src="assets/js/scan.js?v=20261014l"></script>
 <script src="assets/js/voice.js?v=20261126a"></script>
 <script src="assets/js/notes.js?v=20261214c"></script>
-<script src="assets/js/workflow.js?v=20261214c"></script>
+<script src="assets/js/workflow.js?v=20261218a"></script>
 <script src="assets/js/transactions.js?v=20261216a"></script>
 <script src="assets/js/ronce.js?v=20261214f"></script>
 <script src="assets/js/ronce-sync.js?v=20261214c"></script>
