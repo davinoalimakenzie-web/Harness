@@ -558,6 +558,9 @@
           try { if (w.TxUI && typeof w.TxUI.render === 'function') w.TxUI.render(); } catch (e) {}
           try { if (w.NotesUI && typeof w.NotesUI.render === 'function') w.NotesUI.render(); } catch (e) {}
           try { if (w.TargetUI && typeof w.TargetUI.render === 'function') w.TargetUI.render(); } catch (e) {}
+          if (notesChanged && w.PushMgr && typeof w.PushMgr.syncNow === 'function') {
+            try { w.PushMgr.syncNow({ immediate: false }); } catch (ePush) {}
+          }
         }
 
         // Gabung Mas Cim jika tersedia

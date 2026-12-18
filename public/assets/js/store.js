@@ -615,6 +615,7 @@
         id: uid(), text: '', category: '', subcategory: '', priority: prio,
         remindAt: null, repeat: 'none', leadMin: 5,
         done: false, doneAt: null, createdAt: nowIso, updatedAt: nowIso,
+        snoozeUntil: 0, midNotifiedFor: null,
         audioId: null, audioMeta: null
       }, o);
       if (String(n.priority || '').toLowerCase() === 'slow') n.priority = 'low';
@@ -650,6 +651,8 @@
         if (n.done) {
           if (n.remindAt) n.remindAtSaved = n.remindAt;
           n.remindAt = null;
+          n.snoozeUntil = 0;
+          n.midNotifiedFor = null;
         } else {
           if (n.remindAtSaved) n.remindAt = n.remindAtSaved;
         }

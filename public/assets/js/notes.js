@@ -42,10 +42,39 @@
 
   function requestNoteNotifPermission() {
     try {
+      if (w.PushMgr && typeof w.PushMgr.enable === 'function') {
+        var st = w.PushMgr.getState ? w.PushMgr.getState() : null;
+        if (!st || st.permission === 'default' || (st.permission === 'granted' && st.apiAvailable && !st.hasSubscription)) {
+          w.PushMgr.enable().catch(function () {});
+        }
+        return;
+      }
       if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
         Notification.requestPermission().catch(function () {});
       }
     } catch (e) {}
+  }
+
+  function triggerPushSync(immediate) {
+    try {
+      if (w.PushMgr && typeof w.PushMgr.syncNow === 'function') {
+        w.PushMgr.syncNow({ immediate: !!immediate });
+      }
+    } catch (e) {}
+  }
+
+  function showNoteSystemNotif(title, options, onClick) {
+    if (w.PushMgr && typeof w.PushMgr.showLocalNotification === 'function') {
+      return w.PushMgr.showLocalNotification(title, options, onClick);
+    }
+    try {
+      if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+        var n = new Notification(title, options);
+        if (typeof onClick === 'function') n.onclick = onClick;
+        return Promise.resolve(n);
+      }
+    } catch (e) {}
+    return Promise.resolve(null);
   }
 
   /* ---------------- Checklist per kalimat / baris ---------------- */
@@ -289,11 +318,24 @@
 
   function relDue(n) {
     if (!n.remindAt) return null;
-    var due = new Date(n.remindAt);
+    var s = String(n.remindAt);
+    var m = s.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+    var due = m ? new Date(m[1] + '-' + m[2] + '-' + m[3] + 'T' + m[4] + ':' + m[5] + ':00+07:00') : new Date(s);
     if (isNaN(due)) return null;
     var lead = (n.leadMin || 0) * 60000;
     var fireAt = new Date(due.getTime() - lead);
     return { due: due, fireAt: fireAt };
+  }
+
+  function formatWibDateTime(d) {
+    if (!d || isNaN(d)) return null;
+    var shifted = new Date(d.getTime() + 7 * 60 * 60 * 1000);
+    var y = shifted.getUTCFullYear();
+    var mo = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+    var da = String(shifted.getUTCDate()).padStart(2, '0');
+    var hh = String(shifted.getUTCHours()).padStart(2, '0');
+    var mi = String(shifted.getUTCMinutes()).padStart(2, '0');
+    return y + '-' + mo + '-' + da + 'T' + hh + ':' + mi;
   }
 
   function syncNoteFilterUI() {
@@ -1000,6 +1042,7 @@
       if (w.Sync && typeof w.Sync.push === 'function') {
         try { w.Sync.push(); } catch (e) {}
       }
+      triggerPushSync(true);
       if (hasHighSaved) {
         requestNoteNotifPermission();
         setTimeout(function () { try { checkReminders(); } catch (eChk) {} }, 350);
@@ -1062,6 +1105,7 @@
     if (w.Sync && typeof w.Sync.push === 'function') {
       try { w.Sync.push(); } catch (e) {}
     }
+    triggerPushSync(true);
     if (hasHighSaved || prio === 'mid') {
       requestNoteNotifPermission();
     }
@@ -1178,10 +1222,18 @@
     var now = Date.now();
     var until = now + HIGH_REPEAT_MS; // Tunda tepat 1 jam (3.600.000 ms)
     (ids || []).forEach(function (id) {
-      if (id) map[id] = { at: now, until: until };
+      if (!id) return;
+      map[id] = { at: now, until: until };
+      if (S.Notes && typeof S.Notes.update === 'function') {
+        S.Notes.update(id, { snoozeUntil: until });
+      }
     });
     _bgHighLastNotifyAt = now;
     writeNoteSnoozeMap(map);
+    if (w.Sync && typeof w.Sync.schedulePush === 'function') {
+      try { w.Sync.schedulePush(); } catch (e) {}
+    }
+    triggerPushSync(true);
   }
 
   function clearNoteAlarmSnooze(id) {
@@ -1190,6 +1242,10 @@
     if (map[id] != null) {
       delete map[id];
       writeNoteSnoozeMap(map);
+    }
+    var found = S.Notes.all().filter(function (x) { return x.id === id; })[0];
+    if (found && found.snoozeUntil) {
+      S.Notes.update(id, { snoozeUntil: 0 });
     }
   }
 
@@ -1215,6 +1271,10 @@
     if (map[id] != null) {
       delete map[id];
       writeMidNotifiedMap(map);
+    }
+    var found = S.Notes.all().filter(function (x) { return x.id === id; })[0];
+    if (found && found.midNotifiedFor) {
+      S.Notes.update(id, { midNotifiedFor: null });
     }
   }
 
@@ -1343,11 +1403,12 @@
         if (!d || d.fireAt > now) return;
       }
       // Bila ditunda, tahan penuh selama 1 jam (HIGH_REPEAT_MS = 3.600.000 ms)
-      var snzUntil = parseSnoozeUntil(snoozeMap[n.id]);
+      var snzUntil = Math.max(Number(n.snoozeUntil || 0), parseSnoozeUntil(snoozeMap[n.id]));
       if (snzUntil && nowMs < snzUntil) return;
       if (snzUntil && nowMs >= snzUntil) {
         delete snoozeMap[n.id];
         dirtySnooze = true;
+        if (n.snoozeUntil) S.Notes.update(n.id, { snoozeUntil: 0 });
       }
       hits.push(n);
     });
@@ -1379,9 +1440,21 @@
       var d = relDue(n);
       if (!d || d.fireAt > now) return;
       var stamp = String(n.remindAt);
-      if (midMap[n.id] === stamp) return;
+      if (midMap[n.id] === stamp || n.midNotifiedFor === stamp) return;
       midMap[n.id] = stamp;
       dirtyMid = true;
+      if (n.repeat && n.repeat !== 'none' && S.Notes && typeof S.Notes.nextOccurrence === 'function') {
+        var nextDate = S.Notes.nextOccurrence(Object.assign({}, n, { remindAt: d.due.toISOString() }), now);
+        var nextStr = nextDate ? formatWibDateTime(nextDate) : null;
+        if (nextStr) {
+          delete midMap[n.id];
+          S.Notes.update(n.id, { remindAt: nextStr, midNotifiedFor: null });
+        } else {
+          S.Notes.update(n.id, { midNotifiedFor: stamp });
+        }
+      } else {
+        S.Notes.update(n.id, { midNotifiedFor: stamp });
+      }
       midHits.push(n);
     });
 
@@ -1392,6 +1465,7 @@
       }
     });
     if (dirtyMid) writeMidNotifiedMap(midMap);
+    if (midHits.length) triggerPushSync(false);
 
     return midHits;
   }
@@ -1537,21 +1611,17 @@
     if (!midHits || !midHits.length) return;
     midHits.forEach(function (m) {
       var txt = (normalizeChecklistText(m.text) || (m.audioId ? 'Voice note tersimpan' : 'Catatan Mid')).split('\n')[0];
-      try {
-        if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-          var notif = new Notification('🟡 Pengingat Noted (Mid)', {
-            body: txt,
-            icon: 'assets/icons/icon-192.png',
-            tag: 'notes-mid-' + m.id
-          });
-          notif.onclick = function () {
-            try { window.focus(); } catch (eFoc) {}
-            if (w.App && w.App.go) w.App.go('workflow');
-            if (w.WorkflowUI && w.WorkflowUI.setTab) w.WorkflowUI.setTab('noted');
-            notif.close();
-          };
-        }
-      } catch (eNotif) {}
+      showNoteSystemNotif('🟡 Pengingat Noted (Mid)', {
+        body: txt,
+        icon: 'assets/icons/icon-192.png',
+        badge: 'assets/icons/icon-192.png',
+        tag: 'notes-mid-' + m.id,
+        data: { view: 'notes', kind: 'mid', noteId: m.id, url: '/?view=notes' }
+      }, function () {
+        try { window.focus(); } catch (eFoc) {}
+        if (w.App && w.App.go) w.App.go('workflow');
+        if (w.WorkflowUI && w.WorkflowUI.setTab) w.WorkflowUI.setTab('noted');
+      });
       if (w.App && w.App.toast) {
         w.App.toast('🟡 Pengingat Mid: ' + txt, 4000);
       }
@@ -1593,64 +1663,55 @@
       return;
     }
 
+    var first = hits[0];
+    var previewBody = hits.length === 1
+      ? (normalizeChecklistText(first.text) || (first.audioId ? 'Voice note tersimpan' : 'Catatan prioritas High'))
+      : (hits.length + ' catatan prioritas High aktif.');
+
     if (typeof document === 'undefined' || !document.hidden) {
-      try {
-        if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-          var first = hits[0];
-          var previewBody = hits.length === 1
-            ? (normalizeChecklistText(first.text) || (first.audioId ? 'Voice note tersimpan' : 'Catatan prioritas High'))
-            : (hits.length + ' catatan prioritas High aktif.');
-          closeHighNotif();
-          var notif = new Notification('🔴 Alarm Noted High (' + hits.length + ')', {
-            body: previewBody + '\nUlang tiap 1 jam sampai dicentang.',
-            icon: 'assets/icons/icon-192.png',
-            tag: 'notes-alarm-' + first.id,
-            renotify: true,
-            requireInteraction: true
-          });
-          _activeHighNotif = notif;
-          notif.onclick = function () {
-            try { window.focus(); } catch (eFoc) {}
-            if (w.App && w.App.go) w.App.go('workflow');
-            if (w.WorkflowUI && w.WorkflowUI.setTab) w.WorkflowUI.setTab('noted');
-            showNoteAlarmPopup(hits);
-            try { notif.close(); } catch (eCl) {}
-            if (_activeHighNotif === notif) _activeHighNotif = null;
-          };
-        }
-      } catch (eNotif) {}
+      closeHighNotif();
+      showNoteSystemNotif('🔴 Alarm Noted High (' + hits.length + ')', {
+        body: previewBody + '\nUlang tiap 1 jam sampai dicentang.',
+        icon: 'assets/icons/icon-192.png',
+        badge: 'assets/icons/icon-192.png',
+        tag: 'notes-alarm-' + first.id,
+        renotify: true,
+        requireInteraction: true,
+        vibrate: [240, 110, 240, 110, 240],
+        data: { view: 'notes', kind: 'high', noteId: first.id, url: '/?view=notes' }
+      }, function () {
+        try { window.focus(); } catch (eFoc) {}
+        if (w.App && w.App.go) w.App.go('workflow');
+        if (w.WorkflowUI && w.WorkflowUI.setTab) w.WorkflowUI.setTab('noted');
+        showNoteAlarmPopup(hits);
+      }).then(function (notifObj) {
+        if (notifObj && typeof notifObj.close === 'function') _activeHighNotif = notifObj;
+      });
       _bgHighLastNotifyAt = Date.now();
       showNoteAlarmPopup(hits);
     } else {
-      // Saat tab tersembunyi, batasi ping notifikasi latar agar tidak berulang tiap 15 detik
+      // Saat tab tersembunyi, batasi ping notifikasi latar tiap 1 jam (tidak berulang tiap 15 detik)
       var nowHiddenMs = Date.now();
       if ((nowHiddenMs - _bgHighLastNotifyAt) >= HIGH_REPEAT_MS) {
         _bgHighLastNotifyAt = nowHiddenMs;
-        try {
-          if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-            var firstBg = hits[0];
-            var previewBg = hits.length === 1
-              ? (normalizeChecklistText(firstBg.text) || (firstBg.audioId ? 'Voice note tersimpan' : 'Catatan prioritas High'))
-              : (hits.length + ' catatan prioritas High aktif.');
-            closeHighNotif();
-            var notifBg = new Notification('🔴 Alarm Noted High (' + hits.length + ')', {
-              body: previewBg + '\nUlang tiap 1 jam sampai dicentang.',
-              icon: 'assets/icons/icon-192.png',
-              tag: 'notes-alarm-' + firstBg.id,
-              renotify: true,
-              requireInteraction: true
-            });
-            _activeHighNotif = notifBg;
-            notifBg.onclick = function () {
-              try { window.focus(); } catch (eFoc) {}
-              if (w.App && w.App.go) w.App.go('workflow');
-              if (w.WorkflowUI && w.WorkflowUI.setTab) w.WorkflowUI.setTab('noted');
-              showNoteAlarmPopup(hits);
-              try { notifBg.close(); } catch (eCl) {}
-              if (_activeHighNotif === notifBg) _activeHighNotif = null;
-            };
-          }
-        } catch (eNotifBg) {}
+        closeHighNotif();
+        showNoteSystemNotif('🔴 Alarm Noted High (' + hits.length + ')', {
+          body: previewBody + '\nUlang tiap 1 jam sampai dicentang.',
+          icon: 'assets/icons/icon-192.png',
+          badge: 'assets/icons/icon-192.png',
+          tag: 'notes-alarm-' + first.id,
+          renotify: true,
+          requireInteraction: true,
+          vibrate: [240, 110, 240, 110, 240],
+          data: { view: 'notes', kind: 'high', noteId: first.id, url: '/?view=notes' }
+        }, function () {
+          try { window.focus(); } catch (eFoc) {}
+          if (w.App && w.App.go) w.App.go('workflow');
+          if (w.WorkflowUI && w.WorkflowUI.setTab) w.WorkflowUI.setTab('noted');
+          showNoteAlarmPopup(hits);
+        }).then(function (notifBg) {
+          if (notifBg && typeof notifBg.close === 'function') _activeHighNotif = notifBg;
+        });
         playNoteAlarmBurst();
       }
     }
@@ -1978,6 +2039,7 @@
           if (w.Sync && typeof w.Sync.push === 'function') {
             try { w.Sync.push(); } catch (eSync) {}
           }
+          triggerPushSync(true);
         } else if (t.dataset.del) {
           var id = t.dataset.del;
           TG.confirm('Hapus catatan ini?', function (ok) {
@@ -1993,6 +2055,7 @@
             if (w.Sync && typeof w.Sync.push === 'function') {
               try { w.Sync.push(); } catch (eSync) {}
             }
+            triggerPushSync(true);
             TG.haptic('success');
             w.App.toast('Catatan dihapus');
           });
@@ -2021,10 +2084,8 @@
         if (!document.hidden) setTimeout(cekAman, 400);
       });
     }
-    setInterval(function () {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      cekAman();
-    }, 15000);
+    // Tetap cek meski tab/aplikasi diminimize (jangan blokir dengan document.hidden)
+    setInterval(cekAman, 15000);
     setTimeout(cekAman, 1500);
   }
 
@@ -2033,6 +2094,9 @@
     render: function () {
       refreshCategoryOptions();
       render();
+      if (w.PushMgr && typeof w.PushMgr.updateUI === 'function') {
+        try { w.PushMgr.updateUI(); } catch (e) {}
+      }
     },
     refreshCategories: refreshCategoryOptions,
     reset: cancelEdit,

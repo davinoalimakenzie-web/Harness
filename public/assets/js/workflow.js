@@ -901,6 +901,14 @@
       try { localStorage.removeItem(REMIND_LAST_AT_KEY); } catch (eClr) {}
       closeAttendanceNotif();
       if (_remindModal && _remindModal.parentNode) closeAttendanceModal();
+      if (w.PushMgr && typeof w.PushMgr.syncNow === 'function') {
+        try {
+          w.PushMgr.syncNow({
+            immediate: true,
+            attendance: { date: tToday, attended: true, lastRemindAt: 0 }
+          });
+        } catch (ePs) {}
+      }
     }
     renderQuickCardState();
   }
@@ -1745,8 +1753,27 @@
         closeAttendanceNotif();
         try { localStorage.removeItem(REMIND_LAST_AT_KEY); } catch (eClr) {}
         if (_remindModal && _remindModal.parentNode) closeAttendanceModal();
+        if (w.PushMgr && typeof w.PushMgr.syncNow === 'function') {
+          try {
+            w.PushMgr.syncNow({ attendance: { date: tToday, attended: true, lastRemindAt: 0 } });
+          } catch (ePs) {}
+        }
         renderQuickCardState();
         return;
+      }
+
+      // Sinkronkan status belum absen ke scheduler server agar notifikasi tetap jalan saat Mini App ditutup
+      var lastAttSync = readLastRemindState();
+      if (w.PushMgr && typeof w.PushMgr.syncNow === 'function') {
+        try {
+          w.PushMgr.syncNow({
+            attendance: {
+              date: tToday,
+              attended: false,
+              lastRemindAt: (lastAttSync && lastAttSync.date === tToday) ? (lastAttSync.ts || 0) : 0
+            }
+          });
+        } catch (ePs2) {}
       }
 
       // Sudah >= 09:00 WIB & belum absen -> pastikan kartu Masuk-Telat-Libur muncul kembali
@@ -1764,7 +1791,7 @@
       }
 
       // Cek interval 5 menit sejak alarm terakhir
-      var last = readLastRemindState();
+      var last = lastAttSync;
       if (last && last.date === tToday && (Date.now() - (last.ts || 0)) < REMIND_INTERVAL_MS) {
         return;
       }
@@ -1772,34 +1799,56 @@
       // Re-verifikasi terakhir sebelum memicu notifikasi & popup
       if (isDateAttended(tToday)) return;
 
-      writeLastRemindState(tToday, Date.now());
+      var trigTs = Date.now();
+      writeLastRemindState(tToday, trigTs);
+      if (w.PushMgr && typeof w.PushMgr.syncNow === 'function') {
+        try {
+          w.PushMgr.syncNow({ attendance: { date: tToday, attended: false, lastRemindAt: trigTs } });
+        } catch (ePs3) {}
+      }
 
-      try {
-        if (typeof window !== 'undefined' && 'Notification' in window) {
-          if (Notification.permission === 'default') {
-            Notification.requestPermission();
-          } else if (Notification.permission === 'granted') {
-            closeAttendanceNotif();
-            var notif = new Notification('⏰ Alarm Pengingat Absensi (09:00 WIB)', {
-              body: 'Absensi belum diisi. Ketuk untuk memilih Masuk, Telat, atau Libur (ulang tiap 5 menit).',
-              icon: 'assets/icons/icon-192.png',
-              tag: 'absensi-reminder-' + tToday,
-              renotify: true,
-              requireInteraction: true
-            });
-            _activeNotif = notif;
-            notif.onclick = function () {
-              window.focus();
-              if (w.App && w.App.go) w.App.go('workflow');
-              if (!isDateAttended(tToday)) {
-                showAttendanceActionPopup(tToday, { withAlarm: true });
-              }
-              try { notif.close(); } catch (eCl) {}
-              if (_activeNotif === notif) _activeNotif = null;
-            };
-          }
+      var attOpts = {
+        body: 'Absensi belum diisi. Ketuk untuk memilih Masuk, Telat, atau Libur (ulang tiap 5 menit).',
+        icon: 'assets/icons/icon-192.png',
+        badge: 'assets/icons/icon-192.png',
+        tag: 'absensi-reminder-' + tToday,
+        renotify: true,
+        requireInteraction: true,
+        vibrate: [240, 120, 240],
+        data: { view: 'workflow', kind: 'attendance', url: '/?view=workflow' }
+      };
+      var attOnClick = function () {
+        try { window.focus(); } catch (eFoc) {}
+        if (w.App && w.App.go) w.App.go('workflow');
+        if (!isDateAttended(tToday)) {
+          showAttendanceActionPopup(tToday, { withAlarm: true });
         }
-      } catch (eNotif) {}
+      };
+
+      if (w.PushMgr && typeof w.PushMgr.showLocalNotification === 'function') {
+        closeAttendanceNotif();
+        w.PushMgr.showLocalNotification('⏰ Alarm Pengingat Absensi (09:00 WIB)', attOpts, attOnClick)
+          .then(function (nObj) {
+            if (nObj && typeof nObj.close === 'function') _activeNotif = nObj;
+          });
+      } else {
+        try {
+          if (typeof window !== 'undefined' && 'Notification' in window) {
+            if (Notification.permission === 'default') {
+              Notification.requestPermission();
+            } else if (Notification.permission === 'granted') {
+              closeAttendanceNotif();
+              var notif = new Notification('⏰ Alarm Pengingat Absensi (09:00 WIB)', attOpts);
+              _activeNotif = notif;
+              notif.onclick = function () {
+                attOnClick();
+                try { notif.close(); } catch (eCl) {}
+                if (_activeNotif === notif) _activeNotif = null;
+              };
+            }
+          }
+        } catch (eNotif) {}
+      }
 
       // Jika tab aktif, langsung tampilkan pop-up + bunyikan alarm; jika hidden tandai pending & bunyikan alarm
       if (!isHidden) {
@@ -1835,13 +1884,10 @@
       });
     }
 
-    // Cek segera setelah app siap, jadwalkan tepat 09:00 WIB, dan pantau tiap 15 detik
+    // Cek segera setelah app siap, jadwalkan tepat 09:00 WIB, dan pantau tiap 15 detik (termasuk saat tab di latar)
     setTimeout(checkReminderSchedule, 1000);
     scheduleNext9AmCheck();
-    setInterval(function () {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      checkReminderSchedule();
-    }, 15000);
+    setInterval(checkReminderSchedule, 15000);
   }
 
   function setWorkflowTab(tabId) {
