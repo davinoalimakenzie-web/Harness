@@ -9551,3 +9551,80 @@ body.tf-standalone-mode #app {
 #wfPane-payroll .wf-slip-total-wrap.locked .wf-thp-status-note {
   color: #6ee7b7;
 }
+
+/* Bar Status Alarm & Notifikasi Latar Belakang (Workflow -> Noted) */
+.note-push-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.86);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
+.note-push-bar.is-active {
+  background: rgba(6, 78, 59, 0.28);
+  border-color: rgba(52, 211, 153, 0.45);
+}
+.note-push-bar.is-warn {
+  background: rgba(120, 53, 15, 0.26);
+  border-color: rgba(251, 191, 36, 0.42);
+}
+.note-push-meta {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.note-push-status {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #f8fafc;
+  line-height: 1.25;
+}
+.note-push-bar.is-active .note-push-status {
+  color: #6ee7b7;
+}
+.note-push-bar.is-warn .note-push-status {
+  color: #fde68a;
+}
+.note-push-hint {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: #94a3b8;
+  line-height: 1.3;
+}
+.note-push-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.note-push-btn {
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: rgba(14, 165, 233, 0.18);
+  color: #e0f2fe;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.note-push-btn:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+.note-push-bar.is-active .note-push-btn:disabled {
+  border-color: rgba(52, 211, 153, 0.45);
+  background: rgba(16, 185, 129, 0.22);
+  color: #6ee7b7;
+}
+.note-push-btn.ghost {
+  border-color: rgba(148, 163, 184, 0.35);
+  background: rgba(30, 41, 59, 0.65);
+  color: #cbd5e1;
+}
+

@@ -1,0 +1,654 @@
+/* =========================================================
+   push.js — Manager Notifikasi & Alarm Latar Belakang
+   (Service Worker + Web Push + Telegram Chat Sync)
+   Aman dijalankan di hosting statis (gagal diam-diam jika
+   endpoint /api/* tidak tersedia).
+   ========================================================= */
+(function (w) {
+  'use strict';
+
+  var DEVICE_KEY = 'alima_push_device_id';
+  var TOKEN_KEY = 'alima_push_action_token';
+  var SYNC_DEBOUNCE_MS = 500;
+  var ICON_PATH = 'assets/icons/icon-192.png';
+
+  var state = {
+    swReg: null,
+    swReady: false,
+    apiAvailable: false,
+    vapidPublicKey: '',
+    webPushEnabled: false,
+    telegramBotEnabled: false,
+    hasSubscription: false,
+    hasTelegramChatId: false,
+    permission: (typeof w.Notification !== 'undefined' ? w.Notification.permission : 'unsupported'),
+    lastSyncAt: 0,
+    lastError: ''
+  };
+
+  var syncTimer = null;
+  var isSyncing = false;
+  var listeners = [];
+  var lastAttendanceState = null;
+
+  function genDeviceId() {
+    var chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+    var out = 'dv_';
+    for (var i = 0; i < 24; i++) {
+      out += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    return out;
+  }
+
+  function getDeviceId() {
+    try {
+      var existing = w.localStorage.getItem(DEVICE_KEY);
+      if (existing && /^[a-zA-Z0-9_-]{8,64}$/.test(existing)) return existing;
+      var created = genDeviceId();
+      w.localStorage.setItem(DEVICE_KEY, created);
+      return created;
+    } catch (e) {
+      return 'dv_ephemeral_' + Date.now();
+    }
+  }
+
+  function getActionToken() {
+    try { return w.localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; }
+  }
+
+  function setActionToken(tok) {
+    if (!tok) return;
+    try { w.localStorage.setItem(TOKEN_KEY, String(tok)); } catch (e) {}
+  }
+
+  function getTelegramChatId() {
+    try {
+      var tgUser = w.TG && w.TG.user;
+      if (tgUser && tgUser.id != null) {
+        var s = String(tgUser.id).trim();
+        if (/^-?\d{5,20}$/.test(s)) return s;
+      }
+    } catch (e) {}
+    return '';
+  }
+
+  function urlBase64ToUint8Array(base64String) {
+    var padding = '='.repeat((4 - base64String.length % 4) % 4);
+    var base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    var rawData = w.atob(base64);
+    var outputArray = new Uint8Array(rawData.length);
+    for (var i = 0; i < rawData.length; ++i) {
+      outputArray[i] = rawData.charCodeAt(i);
+    }
+    return outputArray;
+  }
+
+  function emitChange() {
+    state.permission = (typeof w.Notification !== 'undefined' ? w.Notification.permission : 'unsupported');
+    listeners.forEach(function (fn) {
+      try { fn(getState()); } catch (e) {}
+    });
+    updatePushBarUI();
+  }
+
+  function getState() {
+    return Object.assign({}, state, {
+      pushSupported: !!(w.navigator && 'serviceWorker' in w.navigator && 'PushManager' in w),
+      notifSupported: (typeof w.Notification !== 'undefined'),
+      isTelegram: !!(w.TG && w.TG.isTelegram),
+      telegramChatId: getTelegramChatId()
+    });
+  }
+
+  function onChange(fn) {
+    if (typeof fn === 'function') listeners.push(fn);
+  }
+
+  function readSnoozeMapLocal() {
+    try {
+      var raw = w.localStorage.getItem('calm_notes_alarm_snooze');
+      var p = raw ? JSON.parse(raw) : {};
+      return (p && typeof p === 'object') ? p : {};
+    } catch (e) { return {}; }
+  }
+
+  function readMidMapLocal() {
+    try {
+      var raw = w.localStorage.getItem('calm_notes_mid_notified');
+      var p = raw ? JSON.parse(raw) : {};
+      return (p && typeof p === 'object') ? p : {};
+    } catch (e) { return {}; }
+  }
+
+  function parseSnoozeUntilLocal(entry) {
+    if (!entry) return 0;
+    if (typeof entry === 'number') return entry + 3600000;
+    if (typeof entry === 'object' && typeof entry.until === 'number') return entry.until;
+    if (typeof entry === 'object' && typeof entry.at === 'number') return entry.at + 3600000;
+    return 0;
+  }
+
+  function applyPendingActions(actions) {
+    if (!Array.isArray(actions) || !actions.length) return;
+    if (!w.Store || !w.Store.Notes) return;
+    var changed = false;
+    var snzMap = readSnoozeMapLocal();
+    var midMap = readMidMapLocal();
+    var snzDirty = false;
+    var midDirty = false;
+
+    actions.forEach(function (act) {
+      if (!act || !act.noteId) return;
+      var note = w.Store.Notes.all().filter(function (n) { return n.id === act.noteId; })[0];
+      if (!note) return;
+      if (act.action === 'done' && !note.done) {
+        w.Store.Notes.toggle(note.id);
+        if (snzMap[note.id] != null) { delete snzMap[note.id]; snzDirty = true; }
+        if (midMap[note.id] != null) { delete midMap[note.id]; midDirty = true; }
+        changed = true;
+      } else if (act.action === 'snooze' && act.until) {
+        snzMap[note.id] = { at: act.at || Date.now(), until: Number(act.until) };
+        snzDirty = true;
+        w.Store.Notes.update(note.id, { snoozeUntil: Number(act.until) });
+        changed = true;
+      } else if (act.action === 'mid_notified' && act.stamp) {
+        midMap[note.id] = String(act.stamp);
+        midDirty = true;
+        w.Store.Notes.update(note.id, { midNotifiedFor: String(act.stamp) });
+        changed = true;
+      } else if (act.action === 'advance_remind' && act.remindAt) {
+        delete midMap[note.id];
+        midDirty = true;
+        w.Store.Notes.update(note.id, { remindAt: String(act.remindAt), midNotifiedFor: null });
+        changed = true;
+      }
+    });
+
+    if (snzDirty) {
+      try { w.localStorage.setItem('calm_notes_alarm_snooze', JSON.stringify(snzMap)); } catch (e) {}
+    }
+    if (midDirty) {
+      try { w.localStorage.setItem('calm_notes_mid_notified', JSON.stringify(midMap)); } catch (e) {}
+    }
+    if (changed) {
+      try { if (w.NotesUI && typeof w.NotesUI.render === 'function') w.NotesUI.render(); } catch (e) {}
+      try { if (w.Sync && typeof w.Sync.schedulePush === 'function') w.Sync.schedulePush(); } catch (e) {}
+    }
+  }
+
+  function buildNotesPayload() {
+    if (!w.Store || !w.Store.Notes || typeof w.Store.Notes.all !== 'function') return [];
+    var snzMap = readSnoozeMapLocal();
+    var midMap = readMidMapLocal();
+    return w.Store.Notes.all().slice(0, 500).map(function (n) {
+      var snzUntil = Math.max(Number(n.snoozeUntil || 0), parseSnoozeUntilLocal(snzMap[n.id]));
+      var midFor = n.midNotifiedFor || (midMap[n.id] ? String(midMap[n.id]) : null);
+      return {
+        id: n.id,
+        text: n.text || '',
+        priority: n.priority || 'mid',
+        category: n.category || '',
+        remindAt: n.remindAt || null,
+        repeat: n.repeat || 'none',
+        leadMin: Number(n.leadMin || 0),
+        done: !!n.done,
+        audioId: n.audioId || null,
+        updatedAt: n.updatedAt || n.createdAt || '',
+        snoozeUntil: snzUntil,
+        midNotifiedFor: midFor
+      };
+    });
+  }
+
+  function doSyncNow() {
+    if (isSyncing || !state.apiAvailable) return Promise.resolve(false);
+    isSyncing = true;
+    var body = {
+      deviceId: getDeviceId(),
+      actionToken: getActionToken() || undefined,
+      telegramChatId: getTelegramChatId() || undefined,
+      notes: buildNotesPayload(),
+      attendance: lastAttendanceState || undefined
+    };
+
+    return w.fetch('/api/reminders/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    }).then(function (r) {
+      if (!r.ok) {
+        if (r.status === 403) setActionToken('');
+        return null;
+      }
+      return r.json();
+    }).then(function (data) {
+      isSyncing = false;
+      if (!data || !data.ok) return false;
+      if (data.actionToken) setActionToken(data.actionToken);
+      state.hasSubscription = !!data.hasSubscription;
+      state.hasTelegramChatId = !!data.hasTelegramChatId;
+      state.telegramBotEnabled = !!data.telegramBotEnabled;
+      state.webPushEnabled = !!data.webPushEnabled;
+      state.lastSyncAt = Date.now();
+      state.lastError = '';
+      if (Array.isArray(data.pendingActions) && data.pendingActions.length) {
+        applyPendingActions(data.pendingActions);
+      }
+      emitChange();
+      return true;
+    }).catch(function () {
+      isSyncing = false;
+      return false;
+    });
+  }
+
+  function syncNow(opts) {
+    if (opts && opts.attendance) {
+      lastAttendanceState = opts.attendance;
+    }
+    if (!state.apiAvailable) return Promise.resolve(false);
+    if (opts && opts.immediate) {
+      if (syncTimer) { clearTimeout(syncTimer); syncTimer = null; }
+      return doSyncNow();
+    }
+    if (syncTimer) clearTimeout(syncTimer);
+    syncTimer = setTimeout(function () {
+      syncTimer = null;
+      doSyncNow();
+    }, SYNC_DEBOUNCE_MS);
+    return Promise.resolve(true);
+  }
+
+  function fetchConfig() {
+    if (typeof w.fetch !== 'function') return Promise.resolve(false);
+    return w.fetch('/api/push/config', { cache: 'no-store' })
+      .then(function (r) {
+        if (!r.ok) return null;
+        return r.json();
+      })
+      .then(function (cfg) {
+        if (!cfg || typeof cfg !== 'object') return false;
+        state.apiAvailable = true;
+        state.vapidPublicKey = cfg.vapidPublicKey || '';
+        state.webPushEnabled = !!cfg.webPushEnabled;
+        state.telegramBotEnabled = !!cfg.telegramBotEnabled;
+        emitChange();
+        return true;
+      })
+      .catch(function () {
+        state.apiAvailable = false;
+        emitChange();
+        return false;
+      });
+  }
+
+  function registerSW() {
+    if (!w.navigator || !('serviceWorker' in w.navigator)) return Promise.resolve(null);
+    var proto = w.location && w.location.protocol;
+    var host = w.location && w.location.hostname;
+    var isSecure = proto === 'https:' || host === 'localhost' || host === '127.0.0.1';
+    if (!isSecure) return Promise.resolve(null);
+
+    return w.navigator.serviceWorker.register('sw.js', { scope: './' })
+      .then(function (reg) {
+        state.swReg = reg;
+        state.swReady = true;
+        emitChange();
+        if (reg.pushManager && typeof reg.pushManager.getSubscription === 'function') {
+          return reg.pushManager.getSubscription().then(function (sub) {
+            if (sub && state.apiAvailable) {
+              state.hasSubscription = true;
+              return postSubscription(sub).then(function () { return reg; });
+            }
+            return reg;
+          }).catch(function () { return reg; });
+        }
+        return reg;
+      })
+      .catch(function () {
+        return null;
+      });
+  }
+
+  function postSubscription(sub) {
+    if (!state.apiAvailable) return Promise.resolve(false);
+    var body = {
+      deviceId: getDeviceId(),
+      telegramChatId: getTelegramChatId() || undefined
+    };
+    if (sub) {
+      body.subscription = typeof sub.toJSON === 'function' ? sub.toJSON() : sub;
+    }
+    return w.fetch('/api/push/subscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    }).then(function (r) {
+      if (!r.ok) return null;
+      return r.json();
+    }).then(function (data) {
+      if (data && data.ok) {
+        if (data.actionToken) setActionToken(data.actionToken);
+        state.hasSubscription = !!data.hasSubscription;
+        state.hasTelegramChatId = !!data.hasTelegramChatId;
+        state.telegramBotEnabled = !!data.telegramBotEnabled;
+        emitChange();
+        return true;
+      }
+      return false;
+    }).catch(function () { return false; });
+  }
+
+  function enable() {
+    state.lastError = '';
+    var permPromise = (typeof w.Notification !== 'undefined')
+      ? (w.Notification.permission === 'default'
+          ? w.Notification.requestPermission()
+          : Promise.resolve(w.Notification.permission))
+      : Promise.resolve('unsupported');
+
+    return permPromise.then(function (perm) {
+      state.permission = perm;
+      emitChange();
+
+      // Daftarkan chat Telegram bila sedang di dalam Mini App Telegram
+      var tgId = getTelegramChatId();
+      if (perm !== 'granted') {
+        if (tgId && state.apiAvailable) {
+          return postSubscription(null).then(function () {
+            return doSyncNow();
+          }).then(function () {
+            return { ok: state.telegramBotEnabled && state.hasTelegramChatId, permission: perm, channel: 'telegram' };
+          });
+        }
+        state.lastError = perm === 'denied'
+          ? 'Izin notifikasi diblokir di pengaturan browser.'
+          : 'Izin notifikasi belum diberikan.';
+        emitChange();
+        return { ok: false, permission: perm, error: state.lastError };
+      }
+
+      var regPromise = state.swReg ? Promise.resolve(state.swReg) : registerSW();
+      return regPromise.then(function (reg) {
+        if (!reg || !reg.pushManager || !state.apiAvailable || !state.vapidPublicKey) {
+          // Tetap aktif untuk notifikasi lokal/SW meski tanpa server Web Push
+          if (tgId && state.apiAvailable) {
+            return postSubscription(null).then(function () { return doSyncNow(); }).then(function () {
+              return { ok: true, permission: perm, channel: 'local+telegram' };
+            });
+          }
+          return { ok: true, permission: perm, channel: 'local' };
+        }
+        return reg.pushManager.getSubscription().then(function (existing) {
+          if (existing) return existing;
+          return reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(state.vapidPublicKey)
+          });
+        }).then(function (sub) {
+          return postSubscription(sub).then(function () {
+            return doSyncNow();
+          }).then(function () {
+            return { ok: true, permission: perm, channel: 'webpush' };
+          });
+        }).catch(function (err) {
+          state.lastError = (err && err.message) ? err.message : 'Gagal mendaftarkan Web Push.';
+          emitChange();
+          return { ok: false, permission: perm, error: state.lastError };
+        });
+      });
+    });
+  }
+
+  function disable() {
+    var subPromise = (state.swReg && state.swReg.pushManager)
+      ? state.swReg.pushManager.getSubscription().then(function (sub) {
+          if (sub) return sub.unsubscribe();
+          return true;
+        }).catch(function () { return true; })
+      : Promise.resolve(true);
+
+    return subPromise.then(function () {
+      state.hasSubscription = false;
+      emitChange();
+      if (!state.apiAvailable) return true;
+      return w.fetch('/api/push/unsubscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deviceId: getDeviceId(), actionToken: getActionToken() || undefined })
+      }).then(function () { return true; }).catch(function () { return false; });
+    });
+  }
+
+  function showLocalNotification(title, options, onClick) {
+    if (typeof w.Notification === 'undefined' || w.Notification.permission !== 'granted') {
+      return Promise.resolve(null);
+    }
+    var opts = Object.assign({
+      icon: ICON_PATH,
+      badge: ICON_PATH,
+      tag: 'alima-notif-' + Date.now()
+    }, options || {});
+
+    // Utamakan Service Worker showNotification (bekerja lebih andal di Android & background tab)
+    if (state.swReg && typeof state.swReg.showNotification === 'function') {
+      return state.swReg.showNotification(title, opts)
+        .then(function () { return { via: 'sw' }; })
+        .catch(function () {
+          try {
+            var n = new w.Notification(title, opts);
+            if (typeof onClick === 'function') n.onclick = onClick;
+            return n;
+          } catch (e) { return null; }
+        });
+    }
+
+    try {
+      var notif = new w.Notification(title, opts);
+      if (typeof onClick === 'function') notif.onclick = onClick;
+      return Promise.resolve(notif);
+    } catch (e) {
+      return Promise.resolve(null);
+    }
+  }
+
+  function test() {
+    if (state.apiAvailable && (state.hasSubscription || (state.telegramBotEnabled && state.hasTelegramChatId))) {
+      return w.fetch('/api/reminders/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deviceId: getDeviceId(), actionToken: getActionToken() || undefined })
+      }).then(function (r) { return r.json(); }).then(function (data) {
+        if (data && data.ok) {
+          var wp = data.results && data.results.webPush && data.results.webPush.sent;
+          var tg = data.results && data.results.telegram && data.results.telegram.sent;
+          if (wp || tg) {
+            return { ok: true, via: wp && tg ? 'Web Push & Telegram' : (wp ? 'Web Push' : 'Telegram') };
+          }
+        }
+        return showLocalNotification('🔔 Tes Alarm Noted', {
+          body: 'Notifikasi perangkat berfungsi. Aktifkan Web Push di browser/PWA agar tetap masuk saat ditutup.',
+          tag: 'alima-test-local',
+          renotify: true
+        }).then(function () { return { ok: true, via: 'Lokal' }; });
+      }).catch(function () {
+        return showLocalNotification('🔔 Tes Alarm Noted', {
+          body: 'Notifikasi perangkat aktif.',
+          tag: 'alima-test-local',
+          renotify: true
+        }).then(function () { return { ok: true, via: 'Lokal' }; });
+      });
+    }
+
+    if (typeof w.Notification !== 'undefined' && w.Notification.permission === 'granted') {
+      return showLocalNotification('🔔 Tes Alarm Noted', {
+        body: 'Notifikasi perangkat aktif.',
+        tag: 'alima-test-local',
+        renotify: true
+      }).then(function () { return { ok: true, via: 'Lokal' }; });
+    }
+
+    return enable().then(function (res) {
+      if (res && res.ok) {
+        return showLocalNotification('🔔 Tes Alarm Noted', {
+          body: 'Notifikasi berhasil diaktifkan!',
+          tag: 'alima-test-local',
+          renotify: true
+        }).then(function () { return { ok: true, via: res.channel || 'Aktif' }; });
+      }
+      return res;
+    });
+  }
+
+  function updatePushBarUI() {
+    if (typeof w.document === 'undefined') return;
+    var bar = w.document.getElementById('notePushBar');
+    if (!bar) return;
+    var statusEl = w.document.getElementById('notePushStatus');
+    var hintEl = w.document.getElementById('notePushHint');
+    var btnEnable = w.document.getElementById('btnNotePushEnable');
+    var btnTest = w.document.getElementById('btnNotePushTest');
+    if (!statusEl || !btnEnable) return;
+
+    var st = getState();
+    var isBgActive = st.hasSubscription || (st.telegramBotEnabled && st.hasTelegramChatId);
+
+    bar.classList.remove('is-active', 'is-warn');
+    if (isBgActive) {
+      bar.classList.add('is-active');
+      var channels = [];
+      if (st.hasSubscription) channels.push('Web Push');
+      if (st.telegramBotEnabled && st.hasTelegramChatId) channels.push('Telegram');
+      statusEl.textContent = 'Alarm latar aktif (' + channels.join(' + ') + ')';
+      if (hintEl) hintEl.textContent = 'Notifikasi & alarm tetap masuk meski Mini App ditutup.';
+      btnEnable.textContent = 'Aktif';
+      btnEnable.disabled = true;
+      if (btnTest) btnTest.classList.remove('hidden');
+    } else if (st.permission === 'granted') {
+      bar.classList.add('is-warn');
+      statusEl.textContent = 'Notifikasi tab aktif';
+      if (hintEl) {
+        hintEl.textContent = st.isTelegram && !st.telegramBotEnabled
+          ? 'Agar masuk ke chat Telegram saat ditutup, atur TELEGRAM_BOT_TOKEN di Secrets server.'
+          : (st.apiAvailable ? 'Ketuk Aktifkan agar Web Push tetap masuk saat aplikasi ditutup.' : 'Buka lewat server aplikasi agar Web Push latar aktif.');
+      }
+      btnEnable.textContent = 'Aktifkan';
+      btnEnable.disabled = !st.apiAvailable;
+      if (btnTest) btnTest.classList.remove('hidden');
+    } else if (st.permission === 'denied') {
+      bar.classList.add('is-warn');
+      statusEl.textContent = 'Izin notifikasi diblokir';
+      if (hintEl) hintEl.textContent = 'Aktifkan izin notifikasi di pengaturan browser/HP supaya alarm muncul.';
+      btnEnable.textContent = 'Diblokir';
+      btnEnable.disabled = true;
+      if (btnTest) btnTest.classList.add('hidden');
+    } else {
+      statusEl.textContent = 'Alarm latar belum aktif';
+      if (hintEl) {
+        hintEl.textContent = st.isTelegram && !st.telegramBotEnabled
+          ? 'Aktifkan izin notifikasi (dan isi TELEGRAM_BOT_TOKEN di server untuk kirim ke chat Telegram saat ditutup).'
+          : 'Aktifkan agar alarm High/Mid & Absensi tetap muncul saat Mini App ditutup.';
+      }
+      btnEnable.textContent = 'Aktifkan';
+      btnEnable.disabled = false;
+      if (btnTest) btnTest.classList.add('hidden');
+    }
+  }
+
+  function bindPushBarUI() {
+    var btnEnable = w.document.getElementById('btnNotePushEnable');
+    var btnTest = w.document.getElementById('btnNotePushTest');
+    if (btnEnable && !btnEnable._pushBound) {
+      btnEnable._pushBound = true;
+      btnEnable.addEventListener('click', function () {
+        btnEnable.disabled = true;
+        btnEnable.textContent = 'Proses...';
+        enable().then(function (res) {
+          updatePushBarUI();
+          if (w.App && w.App.toast) {
+            if (res && res.ok) w.App.toast('✓ Alarm latar belakang aktif!', 2600, 'ok');
+            else w.App.toast((res && res.error) || 'Izin notifikasi belum aktif.', 3000);
+          }
+        });
+      });
+    }
+    if (btnTest && !btnTest._pushBound) {
+      btnTest._pushBound = true;
+      btnTest.addEventListener('click', function () {
+        test().then(function (res) {
+          if (w.App && w.App.toast) {
+            if (res && res.ok) w.App.toast('Tes notifikasi dikirim (' + (res.via || 'Lokal') + ').', 2500, 'ok');
+            else w.App.toast((res && res.error) || 'Gagal mengirim tes notifikasi.', 2600);
+          }
+        });
+      });
+    }
+    updatePushBarUI();
+  }
+
+  function bindServiceWorkerMessages() {
+    if (!w.navigator || !('serviceWorker' in w.navigator)) return;
+    w.navigator.serviceWorker.addEventListener('message', function (ev) {
+      var msg = ev && ev.data;
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'nava-open-view' && msg.view) {
+        if (w.App && typeof w.App.go === 'function') w.App.go(msg.view);
+        if (msg.view === 'notes') {
+          if (w.WorkflowUI && w.WorkflowUI.setTab) w.WorkflowUI.setTab('noted');
+          if (w.NotesUI && w.NotesUI.check) w.NotesUI.check();
+        } else if (msg.view === 'workflow') {
+          if (w.WorkflowUI && w.WorkflowUI.checkReminder) w.WorkflowUI.checkReminder();
+        }
+      } else if (msg.type === 'nava-reminder-action') {
+        syncNow({ immediate: true });
+      }
+    });
+  }
+
+  function init() {
+    bindServiceWorkerMessages();
+    bindPushBarUI();
+
+    fetchConfig().then(function (ok) {
+      return registerSW().then(function () {
+        if (!ok) return;
+        // Jika berjalan di dalam Telegram Mini App dan token bot aktif, langsung daftarkan chat id
+        var tgId = getTelegramChatId();
+        if (tgId) {
+          postSubscription(null).then(function () { doSyncNow(); });
+        } else {
+          doSyncNow();
+        }
+      });
+    });
+
+    // Tarik pending actions setiap kali Mini App kembali aktif
+    if (w.document) {
+      w.document.addEventListener('visibilitychange', function () {
+        if (!w.document.hidden && state.apiAvailable) {
+          doSyncNow();
+        }
+      });
+    }
+  }
+
+  w.PushMgr = {
+    init: init,
+    enable: enable,
+    disable: disable,
+    test: test,
+    syncNow: syncNow,
+    showLocalNotification: showLocalNotification,
+    getState: getState,
+    onChange: onChange,
+    updateUI: updatePushBarUI
+  };
+
+  if (w.document) {
+    if (w.document.readyState === 'loading') {
+      w.document.addEventListener('DOMContentLoaded', init);
+    } else {
+      setTimeout(init, 200);
+    }
+  }
+})(window);
