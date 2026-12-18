@@ -18,6 +18,12 @@
   var selectedDate = ''; // YYYY-MM-DD
   var disiplinUserToggled = null; // null (otomatis) | 'open' | 'closed'
   var prevAnyTierPossible = null;
+  var quickCardManualExpand = false;
+  var _lastKnownToday = '';
+  var _alarmActive = false;
+  var _nineAmTimer = null;
+  var _checkReminderFn = null;
+  var _pendingPopupDate = '';
   var payrollData = {
     mapsBefore: 1160,
     mapsAfter: '',
@@ -137,6 +143,27 @@
 
   function todayStr() {
     return nowWIB().dateStr;
+  }
+
+  function msUntilNext9AmWib() {
+    var wibMs = Date.now() + 7 * 3600000;
+    var wib = new Date(wibMs);
+    var targetUtcMs = Date.UTC(wib.getUTCFullYear(), wib.getUTCMonth(), wib.getUTCDate(), 9, 0, 0, 50);
+    if (wibMs >= targetUtcMs) {
+      targetUtcMs += 24 * 60 * 60 * 1000;
+    }
+    return Math.max(200, targetUtcMs - wibMs);
+  }
+
+  function isQuickCardAutoCollapsed() {
+    var wib = nowWIB();
+    if (isDateAttended(wib.dateStr)) return true;
+    if (wib.hours < 9) return true;
+    return false;
+  }
+
+  function isQuickCardVisible() {
+    return !isQuickCardAutoCollapsed() || quickCardManualExpand;
   }
 
   function loadMonthData(ym) {
@@ -367,9 +394,50 @@
     if (!curMonth) return;
     var sum = calculateSummary();
     renderHeaderInfo();
+    renderQuickCardState();
     renderStats(sum);
     renderAttendanceTable(sum);
     renderPayrollSlip(sum);
+  }
+
+  function renderQuickCardState() {
+    var card = $('#wfQuickActionCard');
+    var bar = $('#wfQuickCollapsedBar');
+    var foldBtn = $('#wfBtnFoldQuick');
+    var alarmBanner = $('#wfQuickAlarmBanner');
+    var autoCollapsed = isQuickCardAutoCollapsed();
+    var visible = !autoCollapsed || quickCardManualExpand;
+
+    if (card) card.classList.toggle('hidden', !visible);
+    if (foldBtn) foldBtn.classList.toggle('hidden', !(autoCollapsed && quickCardManualExpand));
+    if (alarmBanner) alarmBanner.classList.toggle('hidden', !_alarmActive);
+
+    if (bar) {
+      bar.classList.toggle('hidden', visible);
+      bar.setAttribute('aria-expanded', visible ? 'true' : 'false');
+      bar.classList.remove('is-masuk', 'is-terlambat', 'is-libur');
+
+      var tToday = todayStr();
+      var rec = getDayEntry(tToday);
+      var iconEl = $('#wfQuickCollapsedIcon');
+      var txtEl = $('#wfQuickCollapsedText');
+      if (rec && rec.status && rec.status !== 'none') {
+        bar.classList.add('is-' + rec.status);
+        if (rec.status === 'masuk') {
+          if (iconEl) iconEl.textContent = '✓';
+          if (txtEl) txtEl.textContent = 'Sudah Absen Hari Ini: Masuk (' + (rec.time || '09:00') + ')';
+        } else if (rec.status === 'terlambat') {
+          if (iconEl) iconEl.textContent = '⏱';
+          if (txtEl) txtEl.textContent = 'Sudah Absen Hari Ini: Telat (' + (rec.time || '09:15') + ')';
+        } else if (rec.status === 'libur') {
+          if (iconEl) iconEl.textContent = '✕';
+          if (txtEl) txtEl.textContent = 'Sudah Absen Hari Ini: Libur';
+        }
+      } else {
+        if (iconEl) iconEl.textContent = '⏰';
+        if (txtEl) txtEl.textContent = 'Kartu absensi & alarm muncul jam 09:00 WIB';
+      }
+    }
   }
 
   function renderHeaderInfo() {
@@ -824,12 +892,17 @@
   /* ---------------- Tindakan Tombol Input Absen (Masuk, Telat, Libur) ---------------- */
   function markAttendanceCompletedCleanup(dt, status) {
     var tToday = nowWIB().dateStr;
+    if (status && status !== 'none') {
+      quickCardManualExpand = false;
+    }
     if (dt === tToday && status && status !== 'none') {
+      _pendingPopupDate = '';
       stopAttendanceAlarmSound();
       try { localStorage.removeItem(REMIND_LAST_AT_KEY); } catch (eClr) {}
       closeAttendanceNotif();
       if (_remindModal && _remindModal.parentNode) closeAttendanceModal();
     }
+    renderQuickCardState();
   }
 
   function applyAttendance(status, targetDate, customTime) {
@@ -980,7 +1053,8 @@
     _inited = true;
 
     // Bulan default: bulan ini (WIB)
-    var defaultYm = todayStr().slice(0, 7);
+    _lastKnownToday = todayStr();
+    var defaultYm = _lastKnownToday.slice(0, 7);
     loadMonthData(defaultYm);
 
     // Bulan input
@@ -1246,6 +1320,31 @@
       });
     }
 
+    // Toggle lipat / buka kartu Masuk-Telat-Libur & matikan alarm
+    var collapsedBar = $('#wfQuickCollapsedBar');
+    if (collapsedBar) {
+      collapsedBar.addEventListener('click', function () {
+        quickCardManualExpand = true;
+        renderQuickCardState();
+        TG.haptic('select');
+      });
+    }
+    var btnFoldQuick = $('#wfBtnFoldQuick');
+    if (btnFoldQuick) {
+      btnFoldQuick.addEventListener('click', function () {
+        quickCardManualExpand = false;
+        renderQuickCardState();
+        TG.haptic('select');
+      });
+    }
+    var btnStopAlarm = $('#wfBtnStopAlarm');
+    if (btnStopAlarm) {
+      btnStopAlarm.addEventListener('click', function () {
+        stopAttendanceAlarmSound();
+        TG.haptic('select');
+      });
+    }
+
     // Tiga Tombol Utama Input Absen di Header Tabel
     // 1. Tombol Masuk
     var btnQuickMasuk = $('#wfBtnQuickMasuk');
@@ -1288,7 +1387,11 @@
         var row = e.target.closest('[data-row-date]');
         if (!row) return;
         selectedDate = row.dataset.rowDate;
+        if (!isQuickCardVisible() && selectedDate !== todayStr()) {
+          quickCardManualExpand = true;
+        }
         renderHeaderInfo();
+        renderQuickCardState();
         $$('.wf-att-row').forEach(function (r) {
           r.classList.toggle('wf-row-selected', r.dataset.rowDate === selectedDate);
         });
@@ -1357,7 +1460,6 @@
   var _alarmCtx = null;
   var _activeOscs = [];
   var _alarmLoopTimer = null;
-  var _alarmActive = false;
   var _alarmUnlockHandler = null;
   var REMIND_LAST_AT_KEY = 'calm_wf_remind_last_at';
   var REMIND_INTERVAL_MS = 5 * 60 * 1000;
@@ -1371,40 +1473,46 @@
     _activeNotif = null;
   }
 
+  function scheduleAlarmNotes(ctx) {
+    if (!ctx || ctx.state !== 'running' || !_alarmActive) return;
+    var notes = [
+      { f: 880, t: 0.00, d: 0.14 },
+      { f: 1174.66, t: 0.16, d: 0.14 },
+      { f: 880, t: 0.34, d: 0.14 },
+      { f: 1174.66, t: 0.50, d: 0.22 }
+    ];
+    notes.forEach(function (n) {
+      var o = ctx.createOscillator();
+      var g = ctx.createGain();
+      o.type = 'triangle';
+      o.frequency.value = n.f;
+      var start = ctx.currentTime + n.t;
+      g.gain.setValueAtTime(0.001, start);
+      g.gain.linearRampToValueAtTime(0.24, start + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, start + n.d);
+      o.connect(g);
+      g.connect(ctx.destination);
+      _activeOscs.push(o);
+      o.onended = function () {
+        var idx = _activeOscs.indexOf(o);
+        if (idx >= 0) _activeOscs.splice(idx, 1);
+      };
+      o.start(start);
+      o.stop(start + n.d + 0.02);
+    });
+  }
+
   function playAlarmBurst() {
     try {
       var AC = w.AudioContext || w.webkitAudioContext;
       if (AC) {
         var ctx = _alarmCtx || (_alarmCtx = new AC());
         if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
-          ctx.resume().catch(function () {});
-        }
-        if (ctx.state === 'running' && _alarmActive) {
-          var notes = [
-            { f: 880, t: 0.00, d: 0.14 },
-            { f: 1174.66, t: 0.16, d: 0.14 },
-            { f: 880, t: 0.34, d: 0.14 },
-            { f: 1174.66, t: 0.50, d: 0.22 }
-          ];
-          notes.forEach(function (n) {
-            var o = ctx.createOscillator();
-            var g = ctx.createGain();
-            o.type = 'triangle';
-            o.frequency.value = n.f;
-            var start = ctx.currentTime + n.t;
-            g.gain.setValueAtTime(0.001, start);
-            g.gain.linearRampToValueAtTime(0.24, start + 0.02);
-            g.gain.exponentialRampToValueAtTime(0.001, start + n.d);
-            o.connect(g);
-            g.connect(ctx.destination);
-            _activeOscs.push(o);
-            o.onended = function () {
-              var idx = _activeOscs.indexOf(o);
-              if (idx >= 0) _activeOscs.splice(idx, 1);
-            };
-            o.start(start);
-            o.stop(start + n.d + 0.02);
-          });
+          ctx.resume().then(function () {
+            if (_alarmActive) scheduleAlarmNotes(ctx);
+          }).catch(function () {});
+        } else if (ctx.state === 'running' && _alarmActive) {
+          scheduleAlarmNotes(ctx);
         }
       }
     } catch (eAud) {}
@@ -1421,6 +1529,7 @@
   function detachAlarmUnlock() {
     if (_alarmUnlockHandler && typeof document !== 'undefined') {
       document.removeEventListener('pointerdown', _alarmUnlockHandler, true);
+      document.removeEventListener('touchstart', _alarmUnlockHandler, true);
       document.removeEventListener('keydown', _alarmUnlockHandler, true);
       _alarmUnlockHandler = null;
     }
@@ -1429,6 +1538,7 @@
   function startAttendanceAlarmSound() {
     stopAttendanceAlarmSound();
     _alarmActive = true;
+    renderQuickCardState();
     playAlarmBurst();
     if (!_alarmUnlockHandler && typeof document !== 'undefined') {
       _alarmUnlockHandler = function () {
@@ -1443,10 +1553,11 @@
         detachAlarmUnlock();
       };
       document.addEventListener('pointerdown', _alarmUnlockHandler, true);
+      document.addEventListener('touchstart', _alarmUnlockHandler, true);
       document.addEventListener('keydown', _alarmUnlockHandler, true);
     }
     _alarmLoopTimer = setInterval(function () {
-      if (!_alarmActive || !_remindModal || !_remindModal.parentNode) {
+      if (!_alarmActive) {
         stopAttendanceAlarmSound();
         return;
       }
@@ -1472,6 +1583,7 @@
         navigator.vibrate(0);
       }
     } catch (eVib) {}
+    renderQuickCardState();
   }
 
   function readLastRemindState() {
@@ -1574,25 +1686,25 @@
     _remindModal = null;
   }
 
-  function isDateAttended(dt) {
-    if (!dt) return false;
+  function getDayEntry(dt) {
+    if (!dt) return null;
     var ym = dt.slice(0, 7);
-    var dayEntry = null;
     if (curMonth === ym && payrollData && payrollData.days && payrollData.days[dt]) {
-      dayEntry = payrollData.days[dt];
+      return payrollData.days[dt];
     }
-    if (!dayEntry || !dayEntry.status || dayEntry.status === 'none') {
-      try {
-        var raw = localStorage.getItem(STORAGE_PREFIX + ym);
-        if (raw) {
-          var parsed = JSON.parse(raw);
-          var storedEntry = parsed && parsed.days ? parsed.days[dt] : null;
-          if (storedEntry && storedEntry.status && storedEntry.status !== 'none') {
-            dayEntry = storedEntry;
-          }
-        }
-      } catch (e) {}
-    }
+    try {
+      var raw = localStorage.getItem(STORAGE_PREFIX + ym);
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        var storedEntry = parsed && parsed.days ? parsed.days[dt] : null;
+        if (storedEntry) return storedEntry;
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function isDateAttended(dt) {
+    var dayEntry = getDayEntry(dt);
     return !!(dayEntry && dayEntry.status && dayEntry.status !== 'none');
   }
 
@@ -1602,10 +1714,28 @@
       var wib = nowWIB();
       var tToday = wib.dateStr;
 
-      // Sebelum jam 09:00 WIB -> JANGAN munculkan alarm/notifikasi apa pun
+      // Jika tanggal WIB berganti hari, segarkan tabel & state kartu otomatis
+      if (_lastKnownToday && tToday !== _lastKnownToday) {
+        var prevToday = _lastKnownToday;
+        _lastKnownToday = tToday;
+        quickCardManualExpand = false;
+        var ymToday = tToday.slice(0, 7);
+        if (curMonth === prevToday.slice(0, 7) && ymToday !== curMonth) {
+          loadMonthData(ymToday);
+          var mp = $('#wfMonthPicker');
+          if (mp) mp.value = ymToday;
+        } else if (curMonth === ymToday) {
+          selectedDate = tToday;
+        }
+        renderAll();
+      }
+      _lastKnownToday = tToday;
+
+      // Sebelum jam 09:00 WIB -> kartu tetap terlipat & JANGAN munculkan alarm/notifikasi apa pun
       if (wib.hours < 9) {
         stopAttendanceAlarmSound();
         closeAttendanceNotif();
+        renderQuickCardState();
         return;
       }
 
@@ -1615,11 +1745,23 @@
         closeAttendanceNotif();
         try { localStorage.removeItem(REMIND_LAST_AT_KEY); } catch (eClr) {}
         if (_remindModal && _remindModal.parentNode) closeAttendanceModal();
+        renderQuickCardState();
         return;
       }
 
+      // Sudah >= 09:00 WIB & belum absen -> pastikan kartu Masuk-Telat-Libur muncul kembali
+      renderQuickCardState();
+
       // Jika popup sudah terbuka atau user sedang mengisi jam terlambat, jangan tumpuk modal baru
       if ((_remindModal && _remindModal.parentNode) || (_lateSheet && _lateSheet.parentNode)) return;
+
+      // Jika sebelumnya tertunda saat tab hidden dan tab kini aktif, langsung tampilkan popup
+      var isHidden = (typeof document !== 'undefined' && document.hidden);
+      if (!isHidden && _pendingPopupDate === tToday) {
+        _pendingPopupDate = '';
+        showAttendanceActionPopup(tToday, { withAlarm: true });
+        return;
+      }
 
       // Cek interval 5 menit sejak alarm terakhir
       var last = readLastRemindState();
@@ -1659,13 +1801,24 @@
         }
       } catch (eNotif) {}
 
-      // Jika tab aktif, langsung tampilkan pop-up + bunyikan alarm; jika hidden tetap bunyikan saat kembali aktif
-      if (typeof document === 'undefined' || !document.hidden) {
+      // Jika tab aktif, langsung tampilkan pop-up + bunyikan alarm; jika hidden tandai pending & bunyikan alarm
+      if (!isHidden) {
+        _pendingPopupDate = '';
         showAttendanceActionPopup(tToday, { withAlarm: true });
       } else if (!isDateAttended(tToday)) {
-        _alarmActive = true;
-        playAlarmBurst();
+        _pendingPopupDate = tToday;
+        startAttendanceAlarmSound();
       }
+    }
+
+    _checkReminderFn = checkReminderSchedule;
+
+    function scheduleNext9AmCheck() {
+      if (_nineAmTimer) clearTimeout(_nineAmTimer);
+      _nineAmTimer = setTimeout(function () {
+        checkReminderSchedule();
+        scheduleNext9AmCheck();
+      }, msUntilNext9AmWib());
     }
 
     if (typeof document !== 'undefined') {
@@ -1674,6 +1827,7 @@
       });
     }
     if (typeof window !== 'undefined') {
+      window.addEventListener('focus', checkReminderSchedule);
       window.addEventListener('storage', function (e) {
         if (e && e.key && e.key.indexOf(STORAGE_PREFIX) === 0) {
           checkReminderSchedule();
@@ -1681,8 +1835,9 @@
       });
     }
 
-    // Cek segera setelah app siap, lalu pantau tiap 15 detik saat terlihat agar pengulangan tetap tepat waktu
-    setTimeout(checkReminderSchedule, 1800);
+    // Cek segera setelah app siap, jadwalkan tepat 09:00 WIB, dan pantau tiap 15 detik
+    setTimeout(checkReminderSchedule, 1000);
+    scheduleNext9AmCheck();
     setInterval(function () {
       if (typeof document !== 'undefined' && document.hidden) return;
       checkReminderSchedule();
@@ -1716,7 +1871,10 @@
     calculateSummary: calculateSummary,
     sendLink: sendAttendanceLink,
     applyAttendance: applyAttendance,
-    openAttendancePopup: showAttendanceActionPopup
+    openAttendancePopup: showAttendanceActionPopup,
+    isQuickCardVisible: isQuickCardVisible,
+    checkReminder: function () { if (_checkReminderFn) _checkReminderFn(); },
+    stopAlarm: stopAttendanceAlarmSound
   };
 
 })(window);
