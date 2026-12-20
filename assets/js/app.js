@@ -312,11 +312,14 @@
             : '<div class="ce-subs">' + (detail.length
                 ? detail.map(function (s) {
                     var su = S.Groups.subUsage(g.id, s.n);
-                    var locked = (type === 'in' && S.isLockedIncomeSub && S.isLockedIncomeSub(type, g.group, s.n));
-                    if (locked) {
-                      return '<span class="ce-sub ce-locked" style="opacity:0.9;border-color:rgba(217,119,6,0.35);" title="Otomatis dari Sistem">' +
+                    var lockedIncome = (type === 'in' && S.isLockedIncomeSub && S.isLockedIncomeSub(type, g.group, s.n));
+                    var lockedPerm = !!(s.locked || (S.Groups.isLockedSub && S.Groups.isLockedSub(g.id, s.n)));
+                    if (lockedIncome || lockedPerm) {
+                      return '<span class="ce-sub ce-locked" style="opacity:0.9;border-color:rgba(217,119,6,0.35);" title="' +
+                        (lockedIncome ? 'Otomatis dari Sistem' : 'Dikunci permanen agar tidak hilang lagi') + '">' +
                         esc(s.i || '•') + ' ' + esc(s.n) +
-                        ' <span style="font-size:10px;padding:1px 5px;background:rgba(217,119,6,0.15);color:#f59e0b;border-radius:4px;margin-left:4px;">🔒 Sistem</span>' +
+                        ' <span style="font-size:10px;padding:1px 5px;background:rgba(217,119,6,0.15);color:#f59e0b;border-radius:4px;margin-left:4px;">🔒 ' +
+                        (lockedIncome ? 'Sistem' : 'Terkunci') + '</span>' +
                         '</span>';
                     }
                     return '<span class="ce-sub">' + esc(s.i || '•') + ' ' + esc(s.n) +
@@ -458,7 +461,7 @@
     var cashId = cash ? cash.id : null, bankId = bank ? bank.id : null;
 
     S.Tx.create({ type: 'in',  group: 'Income Ali',      sub: 'Gaji Intika',   amount: 5000000, date: today, note: '', account_id: bankId }, S.uid());
-    S.Tx.create({ type: 'out', group: 'Out Harian',      sub: 'Belanja Dapur', amount: 100000, date: today, note: '', account_id: cashId }, S.uid());
+    S.Tx.create({ type: 'out', group: 'Support Bulanan', sub: 'Belanja Dapur', amount: 100000, date: today, note: '', account_id: cashId }, S.uid());
     S.Tx.create({ type: 'in',  group: 'Income Ali',      sub: 'Service HP',    amount: 350000, date: today, note: '', account_id: cashId }, S.uid());
     S.Tx.create({ type: 'out', group: 'Support Bulanan', sub: 'Bensin',        amount: 50000,  date: yesterday, note: '', account_id: cashId }, S.uid());
     S.Tx.create({ type: 'in',  group: 'Rejeki Tak Terduga', sub: null,          amount: 25000,  date: yesterday, note: 'Balik modal koin', account_id: cashId }, S.uid());
@@ -666,6 +669,10 @@
           App.toast('Subkategori ini dikunci karena digunakan otomatis oleh sistem kalkulator');
           return;
         }
+        if (S.Groups.isLockedSub && S.Groups.isLockedSub(gs.id, sed.dataset.ceSub)) {
+          App.toast('Subkategori "' + sed.dataset.ceSub + '" dikunci permanen dan tidak bisa diubah.');
+          return;
+        }
         promptSheet('Ubah Subkategori', 'Nama subkategori', sed.dataset.ceSub, function (v) {
           var r = S.Groups.renameSub(gs.id, sed.dataset.ceSub, v);
           if (!r.ok) { App.toast(r.msg); return; }
@@ -684,6 +691,10 @@
         var sub = sdel.dataset.ceSub;
         if (gs2.type === 'in' && S.isLockedIncomeSub && S.isLockedIncomeSub(gs2.type, gs2.group, sub)) {
           App.toast('Subkategori ini dikunci karena digunakan otomatis oleh sistem kalkulator');
+          return;
+        }
+        if (S.Groups.isLockedSub && S.Groups.isLockedSub(gs2.id, sub)) {
+          App.toast('Subkategori "' + sub + '" dikunci permanen agar tidak hilang lagi.');
           return;
         }
         var r0 = S.Groups.removeSub(gs2.id, sub);

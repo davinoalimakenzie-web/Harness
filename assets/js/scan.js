@@ -187,14 +187,14 @@
   function guessCategory(text) {
     var t = String(text || '').toLowerCase();
     var rules = [
-      ['alfamart', 'out', 'Out Harian', 'Belanja Dapur'],
-      ['alfa mart', 'out', 'Out Harian', 'Belanja Dapur'],
-      ['indomaret', 'out', 'Out Harian', 'Belanja Dapur'],
-      ['superindo', 'out', 'Out Harian', 'Belanja Dapur'],
-      ['pizzain', 'out', 'Out Harian', 'Belanja Dapur'],
-      ['supermarket', 'out', 'Out Harian', 'Belanja Dapur'],
-      ['swalayan', 'out', 'Out Harian', 'Belanja Dapur'],
-      ['warung', 'out', 'Out Harian', 'Belanja Dapur'],
+      ['alfamart', 'out', 'Support Bulanan', 'Belanja Dapur'],
+      ['alfa mart', 'out', 'Support Bulanan', 'Belanja Dapur'],
+      ['indomaret', 'out', 'Support Bulanan', 'Belanja Dapur'],
+      ['superindo', 'out', 'Support Bulanan', 'Belanja Dapur'],
+      ['pizzain', 'out', 'Support Bulanan', 'Belanja Dapur'],
+      ['supermarket', 'out', 'Support Bulanan', 'Belanja Dapur'],
+      ['swalayan', 'out', 'Support Bulanan', 'Belanja Dapur'],
+      ['warung', 'out', 'Support Bulanan', 'Belanja Dapur'],
       ['bensi', 'out', 'Support Bulanan', 'Bensin'],
       ['pertamax', 'out', 'Support Bulanan', 'Bensin'],
       ['shell', 'out', 'Support Bulanan', 'Bensin'],
