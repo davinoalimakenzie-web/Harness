@@ -100,6 +100,9 @@
       if (v === 'workflow') {
         if (w.WorkflowUI && w.WorkflowUI.setTab) w.WorkflowUI.setTab('absensi');
         if (w.WorkflowUI && w.WorkflowUI.render) w.WorkflowUI.render();
+        if (w.Sync && typeof w.Sync.pullWorkflow === 'function') {
+          try { w.Sync.pullWorkflow(true); } catch (eWfPullGo) {}
+        }
       } else if (v === 'notes') {
         if (w.WorkflowUI && w.WorkflowUI.setTab) w.WorkflowUI.setTab('noted');
         if (w.NotesUI && w.NotesUI.render) w.NotesUI.render();
