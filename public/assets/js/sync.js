@@ -621,6 +621,16 @@
           } catch (ePurge) {}
         }
 
+        // Rekonsiliasi aman: isi jika ada nota Done Diambil yang belum punya entri mascim-jasa:*
+        if (w.MascimLocal && typeof w.MascimLocal.reconcileMissingJasaToNava === 'function') {
+          try {
+            if (w.MascimLocal.reconcileMissingJasaToNava() > 0) {
+              hasRemoteChanges = true;
+              try { if (w.TxUI && typeof w.TxUI.render === 'function') w.TxUI.render(); } catch (eR3) {}
+            }
+          } catch (eRecSync) {}
+        }
+
         status.online = true;
         status.lastSync = new Date().toISOString();
         status.lastCount = merged.list.filter(function (t) { return !t.deleted_at; }).length;
