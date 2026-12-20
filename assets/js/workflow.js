@@ -101,7 +101,8 @@
       nextData.updatedAt = new Date().toISOString();
       localStorage.setItem(STORAGE_PREFIX + nextYm, JSON.stringify(nextData));
       try {
-        if (w.Sync && typeof w.Sync.schedulePush === 'function') w.Sync.schedulePush();
+        if (w.Sync && typeof w.Sync.scheduleWorkflowPush === 'function') w.Sync.scheduleWorkflowPush();
+        else if (w.Sync && typeof w.Sync.schedulePush === 'function') w.Sync.schedulePush();
       } catch (ePushNext) {}
     } catch (e) {}
   }
@@ -262,7 +263,8 @@
     }
     if (!opts.skipSync) {
       try {
-        if (w.Sync && typeof w.Sync.schedulePush === 'function') w.Sync.schedulePush();
+        if (w.Sync && typeof w.Sync.scheduleWorkflowPush === 'function') w.Sync.scheduleWorkflowPush();
+        else if (w.Sync && typeof w.Sync.schedulePush === 'function') w.Sync.schedulePush();
       } catch (ePushWf) {}
     }
   }
@@ -1031,7 +1033,8 @@
         otherData.updatedAt = dayUpdatedAt;
         localStorage.setItem(STORAGE_PREFIX + targetYM, JSON.stringify(otherData));
         try {
-          if (w.Sync && typeof w.Sync.schedulePush === 'function') w.Sync.schedulePush();
+          if (w.Sync && typeof w.Sync.scheduleWorkflowPush === 'function') w.Sync.scheduleWorkflowPush();
+          else if (w.Sync && typeof w.Sync.schedulePush === 'function') w.Sync.schedulePush();
         } catch (ePushOther) {}
       } catch (eOther) {
         console.warn('Gagal menyimpan absensi lintas bulan:', eOther);
@@ -1948,6 +1951,7 @@
       window.addEventListener('focus', checkReminderSchedule);
       window.addEventListener('storage', function (e) {
         if (e && e.key && e.key.indexOf(STORAGE_PREFIX) === 0) {
+          reloadFromStorage();
           checkReminderSchedule();
         }
       });

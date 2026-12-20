@@ -469,6 +469,27 @@
      ------------------------------------------------------------ */
   var WF_PREFIX = 'calm_workflow_payroll_';
   var WF_REMIND_KEY = 'calm_wf_remind_last_at';
+  var WORKFLOW_VAULT_KEY = 'workflow_data';
+  var isPullingWf = false;
+  var lastPullWfAt = 0;
+  var isPushingWf = false;
+  var pendingWfRepush = false;
+  var wfPushTimer = null;
+  var lastRemoteWorkflow = null;
+  var wfPullPromise = null;
+  var wfPushPromise = null;
+
+  function wfHasPayrollMeta(m) {
+    if (!m || typeof m !== 'object') return false;
+    if (m.mapsAfter !== '' && m.mapsAfter != null && Number(m.mapsAfter) > 0) return true;
+    if (Number(m.bonusUnitCount || 0) > 0) return true;
+    if (Number(m.bonusBon || 0) > 0) return true;
+    if (Number(m.bonusAngsuran || 0) > 0) return true;
+    if (m.thpLocked) return true;
+    if (m.thpManual !== null && m.thpManual !== undefined && m.thpManual !== '') return true;
+    if (m.mapsBefore != null && Number(m.mapsBefore) > 0 && Number(m.mapsBefore) !== 1160) return true;
+    return false;
+  }
 
   function wfDayFilled(d) {
     return !!(d && d.status && d.status !== 'none');
@@ -522,13 +543,17 @@
 
     var lTs = wfTimeMs(localM.updatedAt);
     var rTs = wfTimeMs(remoteM.updatedAt);
+    var lHasMeta = wfHasPayrollMeta(localM);
+    var rHasMeta = wfHasPayrollMeta(remoteM);
     var localWinsMeta;
     if (lTs && rTs && lTs !== rTs) {
       localWinsMeta = lTs > rTs;
     } else if (lTs && !rTs) {
-      localWinsMeta = true;
+      // Cegah draf lokal tipis (misal 1 hari tanpa metadata payroll) menimpa
+      // metadata payroll lengkap hasil cadangan lama yang belum punya updatedAt.
+      localWinsMeta = (!lHasMeta && rHasMeta) ? false : true;
     } else if (!lTs && rTs) {
-      localWinsMeta = false;
+      localWinsMeta = (lHasMeta && !rHasMeta) ? true : false;
     } else {
       localWinsMeta = wfRichnessScore(localM) >= wfRichnessScore(remoteM);
     }
@@ -536,6 +561,11 @@
     var primary = localWinsMeta ? localM : remoteM;
     var secondary = localWinsMeta ? remoteM : localM;
     var merged = Object.assign({}, secondary, primary);
+
+    // Jika secondary sudah terkunci THP sementara primary belum punya metadata, pertahankan secondary
+    if (secondary.thpLocked && !primary.thpLocked && !wfHasPayrollMeta(primary)) {
+      merged = Object.assign({}, primary, secondary);
+    }
 
     // Gabung hari per tanggal agar absensi terbaru dari perangkat mana pun tidak pernah hilang
     var mergedDays = {};
@@ -654,6 +684,131 @@
       localChanged: localChanged,
       remoteChanged: remoteChanged
     };
+  }
+
+  function applyMergedWorkflowToLocal(mergedData) {
+    if (!mergedData || typeof mergedData !== 'object') return;
+    var months = mergedData.months || {};
+    Object.keys(months).forEach(function (ym) {
+      try {
+        w.localStorage.setItem(WF_PREFIX + ym, JSON.stringify(months[ym]));
+      } catch (eSet) {}
+    });
+    if (mergedData.remindLastAt) {
+      try { w.localStorage.setItem(WF_REMIND_KEY, JSON.stringify(mergedData.remindLastAt)); } catch (eRemSet) {}
+    }
+    try {
+      if (w.WorkflowUI && typeof w.WorkflowUI.reloadFromStorage === 'function') {
+        w.WorkflowUI.reloadFromStorage();
+      } else if (w.WorkflowUI && typeof w.WorkflowUI.render === 'function') {
+        w.WorkflowUI.render();
+      }
+    } catch (eWfUi) {}
+  }
+
+  function pullWorkflow(silent) {
+    if (isPullingWf) return wfPullPromise || Promise.resolve({ skipped: true });
+    if (silent && (Date.now() - lastPullWfAt) < SILENT_COOLDOWN_MS) return Promise.resolve({ skipped: true });
+    if (!w.Supa || typeof w.Supa.vaultGet !== 'function') return Promise.resolve({ skipped: true });
+
+    isPullingWf = true;
+    lastPullWfAt = Date.now();
+    wfPullPromise = w.Supa.vaultGet(WORKFLOW_VAULT_KEY)
+      .then(function (baris) {
+        isPullingWf = false;
+        wfPullPromise = null;
+        var remoteWf = (baris && baris.isi && typeof baris.isi === 'object') ? baris.isi : { months: {}, remindLastAt: null };
+        lastRemoteWorkflow = JSON.parse(JSON.stringify(remoteWf));
+
+        var localWf = readLocalWorkflow();
+        var mergedWf = mergeWorkflow(localWf, remoteWf);
+        if (mergedWf.localChanged) {
+          applyMergedWorkflowToLocal(mergedWf.data);
+        }
+        if (mergedWf.remoteChanged && Object.keys(mergedWf.data.months || {}).length > 0) {
+          lastRemoteWorkflow = JSON.parse(JSON.stringify(mergedWf.data));
+          scheduleWorkflowPush();
+        }
+        return {
+          ok: true,
+          localChanged: mergedWf.localChanged,
+          remoteChanged: mergedWf.remoteChanged,
+          months: Object.keys(mergedWf.data.months || {})
+        };
+      })
+      .catch(function (err) {
+        isPullingWf = false;
+        wfPullPromise = null;
+        return { ok: false, error: err && err.message ? err.message : String(err) };
+      });
+    return wfPullPromise;
+  }
+
+  function pushWorkflow() {
+    if (wfPushTimer) {
+      clearTimeout(wfPushTimer);
+      wfPushTimer = null;
+    }
+    if (isPushingWf) {
+      pendingWfRepush = true;
+      return wfPushPromise || Promise.resolve({ queued: true });
+    }
+    if (!w.Supa || typeof w.Supa.vaultPut !== 'function') return Promise.resolve({ skipped: true });
+
+    var localWf = readLocalWorkflow();
+    // Selalu gabung dengan salinan remote terakhir sebelum menulis agar tidak pernah menimpa data cloud
+    var baseRemote = lastRemoteWorkflow || { months: {}, remindLastAt: null };
+    var mergedWf = mergeWorkflow(localWf, baseRemote);
+    var cleanMonths = {};
+    Object.keys(mergedWf.data.months || {}).forEach(function (ym) {
+      if (!wfIsBlankMonth(mergedWf.data.months[ym])) {
+        cleanMonths[ym] = mergedWf.data.months[ym];
+      }
+    });
+    if (!Object.keys(cleanMonths).length) {
+      return Promise.resolve({ skipped: true, reason: 'empty' });
+    }
+
+    var payload = {
+      updatedAt: new Date().toISOString(),
+      months: cleanMonths,
+      remindLastAt: mergedWf.data.remindLastAt || null
+    };
+
+    isPushingWf = true;
+    var queuedOk = w.Supa.vaultPut(WORKFLOW_VAULT_KEY, payload);
+    if (!queuedOk) {
+      isPushingWf = false;
+      return Promise.resolve({ pushed: false });
+    }
+    lastRemoteWorkflow = JSON.parse(JSON.stringify(payload));
+
+    var drainPromise = (typeof w.Supa.kuras === 'function')
+      ? w.Supa.kuras(true)
+      : Promise.resolve({ ok: true });
+
+    wfPushPromise = Promise.resolve(drainPromise).then(function (kRes) {
+      isPushingWf = false;
+      wfPushPromise = null;
+      if (pendingWfRepush) {
+        pendingWfRepush = false;
+        return pushWorkflow();
+      }
+      return { pushed: !kRes || kRes.ok !== false };
+    }).catch(function () {
+      isPushingWf = false;
+      wfPushPromise = null;
+      return { pushed: false };
+    });
+    return wfPushPromise;
+  }
+
+  function scheduleWorkflowPush() {
+    if (wfPushTimer) clearTimeout(wfPushTimer);
+    wfPushTimer = setTimeout(function () {
+      wfPushTimer = null;
+      pushWorkflow();
+    }, PUSH_DEBOUNCE_MS);
   }
 
   /* ------------------------------------------------------------
@@ -823,30 +978,9 @@
           } catch (eRecSync) {}
         }
 
-        // Gabung Workflow (Absensi & Payroll) agar Telegram & Browser Link selalu identik
-        try {
-          var localWf = readLocalWorkflow();
-          var remoteWf = (remote.workflow && typeof remote.workflow === 'object') ? remote.workflow : { months: {}, remindLastAt: null };
-          var mergedWf = mergeWorkflow(localWf, remoteWf);
-          if (mergedWf.localChanged) {
-            Object.keys(mergedWf.data.months).forEach(function (ym) {
-              w.localStorage.setItem(WF_PREFIX + ym, JSON.stringify(mergedWf.data.months[ym]));
-            });
-            if (mergedWf.data.remindLastAt) {
-              w.localStorage.setItem(WF_REMIND_KEY, JSON.stringify(mergedWf.data.remindLastAt));
-            }
-            try {
-              if (w.WorkflowUI && typeof w.WorkflowUI.reloadFromStorage === 'function') {
-                w.WorkflowUI.reloadFromStorage();
-              } else if (w.WorkflowUI && typeof w.WorkflowUI.render === 'function') {
-                w.WorkflowUI.render();
-              }
-            } catch (eWfUi) {}
-          }
-          if (mergedWf.remoteChanged) {
-            hasRemoteChanges = true;
-          }
-        } catch (eWf) {}
+        // Tarik Workflow (Absensi & Payroll) dari kunci terpisah workflow_data
+        // agar tidak pernah terhapus oleh klien lama yang masih mendorong cashflow_data.
+        try { pullWorkflow(false); } catch (eWfPull) {}
 
         status.online = true;
         status.lastSync = new Date().toISOString();
@@ -917,18 +1051,6 @@
       }
     } catch (eB) {}
 
-    var workflowData = null;
-    try {
-      var wfRaw = readLocalWorkflow();
-      var wfCleanMonths = {};
-      Object.keys(wfRaw.months || {}).forEach(function (ym) {
-        if (!wfIsBlankMonth(wfRaw.months[ym])) {
-          wfCleanMonths[ym] = wfRaw.months[ym];
-        }
-      });
-      workflowData = { months: wfCleanMonths, remindLastAt: wfRaw.remindLastAt || null };
-    } catch (eWfPush) {}
-
     var payload = {
       updatedAt: new Date().toISOString(),
       txs: txs,
@@ -938,8 +1060,7 @@
       noteCategories: (store.state.settings && store.state.settings.noteCategories) || [],
       targetFinancial: (store.state.settings && store.state.settings.targetFinancial) || null,
       mascim: mascimData,
-      bank: bankData,
-      workflow: workflowData
+      bank: bankData
     };
 
     var queuedOk = w.Supa.vaultPut(VAULT_KEY, payload);
@@ -1015,6 +1136,8 @@
 
   function flushIfPending() {
     try {
+      var hasWfTimer = !!wfPushTimer;
+      if (hasWfTimer) pushWorkflow();
       var hasTimer = !!pushTimer;
       var hasTxPending = !!(w.Store && w.Store.Tx && w.Store.Tx.pendingPush && w.Store.Tx.pendingPush().length);
       var hasSupaQueue = !!(w.Supa && w.Supa.status && w.Supa.status().antrean > 0);
@@ -1030,6 +1153,10 @@
      Mulai & Event Listeners
      ------------------------------------------------------------ */
   function init() {
+    // Tarik Workflow (Absensi & Payroll) lebih cepat agar langsung tampil saat dibuka
+    setTimeout(function () {
+      try { pullWorkflow(false); } catch (eWfInit) {}
+    }, 200);
     // Sinkronisasi otomatis saat pertama kali dibuka
     setTimeout(function () {
       sync();
@@ -1081,6 +1208,9 @@
     init: init,
     pull: pull,
     push: push,
+    pullWorkflow: pullWorkflow,
+    pushWorkflow: pushWorkflow,
+    scheduleWorkflowPush: scheduleWorkflowPush,
     sync: sync,
     schedulePush: schedulePush,
     pullPool: function () { return Promise.resolve({ added: 0 }); },
