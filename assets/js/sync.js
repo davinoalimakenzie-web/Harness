@@ -1165,11 +1165,15 @@
     // Sinkronisasi saat kembali aktif atau sebelum meninggalkan tab/aplikasi
     document.addEventListener('visibilitychange', function () {
       if (document.hidden) flushIfPending();
-      else pull(true);
+      else {
+        pull(true);
+        try { pullWorkflow(true); } catch (eWfVis) {}
+      }
     });
     w.addEventListener('pagehide', flushIfPending);
     w.addEventListener('focus', function () {
       pull(true);
+      try { pullWorkflow(true); } catch (eWfFoc) {}
     });
 
     // Sinkronisasi berkala tiap 30 detik
@@ -1178,6 +1182,7 @@
       if (!document.hidden) {
         flushIfPending();
         pull(true);
+        try { pullWorkflow(true); } catch (eWfInt) {}
       }
     }, AUTO_PULL_MS);
 

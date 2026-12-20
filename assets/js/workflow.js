@@ -1976,7 +1976,11 @@
     if (panePayroll) panePayroll.classList.toggle('active', tabId === 'payroll');
     if (paneNotes) paneNotes.classList.toggle('active', tabId === 'noted');
     if (tabId === 'payroll' && curMonth) {
+      syncFormInputsFromState();
       renderPayrollSlip(calculateSummary());
+    }
+    if ((tabId === 'absensi' || tabId === 'payroll') && w.Sync && typeof w.Sync.pullWorkflow === 'function') {
+      try { w.Sync.pullWorkflow(true); } catch (eWfTabPull) {}
     }
     if (tabId === 'noted' && w.NotesUI && w.NotesUI.render) {
       w.NotesUI.render();
