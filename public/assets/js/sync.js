@@ -199,16 +199,59 @@
   function mergeCategories(localCats, remoteCats) {
     var byId = {};
     var result = [];
+    var lockedSubs = {
+      'out-harian': { 'keluarga': true, 'belanja dapur': true },
+      'out-bulanan': { 'belanja dapur': true, 'galon': true, 'gas': true }
+    };
+
+    function mergeSubs(catId, remoteSubs, localSubs) {
+      var out = [];
+      var seen = {};
+      var skipMap = lockedSubs[catId] || null;
+      function ingest(list) {
+        (Array.isArray(list) ? list : []).forEach(function (s) {
+          var name = String(typeof s === 'string' ? s : (s && s.n) || '').trim();
+          if (!name) return;
+          var ov = (s && typeof s === 'object' && s.override) ? String(s.override).trim() : '';
+          var low = name.toLowerCase();
+          var ovLow = ov.toLowerCase();
+          if (skipMap && (skipMap[low] || skipMap[ovLow])) return;
+          var key = ovLow ? (low + '|' + ovLow) : low;
+          if (!seen[key]) {
+            seen[key] = true;
+            out.push(typeof s === 'string' ? s : Object.assign({}, s));
+          }
+        });
+      }
+      ingest(remoteSubs);
+      ingest(localSubs);
+      return out;
+    }
+
     (remoteCats || []).forEach(function (r) {
       if (!r || !r.id) return;
-      byId[r.id] = r;
-      result.push(Object.assign({}, r));
+      var copy = Object.assign({}, r);
+      byId[r.id] = copy;
+      result.push(copy);
     });
     (localCats || []).forEach(function (l) {
       if (!l || !l.id) return;
       if (!byId[l.id]) {
-        result.push(l);
-        byId[l.id] = l;
+        var copyL = Object.assign({}, l);
+        if (Array.isArray(l.subs)) copyL.subs = mergeSubs(l.id, [], l.subs);
+        result.push(copyL);
+        byId[l.id] = copyL;
+      } else {
+        var mergedSubs = mergeSubs(l.id, byId[l.id].subs, l.subs);
+        if (mergedSubs.length || Array.isArray(byId[l.id].subs) || Array.isArray(l.subs)) {
+          byId[l.id].subs = mergedSubs;
+        }
+      }
+    });
+    // Pastikan entri yang hanya ada di remote juga dibersihkan dari sub terlarang/terkunci
+    result.forEach(function (c) {
+      if (Array.isArray(c.subs)) {
+        c.subs = mergeSubs(c.id, c.subs, []);
       }
     });
     return result.length ? result : localCats;
@@ -881,7 +924,13 @@
         var mergedTF = remote.targetFinancial ? mergeTargetFinancial(localTF, remote.targetFinancial) : localTF;
         var tfChanged = !!(remote.targetFinancial && JSON.stringify(mergedTF) !== JSON.stringify(localTF));
 
-        if (hasLocalChanges || notesChanged || noteCatsChanged || tfChanged) {
+        var catMergedPreview = (remote.categories && remote.categories.length)
+          ? mergeCategories(store.state.settings && store.state.settings.categories || [], remote.categories)
+          : (store.state.settings && store.state.settings.categories || []);
+        var catsChanged = !!(remote.categories && remote.categories.length &&
+          JSON.stringify(catMergedPreview) !== JSON.stringify((store.state.settings && store.state.settings.categories) || []));
+
+        if (hasLocalChanges || notesChanged || noteCatsChanged || tfChanged || catsChanged) {
           store.state.txs = merged.list;
           if (remote.notes && remote.notes.length) {
             store.state.notes = mergedNotes;
@@ -891,13 +940,16 @@
           }
           if (!store.state.settings) store.state.settings = {};
           if (remote.categories && remote.categories.length) {
-            store.state.settings.categories = mergeCategories(store.state.settings.categories || [], remote.categories);
+            store.state.settings.categories = catMergedPreview;
           }
           if (noteCatsChanged) {
             store.state.settings.noteCategories = mergedNoteCats;
           }
           if (tfChanged && mergedTF) {
             store.state.settings.targetFinancial = mergedTF;
+          }
+          if (typeof store.applyCategoryMigrations === 'function') {
+            store.applyCategoryMigrations(store.state);
           }
           try { store.saveNow(true); } catch (e) {}
 

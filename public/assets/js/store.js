@@ -77,10 +77,11 @@
     { id: 'out-anak',       type: 'out', group: 'Kebutuhan Anak',    sort: 1, icon: '👶',
       subs: [{ n: 'Daffa', i: '🧒' }, { n: 'Vino', i: '👦' }, { n: 'Theo', i: '🧑' }] },
     { id: 'out-harian',     type: 'out', group: 'Out Harian',        sort: 2, icon: '🛒',
-      subs: [{ n: 'Belanja Dapur', i: '🥬' }, { n: 'Out Ali', i: '🍚' }, { n: 'Out Hima', i: '🧴' }] },
+      subs: [{ n: 'Out Ali', i: '🍚' }, { n: 'Out Hima', i: '🧴' }, { n: 'Keluarga', i: '👨‍👩‍👧‍👦', locked: true }] },
     { id: 'out-bulanan',    type: 'out', group: 'Support Bulanan',   sort: 3, icon: '📆',
-      subs: [{ n: 'Pajak', i: '🏛️' }, { n: 'Bensin', i: '⛽' }, { n: 'Kesehatan', i: '💊' },
-             { n: 'Kuota', i: '📶' }, { n: 'Servis Motor', i: '🏍️' }, { n: 'Token Listrik', i: '⚡' }] },
+      subs: [{ n: 'Belanja Dapur', i: '🥬', locked: true }, { n: 'Pajak', i: '🏛️' }, { n: 'Bensin', i: '⛽' },
+             { n: 'Kesehatan', i: '💊' }, { n: 'Kuota', i: '📶' }, { n: 'Servis Motor', i: '🏍️' },
+             { n: 'Token Listrik', i: '⚡' }, { n: 'Galon', i: '💧', locked: true }, { n: 'Gas', i: '🔥', locked: true }] },
     { id: 'out-tak-terduga', type: 'out', group: 'Out Tak Terduga',  sort: 4, isDirect: true, icon: '❓', subs: [] }
   ];
 
@@ -423,7 +424,81 @@
         source: t.source || 'local'
       };
     });
+    applyCategoryMigrations(out);
     return out;
+  }
+
+  // Migrasi & kunci kategori permanen (idempoten, aman dijalankan berulang):
+  // - Pindahkan Out Harian -> Belanja Dapur ke Support Bulanan -> Belanja Dapur
+  // - Normalisasi huruf besar/kecil Keluarga, Galon, Gas agar tidak terpecah di grafik
+  // - Bersihkan override/duplikat pada subkategori terkunci
+  var LOCKED_SUB_NAMES = {
+    'out-harian': { 'keluarga': 'Keluarga' },
+    'out-bulanan': { 'belanja dapur': 'Belanja Dapur', 'galon': 'Galon', 'gas': 'Gas' }
+  };
+
+  function applyCategoryMigrations(target) {
+    if (!target || typeof target !== 'object') return false;
+    var changed = false;
+    var nowIso = new Date().toISOString();
+
+    if (target.settings && Array.isArray(target.settings.categories)) {
+      target.settings.categories.forEach(function (g) {
+        if (!g || !Array.isArray(g.subs)) return;
+        var lockedMap = LOCKED_SUB_NAMES[g.id] || null;
+        var nextSubs = [];
+        var catDirty = false;
+        g.subs.forEach(function (s) {
+          var name = String(typeof s === 'string' ? s : (s && s.n) || '').trim();
+          var ov = (s && typeof s === 'object' && s.override) ? String(s.override).trim() : '';
+          var lowName = name.toLowerCase();
+          var lowOv = ov.toLowerCase();
+          // Hapus Belanja Dapur lama dari Out Harian
+          if (g.id === 'out-harian' && (lowName === 'belanja dapur' || lowOv === 'belanja dapur')) {
+            catDirty = true;
+            return;
+          }
+          // Hapus override/duplikat pada subkategori bawaan yang terkunci
+          if (lockedMap && (lockedMap[lowName] || lockedMap[lowOv])) {
+            catDirty = true;
+            return;
+          }
+          nextSubs.push(s);
+        });
+        if (catDirty) {
+          g.subs = nextSubs;
+          changed = true;
+        }
+      });
+    }
+
+    if (Array.isArray(target.txs)) {
+      target.txs.forEach(function (t) {
+        if (!t || t.type !== 'out') return;
+        var grpLow = String(t.group || '').trim().toLowerCase();
+        var subLow = String(t.sub || '').trim().toLowerCase();
+        if (grpLow === 'out harian' && subLow === 'belanja dapur') {
+          t.group = 'Support Bulanan';
+          t.category_id = 'out-bulanan';
+          t.sub = 'Belanja Dapur';
+          t.updated_at = nowIso;
+          changed = true;
+        } else if (grpLow === 'out harian' && subLow === 'keluarga' && t.sub !== 'Keluarga') {
+          t.sub = 'Keluarga';
+          t.updated_at = nowIso;
+          changed = true;
+        } else if (grpLow === 'support bulanan' && subLow === 'galon' && t.sub !== 'Galon') {
+          t.sub = 'Galon';
+          t.updated_at = nowIso;
+          changed = true;
+        } else if (grpLow === 'support bulanan' && subLow === 'gas' && t.sub !== 'Gas') {
+          t.sub = 'Gas';
+          t.updated_at = nowIso;
+          changed = true;
+        }
+      });
+    }
+    return changed;
   }
 
   var state = load();
@@ -1172,27 +1247,52 @@
     // Data internal bisa berupa string (lama) atau {n, i} (baru).
     // Jika sebuah subkategori bawaan di-rename, entri override
     // {n: namaBaru, override: namaLama} menggantikan yang bawaan.
+    isLockedSub: function (groupRef, subName) {
+      var g = resolveGroup(groupRef);
+      if (!g || !subName) return false;
+      var map = LOCKED_SUB_NAMES[g.id];
+      if (!map) return false;
+      return !!map[String(subName).trim().toLowerCase()];
+    },
     subsDetail: function (group) {
       if (!group) return [];
       if (group.isDirect) return [];
       var base = BASE_CATEGORIES.filter(function (b) { return b.id === group.id; })[0];
+      var lockedMap = LOCKED_SUB_NAMES[group.id] || {};
       var custom = (group.subs || []).map(function (s) {
         return typeof s === 'string' ? { n: s, i: '•' } : s;
       });
-      // Nama bawaan yang sudah di-rename disembunyikan (digantikan override)
+      // Nama bawaan yang sudah di-rename disembunyikan (kecuali yang dikunci permanen)
       var overridden = {};
-      custom.forEach(function (c) { if (c.override) overridden[c.override] = true; });
+      custom.forEach(function (c) {
+        if (c && c.override && !lockedMap[String(c.override).trim().toLowerCase()]) {
+          overridden[c.override] = true;
+        }
+      });
 
       var subs = [];
+      var seenLow = {};
       if (base) {
         base.subs.forEach(function (s) {
           var name = typeof s === 'string' ? s : s.n;
-          if (overridden[name]) return;
-          subs.push(typeof s === 'string' ? { n: s, i: '•' } : { n: name, i: s.i, builtin: true });
+          var isLocked = !!(typeof s === 'object' && s.locked) || !!lockedMap[name.toLowerCase()];
+          if (!isLocked && overridden[name]) return;
+          seenLow[name.toLowerCase()] = true;
+          subs.push(typeof s === 'string'
+            ? { n: s, i: '•', locked: isLocked }
+            : { n: name, i: s.i, builtin: true, locked: isLocked });
         });
       }
       custom.forEach(function (c) {
-        if (!subs.some(function (x) { return x.n === c.n; })) subs.push(c);
+        var cname = String((c && c.n) || '').trim();
+        if (!cname) return;
+        var low = cname.toLowerCase();
+        // Jangan tampilkan kembali Belanja Dapur lama di Out Harian
+        if (group.id === 'out-harian' && low === 'belanja dapur') return;
+        if (!seenLow[low]) {
+          seenLow[low] = true;
+          subs.push(c);
+        }
       });
       return subs;
     },
@@ -1283,6 +1383,9 @@
       if (!g) return { ok: false, msg: 'Kelompok tidak ditemukan' };
       if (!newName) return { ok: false, msg: 'Nama subkategori tidak boleh kosong' };
       if (newName.length > 40) return { ok: false, msg: 'Nama subkategori maksimal 40 karakter' };
+      if (Groups.isLockedSub(g, oldName)) {
+        return { ok: false, locked: true, msg: 'Subkategori "' + oldName + '" dikunci permanen dan tidak bisa diubah.' };
+      }
       if (Groups.subsOf(g).some(function (s) { return s.toLowerCase() === newName.toLowerCase() && s !== oldName; })) {
         return { ok: false, msg: 'Subkategori "' + newName + '" sudah ada' };
       }
@@ -1341,6 +1444,9 @@
     removeSub: function (groupRef, subName) {
       var g = resolveGroup(groupRef);
       if (!g) return { ok: false, msg: 'Kelompok tidak ditemukan' };
+      if (Groups.isLockedSub(g, subName)) {
+        return { ok: false, locked: true, builtin: true, msg: 'Subkategori "' + subName + '" dikunci permanen agar tidak hilang lagi.' };
+      }
       if (!Groups.subIsCustom(g, subName)) {
         // Subkategori bawaan PRD -> nonaktifkan kelompoknya, bukan dihapus
         return { ok: false, builtin: true, msg: 'Subkategori bawaan. Nonaktifkan kategorinya kalau tidak dipakai lagi.' };
@@ -1670,6 +1776,7 @@
     parseAmount: parseAmount, validateTx: validateTx,
     smartCalc: smartCalc,
     isLockedIncomeSub: isLockedIncomeSub,
+    applyCategoryMigrations: applyCategoryMigrations,
     Notes: Notes, Tx: Tx, Pool: Pool, Groups: Groups, Accounts: Accounts,
     Settings: Settings, TargetConfig: TargetConfig, Data: Data, AudioDB: AudioDB,
     normalizeTargetFinancial: normalizeTargetFinancial

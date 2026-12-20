@@ -110,11 +110,11 @@
     }
 
     // Expense (out)
-    if (g === 'out harian' || sub === 'belanja dapur' || sub === 'out ali' || sub === 'out hima') {
+    if ((g === 'out harian' && sub !== 'belanja dapur') || sub === 'out ali' || sub === 'out hima' || sub === 'keluarga') {
       var hSub = 'Lainnya';
-      if (sub.indexOf('dapur') >= 0) hSub = 'Belanja Dapur';
-      else if (sub.indexOf('ali') >= 0) hSub = 'Out Ali';
+      if (sub.indexOf('ali') >= 0) hSub = 'Out Ali';
       else if (sub.indexOf('hima') >= 0) hSub = 'Out Hima';
+      else if (sub.indexOf('keluarga') >= 0) hSub = 'Keluarga';
       else if (tx.sub) hSub = tx.sub;
       return { kind: 'out', bucket: 'out_harian', subKey: hSub, amount: amt, date: dt, ym: ym, tx: tx };
     }
@@ -126,15 +126,18 @@
       else if (tx.sub) aSub = tx.sub;
       return { kind: 'out', bucket: 'kebutuhan_anak', subKey: aSub, amount: amt, date: dt, ym: ym, tx: tx };
     }
-    if (g === 'support bulanan' || sub === 'pajak' || sub === 'bensin' || sub === 'kesehatan' ||
-        sub === 'servis motor' || sub === 'token listrik' || sub === 'kuota' || sub === 'wifi/kuota') {
+    if (g === 'support bulanan' || sub === 'belanja dapur' || sub === 'pajak' || sub === 'bensin' || sub === 'kesehatan' ||
+        sub === 'servis motor' || sub === 'token listrik' || sub === 'kuota' || sub === 'wifi/kuota' || sub === 'galon' || sub === 'gas') {
       var sSub = 'Lainnya';
-      if (sub.indexOf('pajak') >= 0) sSub = 'Pajak';
+      if (sub.indexOf('dapur') >= 0) sSub = 'Belanja Dapur';
+      else if (sub.indexOf('pajak') >= 0) sSub = 'Pajak';
       else if (sub.indexOf('bensin') >= 0) sSub = 'Bensin';
       else if (sub.indexOf('kesehatan') >= 0) sSub = 'Kesehatan';
       else if (sub.indexOf('servis') >= 0) sSub = 'Servis Motor';
       else if (sub.indexOf('token') >= 0 || sub.indexOf('listrik') >= 0) sSub = 'Token Listrik';
       else if (sub.indexOf('kuota') >= 0 || sub.indexOf('wifi') >= 0) sSub = 'Wifi/Kuota';
+      else if (sub === 'galon') sSub = 'Galon';
+      else if (sub === 'gas') sSub = 'Gas';
       else if (tx.sub) sSub = tx.sub;
       return { kind: 'out', bucket: 'support_bulanan', subKey: sSub, amount: amt, date: dt, ym: ym, tx: tx };
     }
@@ -177,9 +180,9 @@
     var himaSubs = { 'Riasan': 0, 'Roncelia': 0, 'Lainnya': 0 };
 
     var outHarian = 0, outAnak = 0, outSupport = 0, outTakTerduga = 0;
-    var harianSubs = { 'Belanja Dapur': 0, 'Out Ali': 0, 'Out Hima': 0, 'Lainnya': 0 };
+    var harianSubs = { 'Out Ali': 0, 'Out Hima': 0, 'Keluarga': 0, 'Lainnya': 0 };
     var anakSubs = { 'Daffa': 0, 'Vino': 0, 'Theo': 0, 'Lainnya': 0 };
-    var supportSubs = { 'Pajak': 0, 'Bensin': 0, 'Kesehatan': 0, 'Servis Motor': 0, 'Token Listrik': 0, 'Wifi/Kuota': 0, 'Lainnya': 0 };
+    var supportSubs = { 'Belanja Dapur': 0, 'Pajak': 0, 'Bensin': 0, 'Kesehatan': 0, 'Servis Motor': 0, 'Token Listrik': 0, 'Wifi/Kuota': 0, 'Galon': 0, 'Gas': 0, 'Lainnya': 0 };
 
     var harianCount = 0, anakCount = 0, supportCount = 0, takTerdugaCount = 0;
     var harianByDate = {};

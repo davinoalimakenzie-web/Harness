@@ -234,11 +234,11 @@
               '<span class="tf-nums">' + rp(b.harian.spent) + ' / ' + rp(b.harian.allocated) + ' (' + b.harian.pct + '%)</span>' +
             '</div>' +
             '<div class="tf-inline-subs">' +
-              '<span>Belanja Dapur: ' + rpCompact(b.harian.subs['Belanja Dapur'] || 0) + '</span>' +
-              '<span aria-hidden="true">·</span>' +
               '<span>Out Ali: ' + rpCompact(b.harian.subs['Out Ali'] || 0) + '</span>' +
               '<span aria-hidden="true">·</span>' +
               '<span>Out Hima: ' + rpCompact(b.harian.subs['Out Hima'] || 0) + '</span>' +
+              '<span aria-hidden="true">·</span>' +
+              '<span>Keluarga: ' + rpCompact(b.harian.subs['Keluarga'] || 0) + '</span>' +
             '</div>' +
             '<div class="tf-prog-track"><div class="tf-prog-fill tf-fill-violet' + (b.harian.isOverMonth ? ' tf-fill-danger' : '') + '" style="width:' + harianBarW + '%"></div></div>' +
             '<div class="tf-bucket-foot tf-tone-' + b.harian.tone + '">' +
@@ -274,6 +274,8 @@
               '<span class="tf-nums">' + rp(b.support.spent) + ' / ' + rp(b.support.allocated) + ' (' + b.support.pct + '%)</span>' +
             '</div>' +
             '<div class="tf-inline-subs tf-wrap-subs">' +
+              '<span>Belanja Dapur: ' + rpCompact(b.support.subs['Belanja Dapur'] || 0) + '</span>' +
+              '<span aria-hidden="true">·</span>' +
               '<span>Pajak: ' + rpCompact(b.support.subs['Pajak'] || 0) + '</span>' +
               '<span aria-hidden="true">·</span>' +
               '<span>Bensin: ' + rpCompact(b.support.subs['Bensin'] || 0) + '</span>' +
@@ -285,6 +287,10 @@
               '<span>Token Listrik: ' + rpCompact(b.support.subs['Token Listrik'] || 0) + '</span>' +
               '<span aria-hidden="true">·</span>' +
               '<span>Wifi/Kuota: ' + rpCompact(b.support.subs['Wifi/Kuota'] || 0) + '</span>' +
+              '<span aria-hidden="true">·</span>' +
+              '<span>Galon: ' + rpCompact(b.support.subs['Galon'] || 0) + '</span>' +
+              '<span aria-hidden="true">·</span>' +
+              '<span>Gas: ' + rpCompact(b.support.subs['Gas'] || 0) + '</span>' +
             '</div>' +
             '<div class="tf-prog-track"><div class="tf-prog-fill tf-fill-sky" style="width:' + supportBarW + '%"></div></div>' +
             '<div class="tf-bucket-foot">' +
@@ -424,7 +430,7 @@
       '<div class="tf-stack">' +
         // 1. Pagar Pengaman Harian
         '<div class="tf-card">' +
-          '<div class="tf-sec-head tight"><div><h2>Pagar Pengaman Out Harian (' + b.harian.ratio + '%)</h2><p class="tf-sec-sub">Anti-Bocor Transaksi Mikro · Belanja Dapur, Out Ali, Out Hima</p></div></div>' +
+          '<div class="tf-sec-head tight"><div><h2>Pagar Pengaman Out Harian (' + b.harian.ratio + '%)</h2><p class="tf-sec-sub">Anti-Bocor Transaksi Mikro · Out Ali, Out Hima, Keluarga</p></div></div>' +
           '<div class="tf-kpi-strip">' +
             '<div class="tf-kpi-cell"><span>Limit Hari Ini</span><strong class="tf-nums">' + rp(b.harian.dailyLimitToday) + '</strong></div>' +
             '<div class="tf-kpi-cell"><span>Terpakai Hari Ini</span><strong class="tf-nums ' + (b.harian.isOverToday ? 'tf-danger' : 'tf-ok') + '">' + rp(b.harian.todaySpent) + '</strong></div>' +
@@ -434,9 +440,9 @@
             ? '<div class="tf-sim-notice tf-sim-warn">Pengeluaran hari ini melampaui limit sebesar ' + rp(b.harian.overTodayAmount) + '. Jatah besok menyusut otomatis tanpa mengambil pos Anak atau Kas Wajib.</div>'
             : '<div class="tf-sim-notice tf-sim-ok">Status: ' + esc(b.harian.statusText) + '. Sisa saldo bulan berjalan: ' + rp(b.harian.remaining) + '.</div>') +
           '<div class="tf-subhead">Rincian Per Sub-Kategori</div>' +
-          '<div class="tf-kv-row"><span>Belanja Dapur</span><strong class="tf-nums">' + rp(b.harian.subs['Belanja Dapur'] || 0) + '</strong></div>' +
           '<div class="tf-kv-row"><span>Out Ali</span><strong class="tf-nums">' + rp(b.harian.subs['Out Ali'] || 0) + '</strong></div>' +
           '<div class="tf-kv-row"><span>Out Hima</span><strong class="tf-nums">' + rp(b.harian.subs['Out Hima'] || 0) + '</strong></div>' +
+          '<div class="tf-kv-row"><span>Keluarga</span><strong class="tf-nums">' + rp(b.harian.subs['Keluarga'] || 0) + '</strong></div>' +
           '<div class="tf-subhead">7 Hari Terakhir Terpakai</div>' +
           dailyRows +
         '</div>' +
@@ -466,7 +472,7 @@
             '<div class="tf-kpi-cell"><span>Kas Wajib (' + b.kasWajib.ratio + '%)</span><strong class="tf-nums tf-ok">' + rp(b.kasWajib.totalLockedThisMonth) + '</strong></div>' +
           '</div>' +
           '<div class="tf-kv-row"><span>Tagihan Tahunan (Pajak &amp; Servis Motor)</span><strong class="tf-nums">' + rp(b.support.annualSpent) + '</strong></div>' +
-          '<div class="tf-kv-row"><span>Tagihan Rutin (Bensin, Kesehatan, Listrik, Wifi/Kuota)</span><strong class="tf-nums">' + rp(b.support.routineSpent) + '</strong></div>' +
+          '<div class="tf-kv-row"><span>Tagihan Rutin (Belanja Dapur, Bensin, Kesehatan, Listrik, Wifi/Kuota, Galon, Gas)</span><strong class="tf-nums">' + rp(b.support.routineSpent) + '</strong></div>' +
           '<div class="tf-kv-row"><span>Bemper Out Tak Terduga (' + b.takTerduga.ratio + '%)</span><strong class="tf-nums ' + (b.takTerduga.bumperOverflow > 0 ? 'tf-danger' : 'tf-ok') + '">' + rp(b.takTerduga.spent) + ' / ' + rp(b.takTerduga.allocated) + '</strong></div>' +
           '<div class="tf-kv-row"><span>Kas Wajib — Dana Darurat (' + b.kasWajib.daruratRatio + '%)</span><strong class="tf-nums tf-cyan">' + rp(b.kasWajib.daruratAmount) + '</strong></div>' +
           '<div class="tf-kv-row"><span>Kas Wajib — Kas Sedekah (' + b.kasWajib.sedekahRatio + '%)</span><strong class="tf-nums tf-ok">' + rp(b.kasWajib.sedekahAmount) + '</strong></div>' +
