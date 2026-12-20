@@ -2068,6 +2068,33 @@
       String(d.getDate()).padStart(2, '0');
   }
 
+  function wibDateStr(raw) {
+    if (!raw) return '';
+    var s = String(raw).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    var dt = new Date(s);
+    if (isNaN(dt.getTime())) return s.slice(0, 10);
+    // Konversi ke WIB (UTC+7) agar transaksi malam tidak bergeser tanggal
+    var wib = new Date(dt.getTime() + 7 * 60 * 60 * 1000);
+    return wib.getUTCFullYear() + '-' +
+      String(wib.getUTCMonth() + 1).padStart(2, '0') + '-' +
+      String(wib.getUTCDate()).padStart(2, '0');
+  }
+
+  function hasManualPartLossTx(txList, totalPart, txDate) {
+    if (!Array.isArray(txList) || !(totalPart > 0) || !txDate) return false;
+    for (var i = 0; i < txList.length; i++) {
+      var t = txList[i];
+      if (!t || t.deleted_at) continue;
+      if (t.type !== 'out' || t.group !== 'Out Tak Terduga') continue;
+      if (String(t.idem_key || '').indexOf('mascim-jasa:') === 0) continue;
+      if (Math.round(Number(t.amount) || 0) !== totalPart) continue;
+      if (String(t.transaction_date || '').slice(0, 10) !== txDate) continue;
+      return true;
+    }
+    return false;
+  }
+
   /*
      Catat jasa ke cashflow Project Nava secara otomatis.
 
@@ -2106,11 +2133,15 @@
     }
 
     var jasa = Math.round(Number(order.serviceFee) || 0);
+    var totalPart = Math.round(Number(order.totalPart) || 0);
+    var totalCost = Math.round(Number(order.totalCost) || 0);
+    var txDate = wibDateStr(order.takenAt || order.completedAt || order.paidAt) || todayStr();
+    var coveredPartLoss = (jasa < 0 && totalCost > 0 && totalPart > 0 && hasManualPartLossTx(list, totalPart, txDate));
 
-    // Belum selesai atau belum diambil pelanggan, atau selisih pas 0: jangan catat apa-apa,
-    // dan bersihkan catatan lama bila ada.
+    // Belum selesai atau belum diambil pelanggan, atau selisih pas 0 (tanpa kompensasi rugi part):
+    // jangan catat apa-apa, dan bersihkan catatan lama bila ada.
     // Pencatatan Cashflow Alima HANYA terjadi setelah status "Done Diambil".
-    if (order.serviceStatus !== 'Done Diambil' || jasa === 0) {
+    if (order.serviceStatus !== 'Done Diambil' || (jasa === 0 && !coveredPartLoss)) {
       var didRemove = false;
       if (lama) { S.Tx.remove(lama.id); didRemove = true; }
       else if (tercabut && !tercabut.deleted_at) { S.Tx.remove(tercabut.id); didRemove = true; }
@@ -2123,24 +2154,29 @@
         try {
           if (w.TxUI && typeof w.TxUI.render === 'function') w.TxUI.render();
         } catch (eRend0) {}
+        try {
+          if (w.Sync && typeof w.Sync.schedulePush === 'function') w.Sync.schedulePush();
+        } catch (ePush0) {}
         return { removed: true, amount: 0 };
       }
       return null;
     }
 
-    var txDate = String(order.takenAt || order.completedAt || order.paidAt || todayStr()).slice(0, 10);
     var payload;
-    if (jasa > 0) {
+    var recordedAmount;
+    if (jasa > 0 || coveredPartLoss) {
+      recordedAmount = coveredPartLoss ? totalCost : jasa;
       var posNote = 'Jasa Service HP — Nota ' + refOf(order) +
         (order.customerName ? ' — ' + order.customerName : '');
       payload = {
         type: 'in', group: 'Income Ali', sub: 'Service HP',
-        amount: jasa, date: txDate, note: posNote.slice(0, 200)
+        amount: recordedAmount, date: txDate, note: posNote.slice(0, 200)
       };
     } else {
-      // Minus pada pelunasan (modal sparepart melebihi total biaya):
-      // catat ke Cashflow Alima sebagai pengeluaran "Out Tak Terduga"
-      // dengan keterangan berdasarkan penanganan dan nama pelanggan.
+      // Minus pada pelunasan (modal sparepart melebihi total biaya) dan belum ada
+      // pencatatan rugi sparepart manual di Out Tak Terduga pada tanggal yang sama:
+      // catat ke Cashflow Alima sebagai pengeluaran "Out Tak Terduga".
+      recordedAmount = jasa;
       var handlingTxt = String(order.handling || '').trim().replace(/\s+/g, ' ');
       var custTxt = String(order.customerName || '').trim().replace(/\s+/g, ' ');
       var minusNote = (handlingTxt || 'Minus Servis HP') +
@@ -2153,6 +2189,7 @@
     }
 
     var res = null;
+    var didChange = false;
     if (lama) {
       if (lama.type === payload.type &&
           lama.amount === payload.amount &&
@@ -2160,18 +2197,21 @@
           (lama.sub || null) === (payload.sub || null) &&
           lama.note === payload.note &&
           String(lama.transaction_date).slice(0, 10) === txDate) {
-        res = { unchanged: true, amount: jasa, id: lama.id };
+        res = { unchanged: true, amount: recordedAmount, id: lama.id };
       } else {
         S.Tx.update(lama.id, payload);
-        res = { updated: true, amount: jasa, id: lama.id };
+        didChange = true;
+        res = { updated: true, amount: recordedAmount, id: lama.id };
       }
     } else if (tercabut) {
       S.Tx.restore(tercabut.id);
       S.Tx.update(tercabut.id, payload);
-      res = { restored: true, amount: jasa, id: tercabut.id };
+      didChange = true;
+      res = { restored: true, amount: recordedAmount, id: tercabut.id };
     } else {
       var r = S.Tx.create(payload, idem);
-      res = { created: !r.duplicate, duplicate: !!r.duplicate, amount: jasa, id: r.tx && r.tx.id };
+      didChange = !r.duplicate;
+      res = { created: !r.duplicate, duplicate: !!r.duplicate, amount: recordedAmount, id: r.tx && r.tx.id };
     }
 
     try {
@@ -2184,8 +2224,45 @@
         w.TxUI.render();
       }
     } catch (eRend) {}
+    if (didChange) {
+      try {
+        if (w.Sync && typeof w.Sync.schedulePush === 'function') w.Sync.schedulePush();
+      } catch (ePush) {}
+    }
 
     return res;
+  }
+
+  // Rekonsiliasi aman: pastikan setiap nota Done Diambil yang BELUM pernah punya
+  // jejak mascim-jasa:* (aktif maupun soft-delete) tercatat di Cashflow Alima.
+  // Tidak pernah menghidupkan ulang transaksi yang sengaja dihapus dan tidak
+  // mengubah tanggal/nominal nota historis yang sudah tercatat.
+  function reconcileMissingJasaToNava() {
+    var S = w.Store;
+    if (!S || !S.Tx || typeof S.Tx.all !== 'function') return 0;
+    var db = load();
+    if (!Array.isArray(db.orders) || !db.orders.length) return 0;
+    var list = S.Tx.all();
+    var seen = {};
+    for (var i = 0; i < list.length; i++) {
+      var k = list[i] && list[i].idem_key;
+      if (k && String(k).indexOf('mascim-jasa:') === 0) seen[k] = true;
+    }
+    var fixed = 0;
+    for (var j = 0; j < db.orders.length; j++) {
+      var o = db.orders[j];
+      if (!o || o.deletedAt || o.serviceStatus !== 'Done Diambil') continue;
+      var idem = 'mascim-jasa:' + o.id;
+      if (seen[idem]) continue;
+      try {
+        var r = syncJasaToNava(o.id);
+        if (r && (r.created || r.updated || r.restored)) {
+          seen[idem] = true;
+          fixed++;
+        }
+      } catch (eRec) {}
+    }
+    return fixed;
   }
 
   /*
@@ -4222,6 +4299,7 @@
     isClosedStatus: isClosedStatus,
     isPayLocked: isPayLocked,
     syncJasaToNava: syncJasaToNava,
+    reconcileMissingJasaToNava: reconcileMissingJasaToNava,
     // Nota garansi pelanggan
     WARRANTY_NOTE_DAYS: WARRANTY_NOTE_DAYS,
     issueWarrantyNote: issueWarrantyNote,
@@ -4302,6 +4380,8 @@
             syncJasaToNava('so-mwqa4sl6-3210dr');
           }
         } catch (eJ) {}
+        // Rekonsiliasi semua nota Done Diambil yang belum tercatat di Cashflow Alima
+        try { reconcileMissingJasaToNava(); } catch (eRecBoot) {}
       }, 300);
     }
   } catch (eSync) {}
