@@ -92,12 +92,17 @@
       if (!rawNext) return;
       var nextData = JSON.parse(rawNext);
       if (!nextData || typeof nextData !== 'object') return;
+      if (nextData.mapsBefore === afterVal && !nextData.mapsBeforeManual) return;
       nextData.mapsBefore = afterVal;
       nextData.mapsBeforeManual = false;
       var afRaw = nextData.mapsAfter;
       var af = (afRaw === '' || afRaw == null) ? 0 : Math.max(0, parseInt(afRaw, 10) || 0);
       nextData.bonusMapsCount = af > afterVal ? (af - afterVal) : 0;
+      nextData.updatedAt = new Date().toISOString();
       localStorage.setItem(STORAGE_PREFIX + nextYm, JSON.stringify(nextData));
+      try {
+        if (w.Sync && typeof w.Sync.schedulePush === 'function') w.Sync.schedulePush();
+      } catch (ePushNext) {}
     } catch (e) {}
   }
 
@@ -215,11 +220,13 @@
           needSave = true;
         }
         syncMapsCountFromBeforeAfter();
-        if (needSave) saveMonthData();
+        if (needSave) saveMonthData({ skipTimestamp: true, skipSync: true });
       } catch (e) {
         console.warn('Gagal membaca payrollData:', e);
       }
     } else {
+      // Jangan menulis bulan kosong ke localStorage / memicu push sebelum ada input,
+      // agar browser kosong tidak pernah menimpa data asli dari Telegram/cloud.
       payrollData = {
         mapsBefore: resolvedDef.value,
         mapsAfter: '',
@@ -235,19 +242,85 @@
         thpLockedAmount: 0,
         thpLockedTxId: null,
         thpLockedAt: null,
+        updatedAt: null,
         days: {}
       };
       syncMapsCountFromBeforeAfter();
-      saveMonthData();
     }
   }
 
-  function saveMonthData() {
+  function saveMonthData(opts) {
     if (!curMonth) return;
+    opts = opts || {};
+    if (!opts.skipTimestamp) {
+      payrollData.updatedAt = new Date().toISOString();
+    }
     try {
       localStorage.setItem(STORAGE_PREFIX + curMonth, JSON.stringify(payrollData));
     } catch (e) {
       console.warn('Gagal menyimpan payrollData:', e);
+    }
+    if (!opts.skipSync) {
+      try {
+        if (w.Sync && typeof w.Sync.schedulePush === 'function') w.Sync.schedulePush();
+      } catch (ePushWf) {}
+    }
+  }
+
+  function syncFormInputsFromState() {
+    var inMapsBefore = $('#wfInMapsBefore');
+    if (inMapsBefore) inMapsBefore.value = payrollData.mapsBefore != null ? payrollData.mapsBefore : 1160;
+    var inMapsAfter = $('#wfInMapsAfter');
+    if (inMapsAfter && document.activeElement !== inMapsAfter) {
+      inMapsAfter.value = (payrollData.mapsAfter !== '' && payrollData.mapsAfter != null) ? payrollData.mapsAfter : '';
+    }
+    var inCount = $('#wfInBonusUnitCount');
+    if (inCount && document.activeElement !== inCount) {
+      inCount.value = payrollData.bonusUnitCount || 0;
+    }
+    var inBon = $('#wfInBon');
+    if (inBon && document.activeElement !== inBon) {
+      inBon.value = payrollData.bonusBon || 0;
+    }
+    var inAngsuran = $('#wfInAngsuran');
+    if (inAngsuran && document.activeElement !== inAngsuran) {
+      inAngsuran.value = payrollData.bonusAngsuran || 0;
+    }
+    var selTier = $('#wfSelDisciplineTier');
+    if (selTier) selTier.value = payrollData.disciplineTier || 'auto';
+  }
+
+  function exportAllWorkflow() {
+    var months = {};
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (!k || k.indexOf(STORAGE_PREFIX) !== 0) continue;
+        var ym = k.slice(STORAGE_PREFIX.length);
+        if (!/^\d{4}-\d{2}$/.test(ym)) continue;
+        var raw = localStorage.getItem(k);
+        if (!raw) continue;
+        try {
+          var parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') months[ym] = parsed;
+        } catch (eP) {}
+      }
+    } catch (e) {}
+    var remindLastAt = null;
+    try {
+      var rRaw = localStorage.getItem(REMIND_LAST_AT_KEY);
+      if (rRaw) remindLastAt = JSON.parse(rRaw);
+    } catch (eR) {}
+    return { months: months, remindLastAt: remindLastAt };
+  }
+
+  function reloadFromStorage() {
+    var targetYm = curMonth || todayStr().slice(0, 7);
+    loadMonthData(targetYm);
+    syncFormInputsFromState();
+    renderAll();
+    if (_checkReminderFn) {
+      try { _checkReminderFn(); } catch (eRem) {}
     }
   }
 
@@ -935,6 +1008,7 @@
       lateMin = 0;
     }
 
+    var dayUpdatedAt = new Date().toISOString();
     if (targetYM === curMonth) {
       if (!payrollData.days[dt]) {
         payrollData.days[dt] = { status: 'none', time: '09:00', lateMin: 0 };
@@ -942,6 +1016,7 @@
       payrollData.days[dt].status = status;
       payrollData.days[dt].time = finalTime;
       payrollData.days[dt].lateMin = lateMin;
+      payrollData.days[dt].updatedAt = dayUpdatedAt;
       selectedDate = dt;
       saveMonthData();
       renderAll();
@@ -952,8 +1027,12 @@
         var otherData = rawOther ? JSON.parse(rawOther) : { days: {} };
         if (!otherData || typeof otherData !== 'object') otherData = { days: {} };
         if (!otherData.days || typeof otherData.days !== 'object') otherData.days = {};
-        otherData.days[dt] = { status: status, time: finalTime, lateMin: lateMin };
+        otherData.days[dt] = { status: status, time: finalTime, lateMin: lateMin, updatedAt: dayUpdatedAt };
+        otherData.updatedAt = dayUpdatedAt;
         localStorage.setItem(STORAGE_PREFIX + targetYM, JSON.stringify(otherData));
+        try {
+          if (w.Sync && typeof w.Sync.schedulePush === 'function') w.Sync.schedulePush();
+        } catch (ePushOther) {}
       } catch (eOther) {
         console.warn('Gagal menyimpan absensi lintas bulan:', eOther);
       }
@@ -1074,18 +1153,7 @@
           loadMonthData(this.value);
           renderAll();
           // Update nilai input form sesuai data bulan terpilih
-          var inMapsBefore = $('#wfInMapsBefore');
-          if (inMapsBefore) inMapsBefore.value = payrollData.mapsBefore != null ? payrollData.mapsBefore : 1160;
-          var inMapsAfter = $('#wfInMapsAfter');
-          if (inMapsAfter) inMapsAfter.value = (payrollData.mapsAfter !== '' && payrollData.mapsAfter != null) ? payrollData.mapsAfter : '';
-          var inCount = $('#wfInBonusUnitCount');
-          if (inCount) inCount.value = payrollData.bonusUnitCount || 0;
-          var inBon = $('#wfInBon');
-          if (inBon) inBon.value = payrollData.bonusBon || 0;
-          var inAngsuran = $('#wfInAngsuran');
-          if (inAngsuran) inAngsuran.value = payrollData.bonusAngsuran || 0;
-          var selTier = $('#wfSelDisciplineTier');
-          if (selTier) selTier.value = payrollData.disciplineTier || 'auto';
+          syncFormInputsFromState();
           TG.haptic('select');
         }
       });
@@ -1430,6 +1498,7 @@
           }
         }
 
+        item.updatedAt = new Date().toISOString();
         selectedDate = dt;
         saveMonthData();
         renderAll();
@@ -1920,7 +1989,9 @@
     openAttendancePopup: showAttendanceActionPopup,
     isQuickCardVisible: isQuickCardVisible,
     checkReminder: function () { if (_checkReminderFn) _checkReminderFn(); },
-    stopAlarm: stopAttendanceAlarmSound
+    stopAlarm: stopAttendanceAlarmSound,
+    exportAll: exportAllWorkflow,
+    reloadFromStorage: reloadFromStorage
   };
 
 })(window);
