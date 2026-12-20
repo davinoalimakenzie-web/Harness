@@ -465,6 +465,198 @@
   }
 
   /* ------------------------------------------------------------
+     Helper Gabung Workflow (Absensi & Payroll)
+     ------------------------------------------------------------ */
+  var WF_PREFIX = 'calm_workflow_payroll_';
+  var WF_REMIND_KEY = 'calm_wf_remind_last_at';
+
+  function wfDayFilled(d) {
+    return !!(d && d.status && d.status !== 'none');
+  }
+
+  function wfCountFilledDays(m) {
+    if (!m || !m.days || typeof m.days !== 'object') return 0;
+    var n = 0;
+    Object.keys(m.days).forEach(function (k) {
+      if (wfDayFilled(m.days[k])) n++;
+    });
+    return n;
+  }
+
+  function wfIsBlankMonth(m) {
+    if (!m || typeof m !== 'object') return true;
+    if (wfCountFilledDays(m) > 0) return false;
+    if (m.mapsAfter !== '' && m.mapsAfter != null && Number(m.mapsAfter) > 0) return false;
+    if (Number(m.bonusUnitCount || 0) > 0) return false;
+    if (Number(m.bonusBon || 0) > 0) return false;
+    if (Number(m.bonusAngsuran || 0) > 0) return false;
+    if (m.thpLocked) return false;
+    if (m.thpManual !== null && m.thpManual !== undefined && m.thpManual !== '') return false;
+    if (m.mapsBefore != null && Number(m.mapsBefore) > 0 && Number(m.mapsBefore) !== 1160) return false;
+    return true;
+  }
+
+  function wfRichnessScore(m) {
+    if (!m || typeof m !== 'object') return 0;
+    var days = wfCountFilledDays(m);
+    var after = Number(m.mapsAfter || 0) || 0;
+    var unit = Number(m.bonusUnitCount || 0) || 0;
+    var bon = Number(m.bonusBon || 0) || 0;
+    var ang = Number(m.bonusAngsuran || 0) || 0;
+    var lock = m.thpLocked ? 1 : 0;
+    return days * 100000 + lock * 10000 + after * 10 + unit + (bon > 0 ? 500 : 0) + (ang > 0 ? 200 : 0);
+  }
+
+  function wfTimeMs(ts) {
+    if (!ts) return 0;
+    var ms = Date.parse(ts);
+    return isFinite(ms) ? ms : 0;
+  }
+
+  function mergeWorkflowMonth(localM, remoteM) {
+    var lBlank = wfIsBlankMonth(localM);
+    var rBlank = wfIsBlankMonth(remoteM);
+    if (lBlank && rBlank) return Object.assign({}, remoteM || localM || {});
+    if (lBlank && !rBlank) return JSON.parse(JSON.stringify(remoteM));
+    if (!lBlank && rBlank) return JSON.parse(JSON.stringify(localM));
+
+    var lTs = wfTimeMs(localM.updatedAt);
+    var rTs = wfTimeMs(remoteM.updatedAt);
+    var localWinsMeta;
+    if (lTs && rTs && lTs !== rTs) {
+      localWinsMeta = lTs > rTs;
+    } else if (lTs && !rTs) {
+      localWinsMeta = true;
+    } else if (!lTs && rTs) {
+      localWinsMeta = false;
+    } else {
+      localWinsMeta = wfRichnessScore(localM) >= wfRichnessScore(remoteM);
+    }
+
+    var primary = localWinsMeta ? localM : remoteM;
+    var secondary = localWinsMeta ? remoteM : localM;
+    var merged = Object.assign({}, secondary, primary);
+
+    // Gabung hari per tanggal agar absensi terbaru dari perangkat mana pun tidak pernah hilang
+    var mergedDays = {};
+    var lDays = (localM && localM.days && typeof localM.days === 'object') ? localM.days : {};
+    var rDays = (remoteM && remoteM.days && typeof remoteM.days === 'object') ? remoteM.days : {};
+    var allDates = {};
+    Object.keys(rDays).forEach(function (d) { allDates[d] = true; });
+    Object.keys(lDays).forEach(function (d) { allDates[d] = true; });
+
+    Object.keys(allDates).sort().forEach(function (d) {
+      var ld = lDays[d];
+      var rd = rDays[d];
+      var lFilled = wfDayFilled(ld);
+      var rFilled = wfDayFilled(rd);
+      if (lFilled && !rFilled) {
+        var rDelTs = wfTimeMs(rd && rd.updatedAt);
+        var lDayTs0 = wfTimeMs(ld && ld.updatedAt);
+        mergedDays[d] = (rDelTs && lDayTs0 && rDelTs > lDayTs0) ? Object.assign({}, rd) : Object.assign({}, ld);
+      } else if (!lFilled && rFilled) {
+        var lDelTs = wfTimeMs(ld && ld.updatedAt);
+        var rDayTs0 = wfTimeMs(rd && rd.updatedAt);
+        mergedDays[d] = (lDelTs && rDayTs0 && lDelTs > rDayTs0) ? Object.assign({}, ld) : Object.assign({}, rd);
+      } else if (lFilled && rFilled) {
+        var lDT = wfTimeMs(ld.updatedAt);
+        var rDT = wfTimeMs(rd.updatedAt);
+        if (lDT && rDT && lDT !== rDT) {
+          mergedDays[d] = Object.assign({}, lDT > rDT ? ld : rd);
+        } else if (lDT && !rDT) {
+          mergedDays[d] = Object.assign({}, ld);
+        } else if (!lDT && rDT) {
+          mergedDays[d] = Object.assign({}, rd);
+        } else {
+          mergedDays[d] = Object.assign({}, localWinsMeta ? ld : rd);
+        }
+      } else if (ld || rd) {
+        mergedDays[d] = Object.assign({}, localWinsMeta ? (ld || rd) : (rd || ld));
+      }
+    });
+    merged.days = mergedDays;
+
+    // Pastikan bonusMapsCount selaras dengan mapsBefore & mapsAfter
+    var bf = Math.max(0, parseInt(merged.mapsBefore, 10) || 0);
+    var afRaw = merged.mapsAfter;
+    var af = (afRaw === '' || afRaw == null) ? 0 : Math.max(0, parseInt(afRaw, 10) || 0);
+    merged.bonusMapsCount = af > bf ? (af - bf) : 0;
+
+    var maxTs = Math.max(lTs, rTs);
+    if (maxTs > 0) merged.updatedAt = new Date(maxTs).toISOString();
+    else delete merged.updatedAt;
+    return merged;
+  }
+
+  function readLocalWorkflow() {
+    if (w.WorkflowUI && typeof w.WorkflowUI.exportAll === 'function') {
+      try { return w.WorkflowUI.exportAll(); } catch (e) {}
+    }
+    var months = {};
+    try {
+      for (var i = 0; i < w.localStorage.length; i++) {
+        var k = w.localStorage.key(i);
+        if (!k || k.indexOf(WF_PREFIX) !== 0) continue;
+        var ym = k.slice(WF_PREFIX.length);
+        if (!/^\d{4}-\d{2}$/.test(ym)) continue;
+        var raw = w.localStorage.getItem(k);
+        if (!raw) continue;
+        try {
+          var parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') months[ym] = parsed;
+        } catch (eP) {}
+      }
+    } catch (eL) {}
+    var remindLastAt = null;
+    try {
+      var rRaw = w.localStorage.getItem(WF_REMIND_KEY);
+      if (rRaw) remindLastAt = JSON.parse(rRaw);
+    } catch (eR) {}
+    return { months: months, remindLastAt: remindLastAt };
+  }
+
+  function mergeWorkflow(localW, remoteW) {
+    localW = localW && typeof localW === 'object' ? localW : {};
+    remoteW = remoteW && typeof remoteW === 'object' ? remoteW : {};
+    var lMonths = (localW.months && typeof localW.months === 'object') ? localW.months : {};
+    var rMonths = (remoteW.months && typeof remoteW.months === 'object') ? remoteW.months : {};
+    var allYms = {};
+    Object.keys(rMonths).forEach(function (ym) { if (/^\d{4}-\d{2}$/.test(ym)) allYms[ym] = true; });
+    Object.keys(lMonths).forEach(function (ym) { if (/^\d{4}-\d{2}$/.test(ym)) allYms[ym] = true; });
+
+    var mergedMonths = {};
+    var localChanged = false;
+    var remoteChanged = false;
+
+    Object.keys(allYms).sort().forEach(function (ym) {
+      var lm = lMonths[ym] || null;
+      var rm = rMonths[ym] || null;
+      var m = mergeWorkflowMonth(lm, rm);
+      // Jangan kirim bulan yang benar-benar kosong ke remote bila sebelumnya tidak ada di remote
+      if (wfIsBlankMonth(m) && !rm) return;
+      mergedMonths[ym] = m;
+      if (JSON.stringify(lm) !== JSON.stringify(m)) localChanged = true;
+      if (JSON.stringify(rm) !== JSON.stringify(m)) remoteChanged = true;
+    });
+
+    var lRem = localW.remindLastAt || null;
+    var rRem = remoteW.remindLastAt || null;
+    var mergedRem = lRem;
+    if (rRem && (!lRem || (Number(rRem.ts || 0) > Number(lRem.ts || 0)))) {
+      mergedRem = rRem;
+      localChanged = true;
+    } else if (lRem && (!rRem || (Number(lRem.ts || 0) > Number(rRem.ts || 0)))) {
+      remoteChanged = true;
+    }
+
+    return {
+      data: { months: mergedMonths, remindLastAt: mergedRem || null },
+      localChanged: localChanged,
+      remoteChanged: remoteChanged
+    };
+  }
+
+  /* ------------------------------------------------------------
      PULL: Tarik data dari Supabase vault dan gabungkan ke lokal
      ------------------------------------------------------------ */
   function pull(silent) {
@@ -631,6 +823,31 @@
           } catch (eRecSync) {}
         }
 
+        // Gabung Workflow (Absensi & Payroll) agar Telegram & Browser Link selalu identik
+        try {
+          var localWf = readLocalWorkflow();
+          var remoteWf = (remote.workflow && typeof remote.workflow === 'object') ? remote.workflow : { months: {}, remindLastAt: null };
+          var mergedWf = mergeWorkflow(localWf, remoteWf);
+          if (mergedWf.localChanged) {
+            Object.keys(mergedWf.data.months).forEach(function (ym) {
+              w.localStorage.setItem(WF_PREFIX + ym, JSON.stringify(mergedWf.data.months[ym]));
+            });
+            if (mergedWf.data.remindLastAt) {
+              w.localStorage.setItem(WF_REMIND_KEY, JSON.stringify(mergedWf.data.remindLastAt));
+            }
+            try {
+              if (w.WorkflowUI && typeof w.WorkflowUI.reloadFromStorage === 'function') {
+                w.WorkflowUI.reloadFromStorage();
+              } else if (w.WorkflowUI && typeof w.WorkflowUI.render === 'function') {
+                w.WorkflowUI.render();
+              }
+            } catch (eWfUi) {}
+          }
+          if (mergedWf.remoteChanged) {
+            hasRemoteChanges = true;
+          }
+        } catch (eWf) {}
+
         status.online = true;
         status.lastSync = new Date().toISOString();
         status.lastCount = merged.list.filter(function (t) { return !t.deleted_at; }).length;
@@ -700,6 +917,18 @@
       }
     } catch (eB) {}
 
+    var workflowData = null;
+    try {
+      var wfRaw = readLocalWorkflow();
+      var wfCleanMonths = {};
+      Object.keys(wfRaw.months || {}).forEach(function (ym) {
+        if (!wfIsBlankMonth(wfRaw.months[ym])) {
+          wfCleanMonths[ym] = wfRaw.months[ym];
+        }
+      });
+      workflowData = { months: wfCleanMonths, remindLastAt: wfRaw.remindLastAt || null };
+    } catch (eWfPush) {}
+
     var payload = {
       updatedAt: new Date().toISOString(),
       txs: txs,
@@ -709,7 +938,8 @@
       noteCategories: (store.state.settings && store.state.settings.noteCategories) || [],
       targetFinancial: (store.state.settings && store.state.settings.targetFinancial) || null,
       mascim: mascimData,
-      bank: bankData
+      bank: bankData,
+      workflow: workflowData
     };
 
     var queuedOk = w.Supa.vaultPut(VAULT_KEY, payload);
