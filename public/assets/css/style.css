@@ -9652,3 +9652,549 @@ body.tf-standalone-mode #app {
   color: #cbd5e1;
 }
 
+/* ===================================================================
+   APP LOCK — Kunci PIN & Finger on Display (Hijau Emerald Cyber)
+   =================================================================== */
+body.app-locked {
+  overflow: hidden !important;
+  touch-action: none;
+}
+body.app-locked #app {
+  filter: blur(18px) brightness(0.45);
+  transform: scale(1.02);
+  pointer-events: none;
+  user-select: none;
+  transition: filter 0.22s ease, transform 0.22s ease;
+}
+
+.alock-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: calc(var(--sat) + 20px) 20px calc(var(--sab) + 24px);
+  background: radial-gradient(circle at 50% 18%, rgba(16, 185, 129, 0.14), transparent 48%),
+              linear-gradient(180deg, #070d0b 0%, #050807 60%, #040706 100%);
+  color: #eef7f3;
+  text-transform: none;
+  overflow: hidden;
+  opacity: 1;
+  transition: opacity 0.24s cubic-bezier(0.16, 1, 0.3, 1), transform 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+  font-variant-numeric: tabular-nums;
+}
+.alock-overlay.hidden {
+  display: none !important;
+}
+.alock-overlay.alock-closing {
+  opacity: 0;
+  transform: scale(1.03);
+  pointer-events: none;
+}
+.alock-overlay button {
+  text-transform: none;
+}
+
+.alock-ambient {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 65% 40% at 50% 0%, rgba(16, 185, 129, 0.12), transparent 70%),
+    linear-gradient(rgba(16, 185, 129, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(16, 185, 129, 0.03) 1px, transparent 1px);
+  background-size: auto, 38px 38px, 38px 38px;
+  mask-image: radial-gradient(circle at 50% 42%, rgba(0, 0, 0, 0.65), transparent 82%);
+  -webkit-mask-image: radial-gradient(circle at 50% 42%, rgba(0, 0, 0, 0.65), transparent 82%);
+}
+.alock-ambient-corner {
+  position: absolute;
+  right: -90px;
+  bottom: -90px;
+  width: 340px;
+  height: 340px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(16, 185, 129, 0.22) 0%, rgba(16, 185, 129, 0.06) 45%, transparent 72%);
+  pointer-events: none;
+}
+
+.alock-shell {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  max-width: 360px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+}
+
+.alock-cancel {
+  position: fixed;
+  top: calc(var(--sat) + 16px);
+  right: 18px;
+  z-index: 10;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid rgba(16, 185, 129, 0.22);
+  background: rgba(12, 22, 18, 0.72);
+  color: #cfe4db;
+  font-size: 16px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+.alock-cancel:active { transform: scale(0.93); }
+.alock-cancel:focus-visible { outline: 2px solid #34d399; outline-offset: 2px; }
+
+.alock-brand {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.alock-shield {
+  width: 68px;
+  height: 68px;
+  border-radius: 22px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(155deg, rgba(16, 185, 129, 0.16), rgba(8, 16, 14, 0.9));
+  border: 1px solid rgba(52, 211, 153, 0.28);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45), 0 0 28px rgba(16, 185, 129, 0.14);
+  margin-bottom: 4px;
+}
+.alock-title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #f0faf5;
+}
+.alock-sub {
+  margin: 0;
+  font-size: 13.5px;
+  color: #8ca69c;
+  max-width: 260px;
+  line-height: 1.4;
+}
+
+.alock-len-pick {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 8px;
+}
+.alock-len-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 92px;
+  padding: 16px 14px;
+  border-radius: 20px;
+  border: 1px solid rgba(52, 211, 153, 0.28);
+  background: rgba(14, 24, 20, 0.78);
+  color: #eef7f3;
+  cursor: pointer;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+.alock-len-btn strong {
+  font-size: 18px;
+  color: #34d399;
+}
+.alock-len-btn span {
+  font-size: 12px;
+  color: #8ca69c;
+}
+.alock-len-btn:hover,
+.alock-len-btn:focus-visible {
+  border-color: #34d399;
+  background: rgba(16, 185, 129, 0.14);
+  outline: none;
+}
+.alock-len-btn:active { transform: scale(0.96); }
+
+.alock-pin-zone {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.alock-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  min-height: 22px;
+}
+.alock-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(110, 231, 183, 0.42);
+  background: rgba(16, 185, 129, 0.04);
+  transition: transform 0.14s cubic-bezier(0.16, 1, 0.3, 1), background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+.alock-dot.filled {
+  background: #34d399;
+  border-color: #6ee7b7;
+  transform: scale(1.16);
+  box-shadow: 0 0 14px rgba(52, 211, 153, 0.65);
+}
+.alock-dots.shake {
+  animation: alockShake 0.38s cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+.alock-dots.shake .alock-dot {
+  border-color: #f43f5e;
+  box-shadow: 0 0 10px rgba(244, 63, 94, 0.5);
+}
+
+.alock-status {
+  margin: 0;
+  min-height: 18px;
+  font-size: 12.5px;
+  color: #7c968c;
+  text-align: center;
+  letter-spacing: 0.01em;
+}
+.alock-status.is-emerald { color: #34d399; }
+.alock-status.is-danger { color: #fb7185; }
+
+.alock-pad {
+  width: 100%;
+  max-width: 288px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px 18px;
+  margin-top: 6px;
+}
+.alock-key {
+  width: 72px;
+  height: 72px;
+  justify-self: center;
+  border-radius: 50%;
+  border: 1px solid rgba(110, 231, 183, 0.16);
+  background: rgba(13, 22, 19, 0.72);
+  color: #eef7f3;
+  font-size: 26px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  transition: transform 0.11s ease, background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+.alock-key:hover {
+  border-color: rgba(52, 211, 153, 0.42);
+  background: rgba(16, 185, 129, 0.12);
+}
+.alock-key:active {
+  transform: scale(0.92);
+  background: rgba(16, 185, 129, 0.24);
+  border-color: #34d399;
+  box-shadow: 0 0 20px rgba(16, 185, 129, 0.28);
+}
+.alock-key:focus-visible {
+  outline: 2px solid #34d399;
+  outline-offset: 2px;
+}
+.alock-key:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.alock-key-fn {
+  background: transparent;
+  border-color: rgba(110, 231, 183, 0.08);
+  color: #9ab3a9;
+}
+.alock-key-slot {
+  width: 72px;
+  height: 72px;
+  pointer-events: none;
+}
+
+/* ============ Sensor Finger on Display — Pojok Kanan Bawah ============ */
+.alock-finger-dock {
+  position: fixed;
+  right: max(22px, calc(env(safe-area-inset-right, 0px) + 20px));
+  bottom: max(24px, calc(var(--sab) + 22px));
+  z-index: 6;
+  width: 80px;
+  height: 98px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  cursor: pointer;
+  color: #34d399;
+  -webkit-tap-highlight-color: transparent;
+}
+.alock-finger-dock:focus-visible .alock-fp-core {
+  outline: 2px solid #6ee7b7;
+  outline-offset: 4px;
+}
+.alock-finger-dock:active .alock-fp-core {
+  transform: scale(0.92);
+}
+
+.alock-fp-core {
+  position: relative;
+  width: 70px;
+  height: 70px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 45%, rgba(16, 185, 129, 0.24), rgba(6, 14, 12, 0.92) 72%);
+  border: 1.5px solid rgba(52, 211, 153, 0.62);
+  box-shadow:
+    0 0 0 1px rgba(16, 185, 129, 0.16),
+    0 0 26px rgba(16, 185, 129, 0.34),
+    inset 0 0 18px rgba(16, 185, 129, 0.2);
+  transition: transform 0.15s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+.alock-fp-svg {
+  width: 44px;
+  height: 44px;
+  position: relative;
+  z-index: 2;
+  filter: drop-shadow(0 0 6px rgba(52, 211, 153, 0.55));
+}
+.alock-fp-lbl {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: #6ee7b7;
+  white-space: nowrap;
+}
+
+.alock-fp-ring {
+  position: absolute;
+  top: 0;
+  left: 5px;
+  width: 70px;
+  height: 70px;
+  border-radius: 50%;
+  border: 1px solid rgba(52, 211, 153, 0.42);
+  pointer-events: none;
+  opacity: 0;
+}
+.alock-finger-dock.is-ready .alock-fp-ring.r1 {
+  animation: alockRadar 2.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+.alock-finger-dock.is-ready .alock-fp-ring.r2 {
+  animation: alockRadar 2.8s cubic-bezier(0.16, 1, 0.3, 1) 1.4s infinite;
+}
+
+.alock-fp-beam {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  top: 8px;
+  height: 2.5px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, transparent, #6ee7b7, #34d399, transparent);
+  box-shadow: 0 0 14px rgba(110, 231, 183, 0.95);
+  opacity: 0;
+  z-index: 3;
+  transform: translateY(0);
+}
+
+.alock-fp-ripple {
+  position: absolute;
+  top: 0;
+  left: 5px;
+  width: 70px;
+  height: 70px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(52, 211, 153, 0.55), transparent 70%);
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0.7);
+}
+
+.alock-finger-dock.is-dim .alock-fp-core {
+  border-color: rgba(110, 231, 183, 0.28);
+  box-shadow: 0 0 12px rgba(16, 185, 129, 0.14);
+  opacity: 0.78;
+}
+.alock-finger-dock.is-dim .alock-fp-lbl {
+  color: #7c968c;
+}
+
+.alock-finger-dock.is-scanning .alock-fp-core {
+  border-color: #6ee7b7;
+  box-shadow: 0 0 36px rgba(52, 211, 153, 0.62), inset 0 0 24px rgba(16, 185, 129, 0.35);
+}
+.alock-finger-dock.is-scanning .alock-fp-beam {
+  opacity: 1;
+  animation: alockScanBeam 1.1s ease-in-out infinite alternate;
+}
+
+.alock-finger-dock.is-success .alock-fp-core {
+  border-color: #a7f3d0;
+  background: radial-gradient(circle, rgba(52, 211, 153, 0.42), rgba(16, 185, 129, 0.2) 72%);
+  box-shadow: 0 0 42px rgba(52, 211, 153, 0.85);
+}
+.alock-finger-dock.is-success .alock-fp-ripple {
+  animation: alockBurst 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.alock-finger-dock.is-error {
+  color: #fb7185;
+}
+.alock-finger-dock.is-error .alock-fp-core {
+  border-color: #f43f5e;
+  box-shadow: 0 0 28px rgba(244, 63, 94, 0.48);
+}
+.alock-finger-dock.is-error .alock-fp-lbl {
+  color: #fda4af;
+}
+
+@keyframes alockRadar {
+  0% { transform: scale(1); opacity: 0.55; }
+  100% { transform: scale(1.62); opacity: 0; }
+}
+@keyframes alockScanBeam {
+  0% { transform: translateY(4px); }
+  100% { transform: translateY(48px); }
+}
+@keyframes alockBurst {
+  0% { transform: scale(0.8); opacity: 0.85; }
+  100% { transform: scale(2.2); opacity: 0; }
+}
+@keyframes alockShake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-9px); }
+  40% { transform: translateX(8px); }
+  60% { transform: translateX(-6px); }
+  80% { transform: translateX(4px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .alock-finger-dock.is-ready .alock-fp-ring.r1,
+  .alock-finger-dock.is-ready .alock-fp-ring.r2,
+  .alock-finger-dock.is-scanning .alock-fp-beam,
+  .alock-dots.shake,
+  .alock-finger-dock.is-success .alock-fp-ripple {
+    animation: none !important;
+  }
+}
+
+@media (max-height: 670px) {
+  .alock-shell { gap: 14px; }
+  .alock-key, .alock-key-slot { width: 64px; height: 64px; font-size: 23px; }
+  .alock-pad { gap: 10px 14px; }
+  .alock-shield { width: 56px; height: 56px; border-radius: 18px; }
+}
+
+/* ============ Settings Card: Keamanan & Kunci Aplikasi ============ */
+#alockSettingsCard {
+  text-transform: none;
+  padding: 16px;
+}
+#alockSettingsCard button,
+#alockSettingsCard select,
+#alockSettingsCard label {
+  text-transform: none;
+}
+.alock-set-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.alock-set-ico {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 auto;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.3);
+  color: #34d399;
+}
+.alock-set-title {
+  display: block;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+.alock-set-meta {
+  font-size: 12px;
+  color: var(--text-2);
+  margin-top: 2px;
+}
+.alock-set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  margin-bottom: 10px;
+}
+.alock-set-lbl {
+  font-size: 13px;
+  color: var(--text);
+}
+.alock-set-select {
+  min-height: 38px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+}
+.alock-set-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.alock-set-grid.single {
+  grid-template-columns: 1fr;
+}
+.alock-set-grid .btn {
+  min-height: 44px;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 8px 12px;
+}
+.alock-btn-emerald {
+  background: linear-gradient(135deg, #10b981, #059669) !important;
+  color: #03150e !important;
+  border: 0 !important;
+  font-weight: 700 !important;
+}
+.alock-btn-emerald:active {
+  transform: scale(0.97);
+}
+.alock-set-hint {
+  margin: 10px 0 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
