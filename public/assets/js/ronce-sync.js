@@ -35,8 +35,10 @@
               w.Supa && typeof w.Supa.vaultGet === 'function' && typeof w.Supa.vaultPut === 'function');
   }
 
+  var terakhirRemote = null;
+
   /* Tarik dokumen dari server lalu gabung ke data lokal.
-     senyap=true dipakai saat dipanggil internal (tidak melempar error). */
+     diam=true memakai jeda minimal 3 detik; false memaksa tarik sekarang. */
   function tarik(diam) {
     if (!siap() || sedangTarik) return Promise.resolve(false);
     if (diam && (Date.now() - terakhirTarik) < 3000) return Promise.resolve(false);
@@ -45,18 +47,56 @@
     return w.Supa.vaultGet(KEY).then(function (baris) {
       sedangTarik = false;
       var jauh = baris && baris.isi;
-      if (!jauh) return false;
-      if (typeof jauh === 'string') {
-        try { jauh = JSON.parse(jauh); } catch (e) { return false; }
+      if (!jauh) {
+        terakhirRemote = null;
+        return { ok: true, remote: null, changed: false };
       }
+      if (typeof jauh === 'string') {
+        try { jauh = JSON.parse(jauh); } catch (e) { return { ok: false, remote: null, changed: false }; }
+      }
+      terakhirRemote = jauh;
       var berubah = R()._gabung(jauh);
       if (berubah) R()._refresh();
-      return berubah;
-    }).catch(function () { sedangTarik = false; return false; });
+      return { ok: true, remote: jauh, changed: berubah };
+    }).catch(function () {
+      sedangTarik = false;
+      return { ok: false, remote: terakhirRemote, changed: false };
+    });
   }
 
-  /* Kirim data lokal ke server. Tarik+gabung dulu supaya kiriman dari
-     perangkat lain tidak tertimpa. */
+  function punyaDataRonce(d) {
+    if (!d || typeof d !== 'object') return false;
+    var tasksLen = Array.isArray(d.tasks) ? d.tasks.length : 0;
+    var depSaldo = (d.deposit && Number(d.deposit.saldo)) || 0;
+    var depHist = (d.deposit && Array.isArray(d.deposit.riwayat)) ? d.deposit.riwayat.length : 0;
+    return tasksLen > 0 || depSaldo > 0 || depHist > 0;
+  }
+
+  function amanUntukKirim(lokal, remote) {
+    if (!lokal || typeof lokal !== 'object') return false;
+    if (!remote || typeof remote !== 'object') return true;
+    var rTasks = Array.isArray(remote.tasks) ? remote.tasks.length : 0;
+    var lTasks = Array.isArray(lokal.tasks) ? lokal.tasks.length : 0;
+    // Jangan pernah menimpa server yang punya tasks dengan dokumen lokal kosong
+    // (kecuali memang tercatat di tombstone hapus.tasks).
+    if (rTasks > 0 && lTasks === 0) {
+      var hapusIds = {};
+      ((lokal.hapus && Array.isArray(lokal.hapus.tasks)) ? lokal.hapus.tasks : []).forEach(function (x) {
+        hapusIds[String(x && x.id ? x.id : x)] = true;
+      });
+      var semuaTerhapus = remote.tasks.every(function (t) { return t && hapusIds[String(t.id)]; });
+      if (!semuaTerhapus) return false;
+    }
+    var rDep = (remote.deposit && Number(remote.deposit.saldo)) || 0;
+    var lDep = (lokal.deposit && Number(lokal.deposit.saldo)) || 0;
+    var rDepH = (remote.deposit && Array.isArray(remote.deposit.riwayat)) ? remote.deposit.riwayat.length : 0;
+    var lDepH = (lokal.deposit && Array.isArray(lokal.deposit.riwayat)) ? lokal.deposit.riwayat.length : 0;
+    if ((rDep > 0 || rDepH > 0) && lDep === 0 && lDepH === 0) return false;
+    return true;
+  }
+
+  /* Kirim data lokal ke server. Tarik+gabung paksa dulu supaya kiriman dari
+     perangkat lain tidak tertimpa, dan blokir jika tarikan gagal. */
   function kirim() {
     if (!siap() || sedangKirim) return;
     var tunggu = GAP - (Date.now() - terakhirKirim);
@@ -67,8 +107,19 @@
     }
     sedangKirim = true;
     terakhirKirim = Date.now();
-    tarik().then(function () {
-      return w.Supa.vaultPut(KEY, R()._doc());
+    tarik(false).then(function (hasil) {
+      if (!hasil || hasil.ok === false) {
+        sedangKirim = false;
+        return;
+      }
+      var lokal = R()._doc();
+      lokal._vClean2026 = true;
+      if (!amanUntukKirim(lokal, hasil.remote)) {
+        console.warn('[RonceSync] Batal kirim: mencegah penimpaan data server dengan data lokal kosong.');
+        sedangKirim = false;
+        return;
+      }
+      return w.Supa.vaultPut(KEY, lokal);
     }).then(function () {
       sedangKirim = false;
     }).catch(function () { sedangKirim = false; });
@@ -76,10 +127,19 @@
 
   function mulai() {
     if (!siap()) return;
-    /* Tarik dulu, baru kirim: perangkat yang sudah punya data otomatis jadi
-       penyemai server (owner cukup membuka aplikasi sekali), dan perangkat
-       baru (HP mitra) langsung menerima datanya. */
-    tarik().then(function () { kirim(); });
+    /* Tarik dulu. Hanya kirim saat awal bila server kosong atau data lokal
+       punya isi lebih baru/lengkap — browser baru yang kosong tidak lagi
+       menimpa server. */
+    tarik(false).then(function (hasil) {
+      if (!hasil || hasil.ok === false) return;
+      var lokal = R()._doc();
+      if (!hasil.remote && punyaDataRonce(lokal)) {
+        kirim();
+      } else if (hasil.remote && amanUntukKirim(lokal, hasil.remote) &&
+                 String(lokal.updatedAt || '') > String(hasil.remote.updatedAt || '')) {
+        kirim();
+      }
+    });
     if (timer) w.clearInterval(timer);
     timer = w.setInterval(function () { if (!w.document.hidden) tarik(true); }, PULL_MS);
     w.document.addEventListener('visibilitychange', function () {

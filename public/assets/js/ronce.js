@@ -43,6 +43,7 @@
     /* Sinkronisasi antar perangkat: stempel waktu dokumen + tombstone
        supaya item yang dihapus tidak "hidup lagi" saat digabung. */
     updatedAt: '',
+    _vClean2026: true,
     hapus: { users: [], tasks: [], services: [] }
   };
 
@@ -107,23 +108,15 @@
     try {
       var d = JSON.parse(w.localStorage.getItem(KUNCI) || 'null');
       if (d && typeof d === 'object') {
-        // Reset riwayat & dummy untuk uji coba baru
+        // Jaga agar flag lama _vClean2026 selalu true supaya klien cache lama
+        // tidak pernah menghapus data tasks/jobs/riwayat lagi.
         if (!d._vClean2026) {
-          d.tasks = [];
-          d.jobs = [];
-          d.transactions = [];
-          d.paymentRequests = [];
-          d.bonRequests = [];
-          d.jobRequests = [];
-          d.log = [];
-          d.bon = { total: 0, remaining: 0, history: [] };
-          d.centralBalance = 0;
-          d.hapus = { users: [], tasks: [], services: [] };
           d._vClean2026 = true;
           try { w.localStorage.setItem(KUNCI, JSON.stringify(d)); } catch (e) {}
         }
         for (var k in data) if (d[k] !== undefined) data[k] = d[k];
       }
+      data._vClean2026 = true;
     } catch (e) {}
     if (!Array.isArray(data.services) || !data.services.length) {
       data.services = GARAPAN_AWAL.map(function (g) { return JSON.parse(JSON.stringify(g)); });
@@ -155,6 +148,7 @@
   }
 
   function simpan() {
+    data._vClean2026 = true;
     data.updatedAt = new Date().toISOString();
     try { w.localStorage.setItem(KUNCI, JSON.stringify(data)); } catch (e) {}
     /* Dorong ke server supaya perangkat lain (HP mitra) ikut dapat. */
@@ -2657,14 +2651,70 @@
       if (data[k].length !== sebelum) berubah = true;
     });
 
-    /* 4. Saldo terpusat: pakai dokumen yang lebih baru. */
-    if (String(jauh.updatedAt || '') > String(data.updatedAt || '')) {
+    /* 4. Gabung deposit & bon agar sinkron penuh antar Telegram & browser. */
+    var jauhNewer = String(jauh.updatedAt || '') > String(data.updatedAt || '');
+    if (jauh.deposit && typeof jauh.deposit === 'object') {
+      if (!data.deposit || typeof data.deposit !== 'object') data.deposit = { saldo: 0, riwayat: [] };
+      var depLokalR = Array.isArray(data.deposit.riwayat) ? data.deposit.riwayat : [];
+      var depJauhR = Array.isArray(jauh.deposit.riwayat) ? jauh.deposit.riwayat : [];
+      var depMap = {}, depKeys = [];
+      depLokalR.concat(depJauhR).forEach(function (it) {
+        if (!it || typeof it !== 'object') return;
+        var did = String(it.id || ((it.waktu || '') + '|' + (it.tipe || '') + '|' + (it.nominal || 0)));
+        if (!depMap[did]) { depMap[did] = it; depKeys.push(did); }
+      });
+      var mergedDepR = depKeys.map(function (id) { return depMap[id]; }).sort(function (a, b) {
+        return String(b.waktu || '').localeCompare(String(a.waktu || ''));
+      });
+      if (mergedDepR.length !== depLokalR.length) {
+        data.deposit.riwayat = mergedDepR;
+        berubah = true;
+      }
+      var lokalSaldo = num(data.deposit.saldo);
+      var jauhSaldo = num(jauh.deposit.saldo);
+      if (jauhNewer && (jauhSaldo !== lokalSaldo)) {
+        if (jauhSaldo > 0 || depJauhR.length >= depLokalR.length) {
+          data.deposit.saldo = jauhSaldo;
+          berubah = true;
+        }
+      } else if (lokalSaldo === 0 && depLokalR.length === 0 && jauhSaldo > 0) {
+        data.deposit.saldo = jauhSaldo;
+        berubah = true;
+      }
+    }
+
+    if (jauh.bon && typeof jauh.bon === 'object') {
+      if (!data.bon || typeof data.bon !== 'object') data.bon = { total: 0, remaining: 0, history: [] };
+      var bonLokalH = Array.isArray(data.bon.history) ? data.bon.history : [];
+      var bonJauhH = Array.isArray(jauh.bon.history) ? jauh.bon.history : [];
+      var bonMap = {}, bonKeys = [];
+      bonLokalH.concat(bonJauhH).forEach(function (it) {
+        if (!it || typeof it !== 'object') return;
+        var bid = String(it.id || ((it.date || it.waktu || '') + '|' + (it.amount || 0)));
+        if (!bonMap[bid]) { bonMap[bid] = it; bonKeys.push(bid); }
+      });
+      if (bonKeys.length !== bonLokalH.length) {
+        data.bon.history = bonKeys.map(function (id) { return bonMap[id]; });
+        berubah = true;
+      }
+      if (jauhNewer && (num(jauh.bon.total) !== num(data.bon.total) || num(jauh.bon.remaining) !== num(data.bon.remaining))) {
+        data.bon.total = num(jauh.bon.total);
+        data.bon.remaining = num(jauh.bon.remaining);
+        berubah = true;
+      }
+    }
+
+    /* 5. Saldo terpusat: pakai dokumen yang lebih baru. */
+    if (jauhNewer) {
       data.centralBalance = num(jauh.centralBalance);
       data.updatedAt = jauh.updatedAt;
       berubah = true;
     }
 
-    /* 5. Batasi tombstone & log. */
+    /* 6. Selalu kunci flag _vClean2026 agar klien lama tidak mereset data. */
+    data._vClean2026 = true;
+
+    /* 7. Batasi tombstone & log. */
     KH.forEach(function (k) { if (data.hapus[k].length > 300) data.hapus[k] = data.hapus[k].slice(-300); });
     if (data.log.length > 300) data.log.length = 300;
 
@@ -3149,7 +3199,10 @@
 
   w.Ronce = {
     init: init,
-    onShow: function () { if (sesi) { showApp(); } else { showLogin(); } },
+    onShow: function () {
+      if (sesi) { showApp(); } else { showLogin(); }
+      try { if (w.RonceSync && w.RonceSync.tarik) w.RonceSync.tarik(true); } catch (e) {}
+    },
     mainTab: function () { return mainTabAktif; },
     setMainTab: function (k) { mainTabAktif = k; renderMainTab(); },
     _data: function () { return data; },
