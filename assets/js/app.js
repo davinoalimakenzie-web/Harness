@@ -113,6 +113,7 @@
       if (v === 'more') {
         refreshMore();
         if (App.renderAutoBackup) App.renderAutoBackup();
+        if (w.AppLock && typeof w.AppLock.renderSettings === 'function') w.AppLock.renderSettings();
       }
       if (v === 'fbpp' && w.FbPosterUI && w.FbPosterUI.onShow) w.FbPosterUI.onShow();
       if (v === 'ronce') {
