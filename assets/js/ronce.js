@@ -605,6 +605,21 @@
   function pilihUser(id) {
     pilihPin = cariMitra(id);
     if (!pilihPin) return;
+    if (pilihPin.role === 'owner' && w.AppLock && typeof w.AppLock.isEnabled === 'function' && w.AppLock.isEnabled() && typeof w.AppLock.verifyOwner === 'function') {
+      var targetOwner = pilihPin;
+      w.AppLock.verifyOwner({
+        title: 'Login Owner Ronce',
+        subtitle: 'Masukkan PIN login atau sentuh sidik jari'
+      }).then(function (res) {
+        if (!res || !res.ok) return;
+        sesi = targetOwner;
+        try { w.localStorage.setItem(KUNCI_SESI, sesi.id); } catch (e) {}
+        pinTempu = ''; pesanPin = '';
+        layar = 'app';
+        showApp();
+      });
+      return;
+    }
     pinTempu = ''; pesanPin = '';
     layar = 'pin';
     renderPin();

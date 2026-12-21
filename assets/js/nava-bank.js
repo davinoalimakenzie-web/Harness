@@ -339,6 +339,13 @@
     return pin || '1234';
   }
 
+  function isBankOwnerAuthorized(rec, pinGiven) {
+    if (w.AppLock && typeof w.AppLock.isEnabled === 'function' && w.AppLock.isEnabled()) {
+      return !!(rec && rec.owner_ticket && typeof w.AppLock.verifyOwnerTicket === 'function' && w.AppLock.verifyOwnerTicket(rec.owner_ticket));
+    }
+    return !!(pinGiven && pinGiven === getBankOwnerPin());
+  }
+
   function add(rec) {
     var d = load();
     rec = rec || {};
@@ -435,8 +442,8 @@
         if (!desc.trim()) {
           throw new Error('Alasan / keterangan wajib diisi');
         }
-        if (!pinGiven || pinGiven !== getBankOwnerPin()) {
-          throw new Error('PIN Owner salah! Akses ditolak.');
+        if (!isBankOwnerAuthorized(rec, pinGiven)) {
+          throw new Error('Verifikasi PIN Owner / sidik jari gagal! Akses ditolak.');
         }
         var eInSDH = {
           id: rec.id || uid(),
@@ -466,8 +473,8 @@
       if (!desc.trim()) {
         throw new Error('Alasan / keterangan wajib diisi');
       }
-      if (!pinGiven || pinGiven !== getBankOwnerPin()) {
-        throw new Error('PIN Owner salah! Akses ditolak.');
+      if (!isBankOwnerAuthorized(rec, pinGiven)) {
+        throw new Error('Verifikasi PIN Owner / sidik jari gagal! Akses ditolak.');
       }
       if (mo > bd.sdh.available) {
         throw new Error('Kas Sedekah tidak cukup. Tersisa ' + fmtIDR(bd.sdh.available));

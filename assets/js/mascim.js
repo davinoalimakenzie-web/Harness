@@ -3659,6 +3659,7 @@
       return '<button type="button" class="mc-reason-chip" data-revchip="' + esc(c) + '">' + esc(c) + '</button>';
     }).join('');
 
+    var useUnifiedRev = !!(w.AppLock && typeof w.AppLock.isEnabled === 'function' && w.AppLock.isEnabled() && typeof w.AppLock.verifyOwner === 'function');
     sheetOrWarn('Kembalikan ke Done (Revisi Nota)',
       '<div class="mc-pin-dialog">' +
         '<p class="mc-hint">Status nota akan dikembalikan dari <b>Done Diambil</b> ke <b>Done</b> agar nota bisa direvisi. Pencatatan pelunasan akhir (Cashflow Alima &amp; Dana Bank) akan dibatalkan otomatis sampai nota diselesaikan ulang.</p>' +
@@ -3670,10 +3671,12 @@
           '<span class="mc-lbl">Alasan Revisi Nota *</span>' +
           '<textarea class="mc-inp" id="dRevReason" rows="2" placeholder="Tulis alasan revisi nota (wajib diisi)..."></textarea>' +
         '</label>' +
-        '<label class="mc-field">' +
-          '<span class="mc-lbl">PIN Owner (4 Digit) *</span>' +
-          '<input class="mc-inp mc-pin-inp" id="dRevPin" type="password" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="\u2022\u2022\u2022\u2022">' +
-        '</label>' +
+        (useUnifiedRev
+          ? '<p class="mc-hint" style="margin:2px 0 0;color:#34d399;font-size:12px;">🔒 Dilindungi PIN login &amp; sidik jari (Finger on Display).</p>'
+          : '<label class="mc-field">' +
+              '<span class="mc-lbl">PIN Owner (4 Digit) *</span>' +
+              '<input class="mc-inp mc-pin-inp" id="dRevPin" type="password" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="\u2022\u2022\u2022\u2022">' +
+            '</label>') +
         '<p class="mc-warn" id="dRevErr" style="display:none;margin:0;"></p>' +
       '</div>',
       function (body) {
@@ -3722,34 +3725,52 @@
         var b = document.createElement('button');
         b.className = 'mc-primary';
         b.style.marginTop = '8px';
-        b.textContent = 'Kembalikan ke Done & Revisi';
-        b.addEventListener('click', function () {
-          if (b.disabled) return;
-          var reason = reasonInp ? reasonInp.value.trim() : '';
-          var pin = pinInp ? String(pinInp.value || '').trim() : '';
-          if (!reason) {
-            showErr('Alasan revisi nota wajib diisi.');
-            if (reasonInp) reasonInp.focus();
-            return;
-          }
-          if (!/^\d{4}$/.test(pin) || pin !== '1234') {
-            showErr('PIN Owner salah. Masukkan 4 digit PIN Owner yang benar.');
-            if (pinInp) { pinInp.value = ''; pinInp.focus(); }
-            return;
-          }
+        b.textContent = useUnifiedRev ? 'Verifikasi & Kembalikan ke Done' : 'Kembalikan ke Done & Revisi';
+
+        function runRev(reason, authPayload) {
           clearErr();
           b.disabled = true;
           b.textContent = 'Memproses...';
-          applyStatus(o.id, 'Done', { reason: reason, owner_pin: pin })
+          var meta = { reason: reason };
+          if (authPayload.owner_ticket) meta.owner_ticket = authPayload.owner_ticket;
+          if (authPayload.owner_pin) meta.owner_pin = authPayload.owner_pin;
+          applyStatus(o.id, 'Done', meta)
             .then(function () {
               tutupSheet();
               toast('Dikembalikan ke Done — silakan revisi nota');
             })
             .catch(function (er) {
               b.disabled = false;
-              b.textContent = 'Kembalikan ke Done & Revisi';
+              b.textContent = useUnifiedRev ? 'Verifikasi & Kembalikan ke Done' : 'Kembalikan ke Done & Revisi';
               showErr((er && er.message) || 'Gagal mengembalikan status nota.');
             });
+        }
+
+        b.addEventListener('click', function () {
+          if (b.disabled) return;
+          var reason = reasonInp ? reasonInp.value.trim() : '';
+          if (!reason) {
+            showErr('Alasan revisi nota wajib diisi.');
+            if (reasonInp) reasonInp.focus();
+            return;
+          }
+          if (useUnifiedRev) {
+            w.AppLock.verifyOwner({
+              title: 'Revisi Nota Servis HP',
+              subtitle: 'Masukkan PIN login atau sentuh sidik jari'
+            }).then(function (res) {
+              if (!res || !res.ok) return;
+              runRev(reason, { owner_ticket: res.ticket });
+            });
+            return;
+          }
+          var pin = pinInp ? String(pinInp.value || '').trim() : '';
+          if (!/^\d{4}$/.test(pin) || pin !== '1234') {
+            showErr('PIN Owner salah. Masukkan 4 digit PIN Owner yang benar.');
+            if (pinInp) { pinInp.value = ''; pinInp.focus(); }
+            return;
+          }
+          runRev(reason, { owner_pin: pin });
         });
         body.appendChild(b);
       });
@@ -3967,23 +3988,38 @@
         menu.style.display = '';
       });
     }
-    // Validasi PIN Owner (sementara: 1234) untuk aksi kritis (hapus garapan & aktifkan garapan)
-    var OWNER_PIN = '1234';
+    function getLegacyOwnerPin() {
+      var pin = '1234';
+      try {
+        var rawR = w.localStorage ? w.localStorage.getItem('nava_ronce_data_v2') : null;
+        if (rawR) {
+          var pR = JSON.parse(rawR);
+          if (pR && Array.isArray(pR.users)) {
+            var own = pR.users.filter(function (u) { return u && u.role === 'owner'; })[0];
+            if (own && own.pin) pin = String(own.pin).trim();
+          }
+        }
+      } catch (eP) {}
+      return pin || '1234';
+    }
 
     function konfirmasiPinOwner(opts, onValid) {
       opts = opts || {};
       var judul = opts.judul || 'Validasi PIN Owner';
-      var pesan = opts.pesan || 'Masukkan 4 angka PIN Owner untuk melanjutkan:';
+      var pesan = opts.pesan || 'Konfirmasi keamanan Owner untuk melanjutkan:';
       var btnTeks = opts.btnTeks || 'Konfirmasi';
       var isDanger = !!opts.isDanger;
+      var useUnified = !!(w.AppLock && typeof w.AppLock.isEnabled === 'function' && w.AppLock.isEnabled() && typeof w.AppLock.verifyOwner === 'function');
 
       var html = '<div class="mc-pin-dialog">' +
         '<p class="mc-hint" style="margin:0 0 10px;line-height:1.5;">' + pesan + '</p>' +
-        '<label class="mc-field">' +
-          '<span class="mc-lbl">PIN Owner (4 Angka) *</span>' +
-          '<input class="mc-inp mc-pin-inp" type="password" id="dInputOwnerPin" maxlength="4" pattern="[0-9]*" inputmode="numeric" placeholder="••••" autocomplete="off">' +
-        '</label>' +
-        '<p class="mc-warn sm" id="dOwnerPinErr" style="display:none;margin-top:6px;font-weight:600;"></p>' +
+        (useUnified
+          ? '<p class="mc-hint" style="margin:0;color:#34d399;font-size:12px;">🔒 Verifikasi menggunakan PIN login &amp; sidik jari (Finger on Display).</p>'
+          : '<label class="mc-field">' +
+              '<span class="mc-lbl">PIN Owner (4 Angka) *</span>' +
+              '<input class="mc-inp mc-pin-inp" type="password" id="dInputOwnerPin" maxlength="4" pattern="[0-9]*" inputmode="numeric" placeholder="••••" autocomplete="off">' +
+            '</label>' +
+            '<p class="mc-warn sm" id="dOwnerPinErr" style="display:none;margin-top:6px;font-weight:600;"></p>') +
         '<div class="mc-row2" style="margin-top:14px;gap:8px;">' +
           '<button type="button" class="mc-ghost-btn" id="dBtnPinBatal">Batal</button>' +
           '<button type="button" class="mc-primary' + (isDanger ? ' danger' : '') + '" id="dBtnPinSubmit">' + esc(btnTeks) + '</button>' +
@@ -4010,8 +4046,20 @@
         }
         if (btnSubmit) {
           btnSubmit.addEventListener('click', function () {
+            if (useUnified) {
+              w.AppLock.verifyOwner({
+                title: judul.replace(/^[^\w]+/, '').trim() || 'Verifikasi Owner',
+                subtitle: 'Masukkan PIN login atau sentuh sidik jari'
+              }).then(function (res) {
+                if (!res || !res.ok) return;
+                tutupSheet();
+                if (window.TG && TG.haptic) TG.haptic('success');
+                onValid(res.ticket);
+              });
+              return;
+            }
             var val = (pinInp ? pinInp.value : '').trim();
-            if (val !== OWNER_PIN) {
+            if (val !== getLegacyOwnerPin()) {
               if (errEl) {
                 errEl.textContent = 'PIN Owner salah! Masukkan 4 angka PIN yang benar.';
                 errEl.style.display = 'block';
@@ -4025,7 +4073,7 @@
             }
             tutupSheet();
             if (window.TG && TG.haptic) TG.haptic('success');
-            onValid();
+            onValid('');
           });
         }
       });
@@ -4043,11 +4091,10 @@
       var info = (o.customerName ? o.customerName : '') + (o.device ? ' — ' + o.device : '');
 
       konfirmasiPinOwner({
-        judul: '⚠️ Hapus Garapan — PIN Owner',
+        judul: '⚠️ Hapus Garapan — Owner',
         pesan: 'Pindahkan garapan <b>' + esc(ref) + '</b>' + (info ? ' (' + esc(info) + ')' : '') +
           ' ke pool sementara <b>Nota Terhapus</b>?<br><br>' +
-          'Nota ini akan dikeluarkan dari daftar nota aktif dan dapat dipulihkan sewaktu-waktu.<br><br>' +
-          'Masukkan 4 angka PIN Owner (1234) untuk konfirmasi:',
+          'Nota ini akan dikeluarkan dari daftar nota aktif dan dapat dipulihkan sewaktu-waktu.',
         btnTeks: 'Ya, Hapus Garapan',
         isDanger: true
       }, function () {
@@ -4076,11 +4123,10 @@
       var info = (o.customerName ? o.customerName : '') + (o.device ? ' — ' + o.device : '');
 
       konfirmasiPinOwner({
-        judul: '🔄 Aktifkan Garapan — PIN Owner',
+        judul: '🔄 Aktifkan Garapan — Owner',
         pesan: 'Aktifkan kembali garapan <b>' + esc(ref) + '</b>' + (info ? ' (' + esc(info) + ')' : '') +
           ' ke daftar <b>Nota Aktif Mas Cim</b>?<br><br>' +
-          'Setoran otomatis Cashflow Alima dan Kas Wajib 10% juga akan dipulihkan seperti semula.<br><br>' +
-          'Masukkan 4 angka PIN Owner (1234) untuk konfirmasi:',
+          'Setoran otomatis Cashflow Alima dan Kas Wajib 10% juga akan dipulihkan seperti semula.',
         btnTeks: 'Ya, Aktifkan Garapan',
         isDanger: false
       }, function () {
@@ -5898,6 +5944,7 @@
       return '<button type="button" class="mc-reason-chip" data-cfdelchip="' + esc(c) + '">' + esc(c) + '</button>';
     }).join('');
 
+    var useUnifiedDel = !!(w.AppLock && typeof w.AppLock.isEnabled === 'function' && w.AppLock.isEnabled() && typeof w.AppLock.verifyOwner === 'function');
     var html =
       '<div class="mc-pin-dialog">' +
         '<div class="mc-cf-del-summary">' +
@@ -5913,10 +5960,12 @@
           '<span class="mc-lbl">Alasan / Keterangan Hapus *</span>' +
           '<textarea class="mc-inp" id="cfDelReason" rows="2" placeholder="Tulis alasan atau keterangan hapus (wajib diisi)..."></textarea>' +
         '</label>' +
-        '<label class="mc-field">' +
-          '<span class="mc-lbl">PIN Owner (4 Digit) *</span>' +
-          '<input class="mc-inp mc-pin-inp" id="cfDelPin" type="password" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="••••">' +
-        '</label>' +
+        (useUnifiedDel
+          ? '<p class="mc-hint" style="margin:2px 0 0;color:#34d399;font-size:12px;">🔒 Dilindungi PIN login &amp; sidik jari (Finger on Display).</p>'
+          : '<label class="mc-field">' +
+              '<span class="mc-lbl">PIN Owner (4 Digit) *</span>' +
+              '<input class="mc-inp mc-pin-inp" id="cfDelPin" type="password" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="••••">' +
+            '</label>') +
         '<p class="mc-warn" id="cfDelErr" style="display:none;margin:0;"></p>' +
       '</div>';
 
@@ -5967,30 +6016,16 @@
       var delBtn = document.createElement('button');
       delBtn.className = 'mc-primary danger';
       delBtn.style.marginTop = '8px';
-      delBtn.textContent = 'Hapus Permanen & Cabut Transaksi';
-      delBtn.addEventListener('click', function () {
-        if (delBtn.disabled) return;
-        var reason = reasonInp ? reasonInp.value.trim() : '';
-        var pin = pinInp ? String(pinInp.value || '').trim() : '';
+      delBtn.textContent = useUnifiedDel ? 'Verifikasi & Hapus Permanen' : 'Hapus Permanen & Cabut Transaksi';
 
-        if (!reason) {
-          showErr('Alasan / keterangan hapus wajib diisi.');
-          if (reasonInp) reasonInp.focus();
-          return;
-        }
-        if (!/^\d{4}$/.test(pin) || pin !== '1234') {
-          showErr('PIN Owner salah. Masukkan 4 digit PIN Owner yang benar.');
-          if (pinInp) { pinInp.value = ''; pinInp.focus(); }
-          return;
-        }
-
+      function runDel(reason, authPayload) {
         clearErr();
         delBtn.disabled = true;
         delBtn.textContent = 'Menghapus & mencabut...';
-        api('DELETE', '/api/mascim/cashflow/' + encodeURIComponent(entry.id), {
-          reason: reason,
-          owner_pin: pin
-        }).then(function () {
+        var payload = { reason: reason };
+        if (authPayload.owner_ticket) payload.owner_ticket = authPayload.owner_ticket;
+        if (authPayload.owner_pin) payload.owner_pin = authPayload.owner_pin;
+        api('DELETE', '/api/mascim/cashflow/' + encodeURIComponent(entry.id), payload).then(function () {
           tutupSheet();
           if (w.TG && w.TG.haptic) w.TG.haptic('success');
           toast('Transaksi dihapus & mutasi Cashflow Alima / Dana Bank dicabut');
@@ -5998,9 +6033,37 @@
           else { loadMoney(); reload(); }
         }).catch(function (er) {
           delBtn.disabled = false;
-          delBtn.textContent = 'Hapus Permanen & Cabut Transaksi';
+          delBtn.textContent = useUnifiedDel ? 'Verifikasi & Hapus Permanen' : 'Hapus Permanen & Cabut Transaksi';
           showErr((er && er.message) || 'Gagal menghapus transaksi cashflow.');
         });
+      }
+
+      delBtn.addEventListener('click', function () {
+        if (delBtn.disabled) return;
+        var reason = reasonInp ? reasonInp.value.trim() : '';
+
+        if (!reason) {
+          showErr('Alasan / keterangan hapus wajib diisi.');
+          if (reasonInp) reasonInp.focus();
+          return;
+        }
+        if (useUnifiedDel) {
+          w.AppLock.verifyOwner({
+            title: 'Hapus Transaksi Cashflow',
+            subtitle: 'Masukkan PIN login atau sentuh sidik jari'
+          }).then(function (res) {
+            if (!res || !res.ok) return;
+            runDel(reason, { owner_ticket: res.ticket });
+          });
+          return;
+        }
+        var pin = pinInp ? String(pinInp.value || '').trim() : '';
+        if (!/^\d{4}$/.test(pin) || pin !== '1234') {
+          showErr('PIN Owner salah. Masukkan 4 digit PIN Owner yang benar.');
+          if (pinInp) { pinInp.value = ''; pinInp.focus(); }
+          return;
+        }
+        runDel(reason, { owner_pin: pin });
       });
       body.appendChild(delBtn);
     });
@@ -6098,9 +6161,10 @@
         return '<button type="button" class="mc-reason-chip" data-exchip="' + esc(c) + '">' + esc(c) + '</button>';
       }).join('');
 
+      var useUnifiedEx = !!(w.AppLock && typeof w.AppLock.isEnabled === 'function' && w.AppLock.isEnabled() && typeof w.AppLock.verifyOwner === 'function');
       sheetOrWarn('Out/Modal/Tool 🔒',
         '<div class="mc-pin-dialog">' +
-          '<p class="mc-warn" style="margin:0;">Transaksi <b>Out/Modal/Tool</b> dilindungi keamanan <b>PIN Owner</b> dan wajib disertai alasan / keterangan.</p>' +
+          '<p class="mc-warn" style="margin:0;">Transaksi <b>Out/Modal/Tool</b> dilindungi keamanan <b>Kunci Owner</b> dan wajib disertai alasan / keterangan.</p>' +
           '<div>' +
             '<span class="mc-lbl">Pilih cepat alasan / keterangan (wajib):</span>' +
             '<div class="mc-reason-chips" id="exReasonChips">' + chipsHtml + '</div>' +
@@ -6115,8 +6179,10 @@
           '</label>' +
           '<label class="mc-field"><span class="mc-lbl">Tanggal</span>' +
           '<input class="mc-inp" id="exDate" type="date" value="' + hariIni() + '"></label>' +
-          '<label class="mc-field"><span class="mc-lbl">🔑 PIN Owner (4 Digit) *</span>' +
-          '<input class="mc-inp mc-pin-inp" id="exPin" type="password" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="••••"></label>' +
+          (useUnifiedEx
+            ? '<p class="mc-hint" style="margin:2px 0 0;color:#34d399;font-size:12px;">🔒 Dilindungi PIN login &amp; sidik jari (Finger on Display).</p>'
+            : '<label class="mc-field"><span class="mc-lbl">🔑 PIN Owner (4 Digit) *</span>' +
+              '<input class="mc-inp mc-pin-inp" id="exPin" type="password" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="••••"></label>') +
           '<p class="mc-warn" id="exErr" style="display:none;margin:0;"></p>' +
         '</div>',
         function (body) {
@@ -6172,42 +6238,24 @@
           var b = document.createElement('button');
           b.className = 'mc-primary';
           b.style.marginTop = '12px';
-          b.textContent = 'Verifikasi PIN & Simpan';
-          b.addEventListener('click', function () {
-            if (b.disabled) return;
-            var desc = (descInp && descInp.value ? descInp.value : '').trim();
-            var amt = smartVal(amtInp ? amtInp.value : '');
-            var pin = pinInp ? String(pinInp.value || '').trim() : '';
+          b.textContent = useUnifiedEx ? 'Verifikasi & Simpan' : 'Verifikasi PIN & Simpan';
 
-            if (!desc) {
-              showExErr('Alasan / keterangan wajib diisi.');
-              if (descInp) descInp.focus();
-              return;
-            }
-            if (amt <= 0) {
-              showExErr('Nominal harus lebih dari 0.');
-              if (amtInp) amtInp.focus();
-              return;
-            }
-            if (!/^\d{4}$/.test(pin) || pin !== expectedPin) {
-              showExErr('PIN Owner salah. Masukkan 4 digit PIN Owner yang benar.');
-              if (pinInp) { pinInp.value = ''; pinInp.focus(); }
-              return;
-            }
-
+          function runEx(desc, amt, authPayload) {
             clearExErr();
             var date = (dateInp && dateInp.value) || hariIni();
             b.disabled = true;
             b.textContent = 'Menyimpan...';
-            api('POST', '/api/mascim/cashflow', {
+            var payload = {
               entry_type: 'Out/Modal/Tool',
               description: desc,
               reason: desc,
-              owner_pin: pin,
               money_in: 0,
               money_out: amt,
               entry_date: date + 'T00:00:00.000Z'
-            }).then(function () {
+            };
+            if (authPayload.owner_ticket) payload.owner_ticket = authPayload.owner_ticket;
+            if (authPayload.owner_pin) payload.owner_pin = authPayload.owner_pin;
+            api('POST', '/api/mascim/cashflow', payload).then(function () {
               tutupSheet();
               if (w.TG && w.TG.haptic) w.TG.haptic('success');
               toast('Transaksi Out/Modal/Tool tercatat');
@@ -6222,9 +6270,43 @@
               else { M.view = 'home'; reload(); }
             }).catch(function (e) {
               b.disabled = false;
-              b.textContent = 'Verifikasi PIN & Simpan';
+              b.textContent = useUnifiedEx ? 'Verifikasi & Simpan' : 'Verifikasi PIN & Simpan';
               showExErr((e && e.message) || 'Gagal menyimpan Out/Modal/Tool.');
             });
+          }
+
+          b.addEventListener('click', function () {
+            if (b.disabled) return;
+            var desc = (descInp && descInp.value ? descInp.value : '').trim();
+            var amt = smartVal(amtInp ? amtInp.value : '');
+
+            if (!desc) {
+              showExErr('Alasan / keterangan wajib diisi.');
+              if (descInp) descInp.focus();
+              return;
+            }
+            if (amt <= 0) {
+              showExErr('Nominal harus lebih dari 0.');
+              if (amtInp) amtInp.focus();
+              return;
+            }
+            if (useUnifiedEx) {
+              w.AppLock.verifyOwner({
+                title: 'Out / Modal / Tool',
+                subtitle: 'Masukkan PIN login atau sentuh sidik jari'
+              }).then(function (res) {
+                if (!res || !res.ok) return;
+                runEx(desc, amt, { owner_ticket: res.ticket });
+              });
+              return;
+            }
+            var pin = pinInp ? String(pinInp.value || '').trim() : '';
+            if (!/^\d{4}$/.test(pin) || pin !== expectedPin) {
+              showExErr('PIN Owner salah. Masukkan 4 digit PIN Owner yang benar.');
+              if (pinInp) { pinInp.value = ''; pinInp.focus(); }
+              return;
+            }
+            runEx(desc, amt, { owner_pin: pin });
           });
           body.appendChild(b);
         });
