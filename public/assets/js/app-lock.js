@@ -51,8 +51,37 @@
     lastActiveAt: Date.now(),
     hiddenAt: 0,
     idleTimer: null,
-    tgBioInited: false
+    tgBioInited: false,
+    verifyTitle: '',
+    verifySub: ''
   };
+
+  var _tickets = Object.create(null);
+
+  function issueOwnerTicket() {
+    var arr = new Uint8Array(16);
+    if (w.crypto && typeof w.crypto.getRandomValues === 'function') {
+      w.crypto.getRandomValues(arr);
+    } else {
+      for (var i = 0; i < arr.length; i++) arr[i] = Math.floor(Math.random() * 256);
+    }
+    var tok = 'tk_' + bytesToHex(arr);
+    var now = Date.now();
+    // Bersihkan tiket kadaluwarsa
+    for (var k in _tickets) {
+      if (_tickets[k] <= now) delete _tickets[k];
+    }
+    _tickets[tok] = now + 60000;
+    return tok;
+  }
+
+  function verifyOwnerTicket(token) {
+    if (!token || typeof token !== 'string') return false;
+    var exp = _tickets[token];
+    if (!exp) return false;
+    delete _tickets[token]; // single-use
+    return exp >= Date.now();
+  }
 
   var overlayEl = null;
   var dom = {};
@@ -646,10 +675,11 @@
           setStatus('Terverifikasi', 'emerald');
           if (state.overlayMode === 'verify-action') {
             var fn = state.pendingAction;
+            var tk = issueOwnerTicket();
             state.pendingAction = null;
             w.setTimeout(function () {
-              closeModalFlow();
-              if (typeof fn === 'function') fn();
+              closeModalFlow(true);
+              if (typeof fn === 'function') fn({ ok: true, method: 'bio', ticket: tk });
             }, 340);
           } else {
             w.setTimeout(unlockSuccess, 360);
@@ -745,9 +775,9 @@
         : 'Masukkan PIN untuk membuka aplikasi';
       setStatus(isInCooldown() ? cooldownMessage() : ('Sisa ' + state.attemptsLeft + ' percobaan'), isInCooldown() ? 'danger' : '');
     } else if (m === 'verify-action') {
-      dom.title.textContent = 'Verifikasi Pemilik';
-      dom.sub.textContent = 'Masukkan PIN saat ini atau sidik jari';
-      setStatus('Konfirmasi keamanan', '');
+      dom.title.textContent = state.verifyTitle || 'Verifikasi Pemilik';
+      dom.sub.textContent = state.verifySub || 'Masukkan PIN saat ini atau sidik jari';
+      setStatus(isInCooldown() ? cooldownMessage() : 'Konfirmasi keamanan owner', isInCooldown() ? 'danger' : '');
     } else if (m === 'setup-len') {
       dom.title.textContent = 'Pilih Panjang PIN';
       dom.sub.textContent = 'PIN bisa diubah kapan saja di menu Lainnya';
@@ -897,10 +927,11 @@
         setStatus('Akses dibuka', 'emerald');
         if (m === 'verify-action') {
           var fn = state.pendingAction;
+          var tkPin = issueOwnerTicket();
           state.pendingAction = null;
           w.setTimeout(function () {
-            closeModalFlow();
-            if (typeof fn === 'function') fn();
+            closeModalFlow(true);
+            if (typeof fn === 'function') fn({ ok: true, method: 'pin', ticket: tkPin });
           }, 260);
         } else {
           w.setTimeout(unlockSuccess, 260);
@@ -954,30 +985,62 @@
     }
   }
 
-  function closeModalFlow() {
+  function closeModalFlow(skipCancelCallback) {
+    var cancelFn = (!skipCancelCallback && state.overlayMode === 'verify-action') ? state.pendingAction : null;
     state.entered = '';
     state.pendingPin = '';
     state.pendingAction = null;
+    state.verifyTitle = '';
+    state.verifySub = '';
     if (state.isLocked) {
       state.overlayMode = 'unlock';
       renderOverlay();
+      if (typeof cancelFn === 'function') cancelFn({ ok: false, method: 'cancel' });
       return;
     }
     if (overlayEl) overlayEl.classList.add('hidden');
+    if (typeof cancelFn === 'function') cancelFn({ ok: false, method: 'cancel' });
   }
 
   function startSetupFlow() {
     state.pendingAction = null;
     state.pendingPin = '';
     state.entered = '';
+    state.verifyTitle = '';
+    state.verifySub = '';
     lockNow('setup-len');
   }
 
-  function startVerifiedAction(cb) {
-    if (!cfg.enabled) { if (typeof cb === 'function') cb(); return; }
+  function startVerifiedAction(cb, opts) {
+    if (!cfg.enabled) { if (typeof cb === 'function') cb({ ok: true, method: 'disabled', ticket: '' }); return; }
+    opts = opts || {};
+    // Batalkan pending sebelumnya bila ada
+    if (typeof state.pendingAction === 'function') {
+      var prev = state.pendingAction;
+      state.pendingAction = null;
+      prev({ ok: false, method: 'cancel' });
+    }
     state.pendingAction = cb;
+    state.verifyTitle = opts.title ? String(opts.title) : '';
+    state.verifySub = opts.subtitle ? String(opts.subtitle) : '';
     state.entered = '';
     lockNow('verify-action');
+  }
+
+  function verifyOwner(opts) {
+    return new Promise(function (resolve) {
+      if (!cfg.enabled || !cfg.pinHash || !cfg.pinSalt) {
+        resolve({ ok: false, method: 'disabled' });
+        return;
+      }
+      if (state.bypassed) {
+        resolve({ ok: false, method: 'bypass' });
+        return;
+      }
+      startVerifiedAction(function (res) {
+        resolve(res && res.ok ? res : { ok: false, method: 'cancel' });
+      }, opts);
+    });
   }
 
   /* ---------------- Idle & Background Auto-Lock ---------------- */
@@ -1178,7 +1241,9 @@
     openSetup: startSetupFlow,
     renderSettings: renderSettingsCard,
     pullConfig: pullCfgFromCloud,
-    isEnabled: function () { return !!cfg.enabled; },
+    verifyOwner: verifyOwner,
+    verifyOwnerTicket: verifyOwnerTicket,
+    isEnabled: function () { return !!(cfg.enabled && cfg.pinHash && cfg.pinSalt); },
     isLocked: function () { return !!state.isLocked; },
     _hashPin: hashPin,
     _verifyPin: verifyPin

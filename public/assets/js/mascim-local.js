@@ -2302,9 +2302,8 @@
     var isRevisionRevert = (prevStatus === 'Done Diambil' && status === 'Done');
     var revReason = '';
     if (isRevisionRevert) {
-      var pinVal = String(meta.owner_pin != null ? meta.owner_pin : (meta.pin != null ? meta.pin : '')).trim();
-      if (pinVal !== '1234') {
-        throw bad('PIN Owner salah. Masukkan 4 angka PIN Owner yang benar untuk revisi nota.');
+      if (!isLocalOwnerAuthorized(meta)) {
+        throw bad('Verifikasi PIN Owner / sidik jari gagal untuk revisi nota.');
       }
       revReason = String(meta.reason != null ? meta.reason : '').trim();
       if (!revReason) {
@@ -3095,6 +3094,15 @@
     return pin || '1234';
   }
 
+  function isLocalOwnerAuthorized(obj) {
+    obj = obj || {};
+    if (w.AppLock && typeof w.AppLock.isEnabled === 'function' && w.AppLock.isEnabled()) {
+      return !!(obj.owner_ticket && typeof w.AppLock.verifyOwnerTicket === 'function' && w.AppLock.verifyOwnerTicket(obj.owner_ticket));
+    }
+    var pinVal = String(obj.owner_pin != null ? obj.owner_pin : (obj.pin != null ? obj.pin : '')).trim();
+    return !!(pinVal && pinVal === getLocalOwnerPin());
+  }
+
   function addCashflowEntry(e) {
     var db = load();
     var mi = Number(e.money_in || (e.moneyIn || 0)) || 0;
@@ -3106,9 +3114,8 @@
     var rawReason = String(e.reason != null ? e.reason : (e.description != null ? e.description : '')).trim();
     if (!orderIdVal && (eType === 'Out/Modal/Tool' || eType === 'Out / Bon')) {
       if (!rawReason) throw bad('Alasan / keterangan wajib diisi.');
-      var pinVal = String(e.owner_pin != null ? e.owner_pin : (e.pin != null ? e.pin : '')).trim();
-      if (!pinVal || pinVal !== getLocalOwnerPin()) {
-        throw bad('PIN Owner salah. Masukkan PIN Owner yang benar untuk transaksi Out/Modal/Tool.');
+      if (!isLocalOwnerAuthorized(e)) {
+        throw bad('Verifikasi PIN Owner / sidik jari gagal untuk transaksi Out/Modal/Tool.');
       }
     }
     var date = e.entry_date || e.entryDate || nowIso();
@@ -3299,9 +3306,8 @@
       throw bad('Hanya transaksi berstatus Koreksi yang dapat diedit.');
     }
 
-    var pinVal = String(body.owner_pin != null ? body.owner_pin : (body.pin != null ? body.pin : '')).trim();
-    if (pinVal !== '1234') {
-      throw bad('PIN Owner salah. Masukkan 4 angka PIN Owner yang benar untuk edit Koreksi.');
+    if (!isLocalOwnerAuthorized(body)) {
+      throw bad('Verifikasi PIN Owner / sidik jari gagal untuk edit Koreksi.');
     }
 
     var reason = String(body.reason != null ? body.reason : '').trim();
@@ -3375,9 +3381,8 @@
     var r = db.cashflow.filter(function (x) { return x && x.id === id; })[0];
     if (!r) throw notFound('Entri cashflow tidak ditemukan');
 
-    var pinVal = String(body.owner_pin != null ? body.owner_pin : (body.pin != null ? body.pin : '')).trim();
-    if (pinVal !== '1234') {
-      throw bad('PIN Owner salah. Masukkan 4 angka PIN Owner yang benar untuk menghapus transaksi.');
+    if (!isLocalOwnerAuthorized(body)) {
+      throw bad('Verifikasi PIN Owner / sidik jari gagal untuk menghapus transaksi.');
     }
 
     var reason = String(body.reason != null ? body.reason : '').trim();

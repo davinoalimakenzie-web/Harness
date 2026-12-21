@@ -300,10 +300,12 @@
   }
 
   function sheetOutSDH() {
+    var useUnifiedLock = !!(w.AppLock && typeof w.AppLock.isEnabled === 'function' && w.AppLock.isEnabled() && typeof w.AppLock.verifyOwner === 'function');
     bankSheet('In/Out Kas Sedekah 🔒',
-      '<div style="background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.32);border-radius:10px;padding:10px 12px;margin-bottom:12px;">' +
-        '<span style="font-size:12px;font-weight:700;color:var(--warn);display:block;">🔒 Khusus Kas Sedekah · Akses PIN Owner</span>' +
-        '<span style="font-size:11.5px;color:var(--text);display:block;margin-top:2px;">Tambah (<b>In</b>) atau keluar (<b>Out</b>) manual hanya berlaku pada <b>Kas Sedekah</b> saja dan wajib menyertakan <b>PIN Owner</b> serta <b>Alasan / Keterangan</b>.</span>' +
+      '<div style="background:rgba(16,185,129,0.1);border:1px solid rgba(52,211,153,0.34);border-radius:10px;padding:10px 12px;margin-bottom:12px;">' +
+        '<span style="font-size:12px;font-weight:700;color:#34d399;display:block;">🔒 Khusus Kas Sedekah · Kunci Owner</span>' +
+        '<span style="font-size:11.5px;color:var(--text);display:block;margin-top:2px;">Tambah (<b>In</b>) atau keluar (<b>Out</b>) manual hanya berlaku pada <b>Kas Sedekah</b> dan wajib diverifikasi dengan ' +
+          (useUnifiedLock ? '<b>PIN login / sidik jari</b>.' : '<b>PIN Owner</b> serta <b>Alasan / Keterangan</b>.') + '</span>' +
       '</div>' +
       '<div class="row-2" id="nbSDHDir" style="margin-bottom:10px;">' +
         '<button type="button" class="chip on" data-sdhdir="in">＋ In Kas Sedekah</button>' +
@@ -315,8 +317,10 @@
       '<input type="number" id="nbSDHAmt" inputmode="numeric" placeholder="0"></label>' +
       '<label class="field"><span class="lbl">Tanggal</span>' +
       '<input id="nbSDHDate" type="date" value="' + S.todayStr() + '"></label>' +
-      '<label class="field" style="margin-top:10px;"><span class="lbl">🔑 Kunci PIN Owner *</span>' +
-      '<input type="password" id="nbSDHPin" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="Masukkan PIN Owner"></label>' +
+      (useUnifiedLock
+        ? '<p class="hint" style="margin-top:10px;font-size:11.5px;color:#34d399;">Saat menyimpan, layar PIN &amp; sidik jari (Finger on Display) akan muncul otomatis.</p>'
+        : '<label class="field" style="margin-top:10px;"><span class="lbl">🔑 Kunci PIN Owner *</span>' +
+          '<input type="password" id="nbSDHPin" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="Masukkan PIN Owner"></label>') +
       '<p class="err hidden" id="nbSDHErr" style="margin-top:8px;font-size:12px;"></p>',
       function (body) {
         var dir = 'in';
@@ -352,36 +356,20 @@
           if (inp) inp.addEventListener('input', clearSdhErr);
         });
 
-        var btn = document.createElement('button');
-        btn.className = 'btn primary block';
-        btn.style.marginTop = '14px';
-        btn.textContent = 'Verifikasi PIN & Simpan';
-        btn.addEventListener('click', function () {
-          var desc = (descInp && descInp.value ? descInp.value : '').trim();
-          var amt = parseInt(String(amtInp && amtInp.value ? amtInp.value : '').replace(/\D/g, ''), 10) || 0;
-          var pin = (pinInp && pinInp.value ? pinInp.value : '').trim();
-
-          if (!desc) { showSdhErr('Alasan / keterangan wajib diisi'); if (descInp) descInp.focus(); return; }
-          if (amt <= 0) { showSdhErr('Nominal harus lebih dari 0'); if (amtInp) amtInp.focus(); return; }
-          if (!pin) { showSdhErr('PIN Owner wajib diisi'); if (pinInp) pinInp.focus(); return; }
-
-          if (pin !== getOwnerPin()) {
-            showSdhErr('PIN Owner salah! Akses ditolak.');
-            if (pinInp) { pinInp.value = ''; pinInp.focus(); }
-            return;
-          }
-
+        function commitSdh(desc, amt, authPayload) {
           try {
-            w.NavaBank.add({
+            var entry = {
               description: (dir === 'in' ? 'In Sedekah — ' : 'Out Sedekah — ') + desc,
               note: 'Alasan: ' + desc,
               moneyIn: dir === 'in' ? amt : 0,
               moneyOut: dir === 'out' ? amt : 0,
               date: (dateInp && dateInp.value) || S.todayStr(),
               fund: 'sdh',
-              kind: 'manual_sdh',
-              owner_pin: pin
-            });
+              kind: 'manual_sdh'
+            };
+            if (authPayload.owner_ticket) entry.owner_ticket = authPayload.owner_ticket;
+            if (authPayload.owner_pin) entry.owner_pin = authPayload.owner_pin;
+            w.NavaBank.add(entry);
             w.App.closeSheet();
             if (w.App.toast) {
               w.App.toast(dir === 'in'
@@ -392,6 +380,38 @@
           } catch (err) {
             showSdhErr(err.message);
           }
+        }
+
+        var btn = document.createElement('button');
+        btn.className = 'btn primary block';
+        btn.style.marginTop = '14px';
+        btn.textContent = useUnifiedLock ? 'Verifikasi & Simpan' : 'Verifikasi PIN & Simpan';
+        btn.addEventListener('click', function () {
+          var desc = (descInp && descInp.value ? descInp.value : '').trim();
+          var amt = parseInt(String(amtInp && amtInp.value ? amtInp.value : '').replace(/\D/g, ''), 10) || 0;
+
+          if (!desc) { showSdhErr('Alasan / keterangan wajib diisi'); if (descInp) descInp.focus(); return; }
+          if (amt <= 0) { showSdhErr('Nominal harus lebih dari 0'); if (amtInp) amtInp.focus(); return; }
+
+          if (useUnifiedLock) {
+            w.AppLock.verifyOwner({
+              title: dir === 'in' ? 'In Kas Sedekah' : 'Out Kas Sedekah',
+              subtitle: 'Masukkan PIN login atau sentuh sidik jari'
+            }).then(function (res) {
+              if (!res || !res.ok) return;
+              commitSdh(desc, amt, { owner_ticket: res.ticket });
+            });
+            return;
+          }
+
+          var pin = (pinInp && pinInp.value ? pinInp.value : '').trim();
+          if (!pin) { showSdhErr('PIN Owner wajib diisi'); if (pinInp) pinInp.focus(); return; }
+          if (pin !== getOwnerPin()) {
+            showSdhErr('PIN Owner salah! Akses ditolak.');
+            if (pinInp) { pinInp.value = ''; pinInp.focus(); }
+            return;
+          }
+          commitSdh(desc, amt, { owner_pin: pin });
         });
         body.appendChild(btn);
       });
