@@ -395,7 +395,12 @@
       } catch (err) { /* noop */ }
     }
     h += '<div class="nt-row-verdict"><span class="nt-tag ' + verdictClass(a.verdict) + '">' +
-         a.emoji + ' ' + esc(a.verdict) + '</span></div>';
+         a.emoji + ' ' + esc(a.verdict) + '</span>' +
+         (typeof a.relativeStrength === 'number'
+           ? '<span class="nt-rs ' + (a.relativeStrength >= 0 ? 'up' : 'down') + '">RS ' +
+             (a.relativeStrength >= 0 ? '+' : '') + a.relativeStrength + '%</span>' : '') +
+         '</div>';
+    h += '<div class="nt-scorebar"><i style="width:' + Math.max(0, Math.min(100, a.skor || 0)) + '%"></i></div>';
     h += '</div>';
     h += '</button>';
     return h;
