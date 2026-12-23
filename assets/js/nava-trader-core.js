@@ -229,6 +229,21 @@
     return { k: k, d: d };
   }
 
+  function mfi(high, low, close, volume, n) {
+    var out = new Array(close.length);
+    for (var i = 0; i < close.length; i++) out[i] = null;
+    var tp = close.map(function (_, i) { return (num(high[i]) + num(low[i]) + num(close[i])) / 3; });
+    for (var j = n; j < close.length; j++) {
+      var pos = 0, neg = 0;
+      for (var k = j - n + 1; k <= j; k++) {
+        var flow = tp[k] * num(volume[k]);
+        if (tp[k] > tp[k - 1]) pos += flow; else if (tp[k] < tp[k - 1]) neg += flow;
+      }
+      out[j] = neg === 0 ? 100 : 100 - (100 / (1 + pos / neg));
+    }
+    return out;
+  }
+
   function pctChange(arr, i) {
     if (i <= 0 || i >= arr.length) return null;
     var prev = num(arr[i - 1]), cur = num(arr[i]);
@@ -266,6 +281,7 @@
       ema12: lastValid(ema(c, 12), i),
       ema26: lastValid(ema(c, 26), i),
       rsi14: lastValid(rsi(c, 14), i),
+      mfi14: lastValid(mfi(h, l, c, v, 14), i),
       macd: lastValid(m.line, i),
       macdSignal: lastValid(m.signal, i),
       macdHist: lastValid(m.hist, i),
@@ -332,6 +348,16 @@
       else if (r >= 30) { rScore = 40; rDesc = 'RSI ' + round(r, 1) + ' - momentum lemah, belum pulih.'; }
       else { rScore = 20; rDesc = 'RSI ' + round(r, 1) + ' - zona jenuh jual.'; }
       add('RSI (14)', rScore, 100, rDesc, r >= 45 ? 'positif' : 'negatif');
+    }
+
+    if (isNum(ind.mfi14)) {
+      var mf = ind.mfi14, mfScore, mfDesc;
+      if (mf >= 80) { mfScore = 40; mfDesc = 'MFI ' + round(mf, 1) + ' - aliran dana jenuh beli.'; }
+      else if (mf >= 55) { mfScore = 85; mfDesc = 'MFI ' + round(mf, 1) + ' - aliran dana masuk kuat.'; }
+      else if (mf >= 45) { mfScore = 65; mfDesc = 'MFI ' + round(mf, 1) + ' - aliran dana netral positif.'; }
+      else if (mf >= 20) { mfScore = 40; mfDesc = 'MFI ' + round(mf, 1) + ' - aliran dana keluar.'; }
+      else { mfScore = 55; mfDesc = 'MFI ' + round(mf, 1) + ' - jenuh jual, potensi pantulan.'; }
+      add('MFI (14)', mfScore, 100, mfDesc, mfScore >= 55 ? 'positif' : 'negatif');
     }
 
     if (isNum(ind.bbUpper) && isNum(ind.bbLower)) {
@@ -1200,6 +1226,30 @@
       a.watchlist = wl.indexOf(String(s.kode)) >= 0;
       hasil.push(a);
     });
+    // Filter rezim + relative strength (strategi gabungan teruji literatur IDX):
+    // Beli hanya bila IHSG di atas SMA50 dan saham mengalahkan IHSG 3 bulan.
+    var barIhsg = (pasar.ihsg && pasar.ihsg.bar) || [];
+    var indIhsg = barIhsg.length ? hitungIndikator(barIhsg) : null;
+    var rezimNaik = !!(indIhsg && isNum(indIhsg.sma50) && indIhsg.close > indIhsg.sma50);
+    function ret3bln(bar) {
+      if (!bar || bar.length < 64) return null;
+      var a = num(bar[bar.length - 64].close), b = num(bar[bar.length - 1].close);
+      return a ? ((b / a) - 1) * 100 : null;
+    }
+    var retIhsg = ret3bln(barIhsg);
+    hasil.forEach(function (a, idx) {
+      var saham = (pasar.saham || [])[idx];
+      var retSaham = saham ? ret3bln(saham.bar) : null;
+      a.relativeStrength = (isNum(retSaham) && isNum(retIhsg)) ? round(retSaham - retIhsg, 2) : null;
+      a.rezimPasar = rezimNaik ? 'naik' : 'turun';
+      if (a.verdict === 'Beli' && !rezimNaik) {
+        a.verdict = 'Tunggu'; a.emoji = '🟡';
+        a.catatanRezim = 'Diturunkan ke Tunggu: IHSG di bawah SMA50 (rezim turun).';
+      } else if (a.verdict === 'Beli' && isNum(a.relativeStrength) && a.relativeStrength < 0) {
+        a.verdict = 'Tunggu'; a.emoji = '🟡';
+        a.catatanRezim = 'Diturunkan ke Tunggu: kalah dari IHSG 3 bulan terakhir (RS ' + a.relativeStrength + '%).';
+      }
+    });
     var rank = { 'Beli': 0, 'Tunggu': 1, 'Jual': 2, 'Tidak Ada Setup': 3 };
     hasil.sort(function (a, b) {
       if (rank[a.verdict] !== rank[b.verdict]) return rank[a.verdict] - rank[b.verdict];
@@ -1235,7 +1285,7 @@
     SUMBER: SUMBER,
     BIAYA_DEFAULT: BIAYA_DEFAULT,
     getConfig: getConfig, setConfig: setConfig, resetConfig: resetConfig,
-    sma: sma, ema: ema, rsi: rsi, macd: macd, bollinger: bollinger,
+    sma: sma, ema: ema, rsi: rsi, mfi: mfi, macd: macd, bollinger: bollinger,
     atr: atr, stochastic: stochastic, hitungIndikator: hitungIndikator,
     pctChange: pctChange, mean: mean,
     skorTeknikal: skorTeknikal, skorFundamental: skorFundamental, susunLevel: susunLevel,
