@@ -860,6 +860,75 @@ app.get('/api/quote', async (req, res) => {
   });
 });
 
+
+/* Data pasar otomatis: bar harian Yahoo diperbarui berkala, cache 5 menit. */
+const MARKET_CACHE_FILE = path.join(DATA_DIR, 'market-cache.json');
+let marketCache = null;
+let marketCacheAt = 0;
+const MARKET_TTL_MS = 5 * 60 * 1000;
+
+async function ambilBarYahoo(symbol) {
+  const url = 'https://query1.finance.yahoo.com/v8/finance/chart/' +
+    encodeURIComponent(symbol) + '?interval=1d&range=2y';
+  const resp = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+  if (!resp.ok) throw new Error('Yahoo HTTP ' + resp.status);
+  const data = await resp.json();
+  const r = data && data.chart && data.chart.result && data.chart.result[0];
+  if (!r || !r.timestamp) throw new Error('bar kosong');
+  const q = r.indicators.quote[0];
+  const adj = r.indicators.adjclose && r.indicators.adjclose[0] && r.indicators.adjclose[0].adjclose;
+  const bar = [];
+  for (let i = 0; i < r.timestamp.length; i++) {
+    if (q.close[i] == null) continue;
+    bar.push({
+      tgl: new Date(r.timestamp[i] * 1000).toISOString().slice(0, 10),
+      open: q.open[i], high: q.high[i], low: q.low[i],
+      close: adj && adj[i] != null ? adj[i] : q.close[i],
+      volume: q.volume[i] || 0
+    });
+  }
+  return bar;
+}
+
+async function segarkanPasar() {
+  const dasar = JSON.parse(fs.readFileSync(path.join(__dirname, 'public', 'data', 'market.json'), 'utf8'));
+  const gagal = [];
+  for (const s of dasar.saham || []) {
+    try { s.bar = await ambilBarYahoo(s.simbolYahoo || (s.kode + '.JK')); }
+    catch (e) { gagal.push(s.kode); }
+  }
+  try { dasar.ihsg.bar = await ambilBarYahoo('^JKSE'); dasar.ihsg.diperbarui = new Date().toISOString(); }
+  catch (e) { gagal.push('IHSG'); }
+  dasar.meta = dasar.meta || {};
+  dasar.meta.diambilPada = new Date().toISOString();
+  dasar.meta.terakhirOleh = dasar.meta.diambilPada.slice(0, 10);
+  dasar.meta.gagal = gagal;
+  dasar.meta.sumber = { nama: 'Yahoo Finance (chart API, server)', url: 'https://finance.yahoo.com', jenis: 'Real-time', catatan: 'Bar harian diperbarui otomatis server; harga intraday real-time lewat /api/quote.' };
+  ensureDataDir();
+  fs.writeFileSync(MARKET_CACHE_FILE, JSON.stringify(dasar), { mode: 0o600 });
+  marketCache = dasar; marketCacheAt = Date.now();
+  return dasar;
+}
+
+app.get('/api/market', async (_req, res) => {
+  try {
+    if (marketCache && Date.now() - marketCacheAt < MARKET_TTL_MS) return res.json(marketCache);
+    res.json(await segarkanPasar());
+  } catch (err) {
+    if (marketCache) return res.json(marketCache);
+    res.status(502).json({ ok: false, error: 'Gagal memperbarui data pasar: ' + (err && err.message) });
+  }
+});
+
+// Segarkan di latar tiap 15 menit pada jam bursa (09.00-16.00 WIB, Sen-Jum).
+setInterval(() => {
+  const wib = new Date(Date.now() + WIB_OFFSET_MS);
+  const jam = wib.getUTCHours(), hari = wib.getUTCDay();
+  if (hari >= 1 && hari <= 5 && jam >= 9 && jam < 16) {
+    segarkanPasar().catch((e) => console.warn('[market] refresh gagal', e && e.message));
+  }
+}, 15 * 60 * 1000);
+
 app.use('/api', (_req, res) => {
   res.status(404).json({ ok: false, error: 'Endpoint API tidak ditemukan' });
 });

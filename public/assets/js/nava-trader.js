@@ -105,7 +105,13 @@
       M.galat = 'Browser ini tidak mendukung fetch.';
       M.muat = false; render(); return;
     }
-    w.fetch(DATA_URL + '?t=' + Date.now(), { cache: 'no-store' })
+    w.fetch('/api/market?t=' + Date.now(), { cache: 'no-store' })
+      .then(function (res) { if (!res.ok) throw new Error('HTTP ' + res.status); return res.json(); })
+      .catch(function () {
+        return w.fetch(DATA_URL + '?t=' + Date.now(), { cache: 'no-store' })
+          .then(function (res) { if (!res.ok) throw new Error('HTTP ' + res.status); return res.json(); });
+      })
+      .then(function (json) { return { ok: true, json: function () { return Promise.resolve(json); } }; })
       .then(function (res) {
         if (!res.ok) throw new Error('HTTP ' + res.status);
         return res.json();
