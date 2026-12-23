@@ -165,6 +165,7 @@
       if (j <= n) {
         gain += g; loss += l;
         if (j < n) continue;
+        gain /= n; loss /= n; // rata-rata awal Wilder
       } else {
         gain = (gain * (n - 1) + g) / n;
         loss = (loss * (n - 1) + l) / n;
@@ -445,7 +446,10 @@
     var puncak = 0;
     for (var i = start; i < bar.length; i++) {
       var h = num(bar[i].high);
-      if (h > harga && h > puncak) puncak = h;
+      var kiri = i > 0 ? num(bar[i - 1].high) : 0;
+      var kanan = i < bar.length - 1 ? num(bar[i + 1].high) : 0;
+      var swing = h >= kiri && h >= kanan;
+      if (swing && h > harga && (puncak === 0 || h < puncak)) puncak = h;
     }
     if (puncak > 0) return puncak;
     // Tidak ada resistance di atas harga: pakai ekstensi ATR.
@@ -784,17 +788,17 @@
             hasilRupiah: round(nilaiJual - fee - posisi.modalAwal, 0),
             alasanKeluar: keluar, fee: round(fee, 0)
           });
-          if (keluar === 'Stop Loss') loss++; else win++;
+          if (nilaiJual - fee - posisi.modalAwal > 0) win++; else loss++;
           posisi = null;
         }
       }
 
       if (!posisi && tek >= ambangMasuk && trenNaik) {
-        var lots = Math.floor(modal / (price * 100 * (1 + B.beliFeePersen / 100)));
+        var lots = Math.floor(equity / (price * 100 * (1 + B.beliFeePersen / 100)));
         if (lots >= B.minBuyLot) {
           var modalAwal = lots * 100 * price;
           var feeBeli = biayaTrade(modalAwal, 'beli');
-          equity -= feeBeli;
+          equity -= modalAwal + feeBeli;
           biayaTotal += feeBeli;
           posisi = { tglMasuk: tgl, hargaMasuk: price, lots: lots, modalAwal: modalAwal };
         }

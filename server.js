@@ -755,6 +755,115 @@ app.get('/api/vcard', (req, res) => {
   res.status(200).send(lines.join('\r\n'));
 });
 
+
+/* ---------------- API Nava Trader: quote & alerts ---------------- */
+const ALERTS_FILE = path.join(DATA_DIR, 'alerts.json');
+
+function loadAlerts() {
+  try {
+    ensureDataDir();
+    if (fs.existsSync(ALERTS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(ALERTS_FILE, 'utf8'));
+      if (parsed && typeof parsed === 'object') {
+        return {
+          settings: parsed.settings || { aktif: true, jam_aktif_start: '09:00', jam_aktif_end: '15:30', jeda_menit: 15 },
+          watch: Array.isArray(parsed.watch) ? parsed.watch : [],
+          corporate: Array.isArray(parsed.corporate) ? parsed.corporate : [],
+          log: Array.isArray(parsed.log) ? parsed.log : []
+        };
+      }
+    }
+  } catch (err) { console.warn('[alerts] gagal membaca', err && err.message); }
+  return { settings: { aktif: true, jam_aktif_start: '09:00', jam_aktif_end: '15:30', jeda_menit: 15 }, watch: [], corporate: [], log: [] };
+}
+
+function saveAlerts(data) {
+  ensureDataDir();
+  fs.writeFileSync(ALERTS_FILE, JSON.stringify(data, null, 2), { mode: 0o600 });
+}
+
+app.get('/api/alerts', (_req, res) => {
+  const d = loadAlerts();
+  res.json({ ok: true, settings: d.settings, watch: d.watch, corporate: d.corporate });
+});
+
+app.get('/api/alerts/log', (req, res) => {
+  const d = loadAlerts();
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 30));
+  res.json({ ok: true, log: d.log.slice(-limit).reverse() });
+});
+
+app.put('/api/alerts/settings', (req, res) => {
+  const d = loadAlerts();
+  d.settings = { ...d.settings, ...(req.body || {}) };
+  saveAlerts(d);
+  res.json({ ok: true, settings: d.settings });
+});
+
+app.post('/api/alerts', (req, res) => {
+  const body = req.body || {};
+  const kode = String(body.kode || '').trim().toUpperCase();
+  if (!kode) return res.status(400).json({ ok: false, error: 'kode wajib diisi' });
+  const d = loadAlerts();
+  d.watch = d.watch.filter((x) => String(x.kode || '').toUpperCase() !== kode);
+  d.watch.push({ ...body, kode });
+  saveAlerts(d);
+  res.json({ ok: true, watch: d.watch });
+});
+
+app.delete('/api/alerts/:kode', (req, res) => {
+  const kode = String(req.params.kode || '').toUpperCase();
+  const d = loadAlerts();
+  d.watch = d.watch.filter((x) => String(x.kode || '').toUpperCase() !== kode);
+  saveAlerts(d);
+  res.json({ ok: true, watch: d.watch });
+});
+
+async function ambilYahoo(symbol) {
+  const url = 'https://query1.finance.yahoo.com/v8/finance/chart/' +
+    encodeURIComponent(symbol) + '?interval=1m&range=1d';
+  const resp = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+  if (!resp.ok) throw new Error('Yahoo HTTP ' + resp.status);
+  const data = await resp.json();
+  const r = data && data.chart && data.chart.result && data.chart.result[0];
+  const meta = (r && r.meta) || {};
+  const harga = meta.regularMarketPrice;
+  if (harga == null || Number.isNaN(harga)) throw new Error('harga tidak valid');
+  const prev = meta.chartPreviousClose || meta.previousClose;
+  const volumeArr = r.indicators && r.indicators.quote && r.indicators.quote[0] && r.indicators.quote[0].volume;
+  return {
+    kode: String(meta.symbol || symbol).toUpperCase().replace(/\.JK$/, ''),
+    harga,
+    perubahan: prev ? ((harga - prev) / prev) * 100 : null,
+    volume: volumeArr && volumeArr.length ? (volumeArr[volumeArr.length - 1] || 0) : 0,
+    labelData: 'Real-time',
+    keyakinan: 'tinggi',
+    jumlahSumber: 1,
+    waktuEpoch: meta.regularMarketTime || null
+  };
+}
+
+app.get('/api/quote', async (req, res) => {
+  const codes = String(req.query.codes || '').split(',')
+    .map((c) => c.trim().toUpperCase()).filter(Boolean).slice(0, 20);
+  const symbols = codes.map((c) => c.replace(/\.JK$/, '') + '.JK');
+  if (req.query.ihsg !== '0') symbols.push('^JKSE');
+  const hasil = await Promise.all(symbols.map((s) => ambilYahoo(s).catch(() => null)));
+  const saham = hasil.filter((x) => x && x.kode !== '^JKSE');
+  const ihsg = hasil.find((x) => x && x.kode === '^JKSE') || null;
+  if (!saham.length && !ihsg) {
+    return res.status(502).json({ ok: false, error: 'Gagal mengambil data harga dari Yahoo Finance' });
+  }
+  res.json({
+    ok: true, saham, ihsg, sumber: 'Yahoo Finance (server)',
+    ringkasan: { labelDataIHSG: 'Real-time', jumlahBerhasil: hasil.filter(Boolean).length, jumlahDiminta: symbols.length }
+  });
+});
+
+app.use('/api', (_req, res) => {
+  res.status(404).json({ ok: false, error: 'Endpoint API tidak ditemukan' });
+});
+
 app.get('*', (_req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });

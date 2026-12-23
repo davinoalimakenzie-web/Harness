@@ -1277,7 +1277,18 @@
     getConfig: function () { return { baseUrl: 'https://tpolunkalvyrrwodvdov.supabase.co', autoPush: true }; },
     configure: function () { return true; },
     discover: function () { return Promise.resolve('https://tpolunkalvyrrwodvdov.supabase.co'); },
-    mascimApi: function () { return Promise.reject(new Error('Bot server tidak aktif')); }
+    mascimApi: function (method, path, body) {
+      return fetch(path, {
+        method: method || 'GET',
+        headers: { 'Content-Type': 'application/json' },
+        body: body ? JSON.stringify(body) : undefined
+      }).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (j) {
+          if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status));
+          return j;
+        });
+      });
+    }
   };
 
 })(window);
