@@ -599,22 +599,19 @@
               '</svg>' +
             '</button>' +
             '<button type="button" class="alock-key" data-k="0">0</button>' +
-            '<div class="alock-key-slot" aria-hidden="true"></div>' +
+            '<button type="button" class="alock-finger-dock" id="alockFingerBtn" aria-label="Buka dengan sidik jari" title="Sentuh sidik jari">' +
+              '<span class="alock-fp-ring r1" aria-hidden="true"></span>' +
+              '<span class="alock-fp-ring r2" aria-hidden="true"></span>' +
+              '<span class="alock-fp-ripple" aria-hidden="true"></span>' +
+              '<span class="alock-fp-core">' +
+                fingerprintSvgMarkup() +
+                '<span class="alock-fp-beam" aria-hidden="true"></span>' +
+              '</span>' +
+              '<span class="alock-fp-lbl" id="alockFingerLbl">Sidik jari</span>' +
+            '</button>' +
           '</div>' +
         '</div>' +
-      '</div>' +
-
-      /* Sensor Finger on Display diposisikan presisi di pojok kanan bawah */
-      '<button type="button" class="alock-finger-dock" id="alockFingerBtn" aria-label="Buka dengan sidik jari" title="Sentuh sidik jari">' +
-        '<span class="alock-fp-ring r1" aria-hidden="true"></span>' +
-        '<span class="alock-fp-ring r2" aria-hidden="true"></span>' +
-        '<span class="alock-fp-ripple" aria-hidden="true"></span>' +
-        '<span class="alock-fp-core">' +
-          fingerprintSvgMarkup() +
-          '<span class="alock-fp-beam" aria-hidden="true"></span>' +
-        '</span>' +
-        '<span class="alock-fp-lbl" id="alockFingerLbl">Sidik jari</span>' +
-      '</button>';
+      '</div>';
 
     w.document.body.appendChild(el);
     overlayEl = el;
@@ -750,11 +747,14 @@
   function updateFingerButtonUI() {
     if (!dom.fingerBtn) return;
     var showFinger = (state.overlayMode === 'unlock' || state.overlayMode === 'verify-action');
-    dom.fingerBtn.classList.toggle('hidden', !showFinger);
+    dom.fingerBtn.classList.toggle('is-slot-hidden', !showFinger);
+    dom.fingerBtn.classList.remove('hidden');
     if (!showFinger) return;
     var ready = state.bioSupport.available && isBioEnrolledHere();
     dom.fingerBtn.classList.toggle('is-ready', ready);
     dom.fingerBtn.classList.toggle('is-dim', !ready);
+    dom.fingerBtn.setAttribute('aria-label', ready ? 'Buka dengan sidik jari' : 'Sidik jari belum aktif');
+    dom.fingerBtn.setAttribute('title', ready ? 'Sentuh sidik jari' : 'Atur sidik jari di menu Lainnya');
     if (dom.fingerLbl) {
       dom.fingerLbl.textContent = ready ? 'Sidik jari' : 'Atur bio';
     }

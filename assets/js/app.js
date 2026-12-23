@@ -281,6 +281,8 @@
   }
 
   /* ---------------- Kelola kategori (tab Lainnya) ---------------- */
+  var _openCatIds = {};
+
   function renderCatEditor() {
     var wrap = $('#catManager');
     if (!wrap) return;
@@ -290,49 +292,72 @@
     byType.in.sort(function (a, b) { return (a.sort || 0) - (b.sort || 0); });
     byType.out.sort(function (a, b) { return (a.sort || 0) - (b.sort || 0); });
 
-    function block(type) {
+    function renderCol(type, label) {
       var groups = byType[type];
-      if (!groups.length) return '';
-      return groups.map(function (g) {
-        var detail = S.Groups.subsDetail(g);
-        var used = S.Groups.groupUsage(g.id);
-        return '<div class="cat-edit-group' + (g.active === false ? ' off' : '') + '">' +
-          '<div class="ce-head">' +
-          '<span class="ce-type ' + type + '">' + (type === 'in' ? 'Masuk' : 'Keluar') + '</span>' +
-          '<b>' + esc(g.icon || '•') + ' ' + esc(g.group) + '</b>' +
-          '<span class="ce-acts">' +
-            '<button class="mini-btn" data-ce-edit="' + esc(g.id) + '" title="Ubah nama">✎ Ubah</button>' +
-            '<button class="mini-btn" data-toggle="' + esc(g.id) + '">' +
-              (g.active === false ? 'Aktifkan' : 'Nonaktifkan') + '</button>' +
-            '<button class="mini-btn danger" data-ce-del="' + esc(g.id) + '" title="Hapus kategori">🗑</button>' +
-          '</span>' +
-          '</div>' +
-          (used ? '<div class="ce-usage">dipakai ' + used + ' transaksi</div>' : '') +
-          (g.isDirect
-            ? '<div class="ce-subs"><span class="ce-sub">Input langsung (wajib keterangan)</span></div>'
-            : '<div class="ce-subs">' + (detail.length
-                ? detail.map(function (s) {
-                    var su = S.Groups.subUsage(g.id, s.n);
-                    var lockedIncome = (type === 'in' && S.isLockedIncomeSub && S.isLockedIncomeSub(type, g.group, s.n));
-                    var lockedPerm = !!(s.locked || (S.Groups.isLockedSub && S.Groups.isLockedSub(g.id, s.n)));
-                    if (lockedIncome || lockedPerm) {
-                      return '<span class="ce-sub ce-locked" style="opacity:0.9;border-color:rgba(217,119,6,0.35);" title="' +
-                        (lockedIncome ? 'Otomatis dari Sistem' : 'Dikunci permanen agar tidak hilang lagi') + '">' +
-                        esc(s.i || '•') + ' ' + esc(s.n) +
-                        ' <span style="font-size:10px;padding:1px 5px;background:rgba(217,119,6,0.15);color:#f59e0b;border-radius:4px;margin-left:4px;">🔒 ' +
-                        (lockedIncome ? 'Sistem' : 'Terkunci') + '</span>' +
-                        '</span>';
-                    }
-                    return '<span class="ce-sub">' + esc(s.i || '•') + ' ' + esc(s.n) +
-                      '<button class="ce-sub-x" data-ce-subedit="' + esc(g.id) + '" data-ce-sub="' + esc(s.n) + '" title="Ubah">✎</button>' +
-                      (su ? '' : '<button class="ce-sub-x" data-ce-subdel="' + esc(g.id) + '" data-ce-sub="' + esc(s.n) + '" title="Hapus">🗑</button>') +
-                      '</span>';
-                  }).join('')
-                : '<span class="ce-sub muted">Belum ada subkategori</span>') + '</div>') +
-          '</div>';
-      }).join('');
+      var rows = groups.length
+        ? groups.map(function (g) {
+            var detail = S.Groups.subsDetail(g);
+            var used = S.Groups.groupUsage(g.id);
+            var isOpen = !!_openCatIds[g.id];
+            var subCount = g.isDirect ? 0 : detail.length;
+            return '<div class="cm-acc' + (g.active === false ? ' off' : '') + (isOpen ? ' open' : '') + '">' +
+              '<button type="button" class="cm-head" data-cat-acc="' + esc(g.id) + '" aria-expanded="' + (isOpen ? 'true' : 'false') + '">' +
+                '<span class="cm-ico" aria-hidden="true">' + esc(g.icon || '•') + '</span>' +
+                '<span class="cm-name" title="' + esc(g.group) + '">' + esc(g.group) + '</span>' +
+                (subCount ? '<span class="cm-cnt">' + subCount + '</span>' : '') +
+                '<span class="cm-chev" aria-hidden="true">▾</span>' +
+              '</button>' +
+              '<div class="cm-body"' + (isOpen ? '' : ' hidden') + '>' +
+                '<div class="cm-meta">' +
+                  (used ? '<span>' + used + ' tx</span>' : '<span>0 tx</span>') +
+                  (g.active === false ? '<span class="cm-off-lbl">Nonaktif</span>' : '') +
+                '</div>' +
+                '<div class="cm-acts">' +
+                  '<button type="button" class="cm-act" data-ce-edit="' + esc(g.id) + '" title="Ubah nama">✎ Ubah</button>' +
+                  '<button type="button" class="cm-act" data-toggle="' + esc(g.id) + '" title="' + (g.active === false ? 'Aktifkan' : 'Nonaktifkan') + '">' +
+                    (g.active === false ? 'Aktif' : 'Off') + '</button>' +
+                  '<button type="button" class="cm-act danger" data-ce-del="' + esc(g.id) + '" title="Hapus kategori">🗑</button>' +
+                '</div>' +
+                (g.isDirect
+                  ? '<div class="cm-direct">Input langsung (wajib ket.)</div>'
+                  : '<div class="cm-subs">' + (detail.length
+                      ? detail.map(function (s) {
+                          var su = S.Groups.subUsage(g.id, s.n);
+                          var lockedIncome = (type === 'in' && S.isLockedIncomeSub && S.isLockedIncomeSub(type, g.group, s.n));
+                          var lockedPerm = !!(s.locked || (S.Groups.isLockedSub && S.Groups.isLockedSub(g.id, s.n)));
+                          if (lockedIncome || lockedPerm) {
+                            return '<div class="cm-sub locked" title="' +
+                              (lockedIncome ? 'Otomatis dari Sistem' : 'Dikunci permanen agar tidak hilang lagi') + '">' +
+                              '<span class="cm-sub-lbl">' + esc(s.i || '•') + ' ' + esc(s.n) + '</span>' +
+                              '<span class="cm-lock-tag" aria-label="' + (lockedIncome ? 'Sistem' : 'Terkunci') + '">🔒</span>' +
+                              '</div>';
+                          }
+                          return '<div class="cm-sub">' +
+                            '<span class="cm-sub-lbl">' + esc(s.i || '•') + ' ' + esc(s.n) + '</span>' +
+                            '<span class="cm-sub-acts">' +
+                              '<button type="button" class="ce-sub-x" data-ce-subedit="' + esc(g.id) + '" data-ce-sub="' + esc(s.n) + '" title="Ubah">✎</button>' +
+                              (su ? '' : '<button type="button" class="ce-sub-x" data-ce-subdel="' + esc(g.id) + '" data-ce-sub="' + esc(s.n) + '" title="Hapus">🗑</button>') +
+                            '</span>' +
+                            '</div>';
+                        }).join('')
+                      : '<div class="cm-direct">Belum ada subkategori</div>') + '</div>') +
+              '</div>' +
+            '</div>';
+          }).join('')
+        : '<div class="cm-empty">Kosong</div>';
+
+      return '<div class="cm-col">' +
+        '<div class="cm-col-head ' + type + '">' +
+          '<span class="cm-dot"></span>' +
+          '<strong>' + label + '</strong>' +
+          '<span class="cm-col-cnt">' + groups.length + '</span>' +
+        '</div>' +
+        '<div class="cm-list">' + rows + '</div>' +
+      '</div>';
     }
-    wrap.innerHTML = block('in') + block('out');
+
+    wrap.className = 'cat-editor cm-grid';
+    wrap.innerHTML = renderCol('in', 'Pemasukan') + renderCol('out', 'Pengeluaran');
   }
 
   function renderNewParent() {
@@ -624,6 +649,17 @@
       App.toast('Kategori direset ke default');
     });
     $('#catManager').addEventListener('click', function (e) {
+      // Lipat / buka dropdown kategori
+      var acc = e.target.closest('[data-cat-acc]');
+      if (acc) {
+        var cid = acc.dataset.catAcc;
+        if (_openCatIds[cid]) delete _openCatIds[cid];
+        else _openCatIds[cid] = true;
+        renderCatEditor();
+        TG.haptic('select');
+        return;
+      }
+
       // Ubah nama kelompok
       var ed = e.target.closest('[data-ce-edit]');
       if (ed) {
