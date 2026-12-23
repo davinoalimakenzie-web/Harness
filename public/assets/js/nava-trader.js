@@ -29,6 +29,21 @@
   var C = function () { return w.NavaTraderCore; };
   // Modul kutipan real-time (intraday) - harga terkini saat bursa buka.
   var Q = function () { return w.NavaTraderQuote; };
+
+  // Perbarui harga posisi paper trading dari quote live agar P/L bergerak.
+  function tandaiPaper() {
+    try {
+      var q = Q(), c = C();
+      if (!q || !q.hargaLive || !c || !c.paperMark || !c.paperSummary) return;
+      var ringkas = c.paperSummary();
+      var peta = {};
+      (ringkas.posisi || []).forEach(function (pos) {
+        var live = q.hargaLive(pos.kode);
+        if (live && typeof live.harga === 'number') peta[pos.kode] = live.harga;
+      });
+      if (Object.keys(peta).length) c.paperMark(peta);
+    } catch (x) { if (w.console) console.warn('nava-trader: paperMark gagal', x); }
+  }
   // Modul analisa fundamentals lanjutan (Valuation, Cash Flow, Utang, dll).
   var F = function () { return w.NavaTraderFund; };
 
@@ -103,8 +118,8 @@
         w._ntPasarCache = M.pasar;
         render();
         try {
-          if (Q() && Q().muatQuote) Q().muatQuote(codesWatchlist());
-        } catch (x) {}
+          if (Q() && Q().muat) Q().muat(codesWatchlist()).then(function(){ tandaiPaper(); });
+        } catch (x) { if (w.console) console.warn('nava-trader: refresh quote gagal', x); }
       })
       .catch(function (e) {
         M.muat = false;
@@ -1246,7 +1261,7 @@
         var pos = e.target.selectionStart;
         render();
         var box = w.document.querySelector('#ntSearch');
-        if (box) { box.focus(); try { box.setSelectionRange(pos, pos); } catch (x) {} }
+        if (box) { box.focus(); try { box.setSelectionRange(pos, pos); } catch (x) { if (w.console) console.warn('nava-trader: refresh quote gagal', x); } }
       }
     });
   }
@@ -1265,8 +1280,8 @@
     if (!M.hasil) muatPasar(); else {
       render();
       try {
-        if (Q() && Q().muatQuote) Q().muatQuote(codesWatchlist());
-      } catch (x) {}
+        if (Q() && Q().muat) Q().muat(codesWatchlist()).then(function(){ tandaiPaper(); });
+      } catch (x) { if (w.console) console.warn('nava-trader: refresh quote gagal', x); }
     }
   }
 
