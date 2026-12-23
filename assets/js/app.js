@@ -346,13 +346,17 @@
           }).join('')
         : '<div class="cm-empty">Kosong</div>';
 
+      var addBtnHtml = type === 'in'
+        ? '<button type="button" class="cm-add-btn" id="btnAddCatTrigger">＋ Tambah Kategori</button>'
+        : '';
+
       return '<div class="cm-col">' +
         '<div class="cm-col-head ' + type + '">' +
           '<span class="cm-dot"></span>' +
           '<strong>' + label + '</strong>' +
           '<span class="cm-col-cnt">' + groups.length + '</span>' +
         '</div>' +
-        '<div class="cm-list">' + rows + '</div>' +
+        '<div class="cm-list">' + rows + addBtnHtml + '</div>' +
       '</div>';
     }
 
@@ -360,10 +364,89 @@
     wrap.innerHTML = renderCol('in', 'Pemasukan') + renderCol('out', 'Pengeluaran');
   }
 
+  function openAddCatSheet() {
+    openSheet('Tambah Kategori',
+      '<div class="row-2" id="popCatMode" style="margin-bottom:10px">' +
+        '<button type="button" class="chip on" data-mode="group">Kategori Baru</button>' +
+        '<button type="button" class="chip" data-mode="sub">Subkategori</button>' +
+      '</div>' +
+      '<label class="field"><span class="lbl">Jenis</span>' +
+        '<select id="popCatType">' +
+          '<option value="out">Pengeluaran</option>' +
+          '<option value="in">Pemasukan</option>' +
+        '</select>' +
+      '</label>' +
+      '<label class="field mt" id="popCatParentWrap" hidden><span class="lbl">Kategori Induk</span>' +
+        '<select id="popCatParent"></select>' +
+      '</label>' +
+      '<label class="field mt"><span class="lbl" id="popCatNameLbl">Nama Kategori</span>' +
+        '<input type="text" id="popCatName" placeholder="Contoh: Langganan / Bonus">' +
+      '</label>' +
+      '<button type="button" id="popCatSave" class="btn primary block" style="margin-top:14px">Simpan</button>'
+    );
+
+    var mode = 'group';
+    var typeSel = $('#popCatType');
+    var parentWrap = $('#popCatParentWrap');
+    var parentSel = $('#popCatParent');
+    var nameLbl = $('#popCatNameLbl');
+    var nameInp = $('#popCatName');
+
+    function fillParents() {
+      var groups = S.Groups.for(typeSel.value);
+      parentSel.innerHTML = groups.length
+        ? groups.map(function (g) { return '<option value="' + esc(g.id) + '">' + esc(g.group) + '</option>'; }).join('')
+        : '<option value="">— belum ada kategori —</option>';
+    }
+    fillParents();
+
+    document.querySelectorAll('#popCatMode [data-mode]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        mode = btn.dataset.mode === 'sub' ? 'sub' : 'group';
+        document.querySelectorAll('#popCatMode [data-mode]').forEach(function (b) { b.classList.remove('on'); });
+        btn.classList.add('on');
+        var isSub = mode === 'sub';
+        if (parentWrap) parentWrap.hidden = !isSub;
+        if (nameLbl) nameLbl.textContent = isSub ? 'Nama Subkategori' : 'Nama Kategori';
+        if (nameInp) nameInp.placeholder = isSub ? 'Contoh: Kopi / Parkir' : 'Contoh: Langganan / Bonus';
+        if (isSub) fillParents();
+        if (nameInp) nameInp.focus();
+      });
+    });
+
+    typeSel.addEventListener('change', fillParents);
+
+    $('#popCatSave').addEventListener('click', function () {
+      var name = (nameInp.value || '').trim();
+      if (!name) { App.toast('Isi nama terlebih dahulu'); nameInp.focus(); return; }
+      var ok = false;
+      if (mode === 'group') {
+        ok = !!S.Groups.addGroup(typeSel.value, name);
+      } else {
+        var pid = parentSel.value;
+        if (!pid) { App.toast('Pilih kategori induk dulu'); return; }
+        ok = !!S.Groups.addSub(pid, name);
+        if (ok) _openCatIds[pid] = true;
+      }
+      if (ok) {
+        closeSheet();
+        refreshMore();
+        w.TxUI.render();
+        TG.haptic('success');
+        App.toast(mode === 'group' ? 'Kategori ditambahkan' : 'Subkategori ditambahkan');
+      } else {
+        App.toast('Gagal menambahkan (mungkin sudah ada)');
+      }
+    });
+
+    setTimeout(function () { try { nameInp.focus(); } catch (e) {} }, 120);
+  }
+
   function renderNewParent() {
-    var type = $('#ncType').value;
+    var typeEl = $('#ncType');
     var sel = $('#ncParent');
-    var groups = S.Groups.for(type);
+    if (!typeEl || !sel) return;
+    var groups = S.Groups.for(typeEl.value);
     sel.innerHTML = groups.length
       ? groups.map(function (g) { return '<option value="' + esc(g.id) + '">' + esc(g.group) + '</option>'; }).join('')
       : '<option value="">— tidak ada kategori —</option>';
@@ -386,20 +469,41 @@
      ke chat Telegram lewat share sheet. */
   function backupFile() {
     var obj = JSON.parse(S.Data.exportJSON());
-    var adaMascim = false;
+    var parts = [];
+    if (Array.isArray(obj.txs)) parts.push(obj.txs.length + ' tx');
     try {
       if (w.MascimLocal && typeof w.MascimLocal._db === 'function') {
         obj.mascim = w.MascimLocal._db();
-        adaMascim = true;
+        parts.push('Servis HP');
+      }
+    } catch (e) {}
+    try {
+      if (w.Ronce && typeof w.Ronce._data === 'function') {
+        obj.ronce = w.Ronce._data();
+        parts.push('Ronce');
+      } else {
+        var rawRonce = w.localStorage.getItem('nava_ronce_v3');
+        if (rawRonce) {
+          obj.ronce = JSON.parse(rawRonce);
+          parts.push('Ronce');
+        }
+      }
+    } catch (e) {}
+    try {
+      var rawBank = w.localStorage.getItem('nava.bank.v1');
+      if (rawBank) {
+        obj.danaBank = JSON.parse(rawBank);
+        parts.push('Dana Bank');
       }
     } catch (e) {}
     var t = new Date();
-    var fname = 'backup-nava-' + S.todayStr() + '-' +
+    var fname = 'backup-alima-' + S.todayStr() + '-' +
       [t.getHours(), t.getMinutes(), t.getSeconds()]
         .map(function (n) { return String(n).padStart(2, '0'); }).join('') + '.json';
     return {
       nama: fname,
-      adaMascim: adaMascim,
+      ringkas: parts.join(' · '),
+      adaMascim: !!obj.mascim,
       blob: new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' })
     };
   }
@@ -413,24 +517,17 @@
     a.download = f.nama;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    try {
+      w.localStorage.setItem('alima_last_backup_at', new Date().toISOString());
+      renderSyncStatus();
+    } catch (e) {}
     TG.haptic('success');
     App.toast(senyap
-      ? 'Backup otomatis ke HP (nota ke-' + ((S.state.notes || []).length) + ')'
-      : 'Backup JSON diunduh' + (f.adaMascim ? ' + Mas Cim' : ''));
+      ? 'Backup otomatis tersimpan'
+      : 'Backup lengkap diunduh' + (f.ringkas ? ' (' + f.ringkas + ')' : ''));
   }
 
-  /* Bagikan file backup ke chat Telegram.
-
-     Aplikasi ini berjalan sepenuhnya di dalam WebView dan tidak punya
-     backend, jadi tidak ada jalur untuk mengirim file ke chat
-     secara otomatis. Yang bisa dilakukan adalah share sheet Android: di sana
-     Telegram muncul sebagai tujuan, dan file yang dikirim langsung masuk
-     ke chat tersimpan di cloud — bukan sekadar file di perangkat yang
-     hilang bersama uninstall.
-
-     navigator.canShare + navigator.share hanya tersedia di konteks aman
-     dan tidak ada di semua WebView; kalau tidak tersedia, jatuh ke
-     unduh biasa. */
+  /* Bagikan file backup ke chat Telegram. */
   function bagikanKeTelegram() {
     var f = backupFile();
     var file = null;
@@ -451,29 +548,67 @@
     navigator.share({
       files: [file],
       title: 'Backup ' + S.todayStr(),
-      text: 'Backup data servis ' + S.todayStr()
+      text: 'Backup lengkap Cashflow Alima ' + S.todayStr()
     }).then(function () {
       TG.haptic('success');
-      App.toast('Kirim ke Telegram — pilih Telegram lalu kirim');
+      App.toast('Pilih Telegram untuk mengirim file backup');
     }).catch(function (e) {
-      // pengguna menutup share sheet: bukan error
       if (e && e.name === 'AbortError') return;
       App.toast('Gagal membagikan: ' + ((e && e.message) || e));
     });
   }
 
-
   function importJSON(file) {
     var reader = new FileReader();
     reader.onload = function () {
       try {
-        S.Data.importJSON(reader.result);
-        refreshMore();
-        w.NotesUI.render(); w.TxUI.render(); w.CalcUI.render();
-        TG.haptic('success');
-        App.toast('Data berhasil diimpor');
+        var parsed = JSON.parse(reader.result);
+        if (!parsed || typeof parsed !== 'object') {
+          throw new Error('Format file backup tidak valid.');
+        }
+        var txCount = Array.isArray(parsed.txs) ? parsed.txs.length : 0;
+        var hasMascim = !!(parsed.mascim && typeof parsed.mascim === 'object');
+        var hasRonce = !!(parsed.ronce && typeof parsed.ronce === 'object');
+        var hasBank = !!(parsed.danaBank && typeof parsed.danaBank === 'object');
+
+        var detail = [txCount + ' transaksi'];
+        if (hasMascim) detail.push('Servis HP');
+        if (hasRonce) detail.push('Ronce');
+        if (hasBank) detail.push('Dana Bank');
+
+        TG.confirm('Pulihkan cadangan ini?\n\nIsi: ' + detail.join(' · ') + '\n\nData lokal di perangkat ini akan diganti sesuai isi file.', function (ok) {
+          if (!ok) return;
+          try {
+            S.Data.importJSON(reader.result);
+            if (hasMascim) {
+              try {
+                if (w.MascimLocal && typeof w.MascimLocal._replace === 'function') w.MascimLocal._replace(parsed.mascim);
+                else w.localStorage.setItem('nava.mascim.local.v1', JSON.stringify(parsed.mascim));
+              } catch (eM) {}
+            }
+            if (hasRonce) {
+              try {
+                w.localStorage.setItem('nava_ronce_v3', JSON.stringify(parsed.ronce));
+                if (w.Ronce && typeof w.Ronce._muat === 'function') w.Ronce._muat();
+              } catch (eR) {}
+            }
+            if (hasBank) {
+              try { w.localStorage.setItem('nava.bank.v1', JSON.stringify(parsed.danaBank)); } catch (eB) {}
+            }
+            refreshMore();
+            if (w.NotesUI && w.NotesUI.render) w.NotesUI.render();
+            if (w.TxUI && w.TxUI.render) w.TxUI.render();
+            if (w.CalcUI && w.CalcUI.render) w.CalcUI.render();
+            if (w.Sync && w.Sync.push) { try { w.Sync.push(); } catch (eS) {} }
+            if (w.RonceSync && w.RonceSync.kirim) { try { w.RonceSync.kirim(); } catch (eRS) {} }
+            TG.haptic('success');
+            App.toast('Cadangan dipulihkan (' + detail.join(' · ') + ')');
+          } catch (err2) {
+            TG.alert('Gagal memulihkan: ' + err2.message);
+          }
+        });
       } catch (e) {
-        TG.alert('Gagal import: ' + e.message);
+        TG.alert('Gagal membaca file: ' + e.message);
       }
     };
     reader.readAsText(file);
@@ -511,14 +646,26 @@
   }
 
   function clearAll() {
-    TG.confirm('Hapus SEMUA transaksi, catatan, template, dan kembali ke akun default? Tindakan ini tidak bisa dibatalkan.', function (ok) {
-      if (!ok) return;
-      S.Data.clearAll();
-      refreshMore();
-      w.NotesUI.render(); w.TxUI.render(); w.CalcUI.render();
-      TG.haptic('success');
-      App.toast('Semua data dihapus');
-    });
+    var doReset = function () {
+      TG.confirm('Hapus SEMUA transaksi, catatan, template, dan kembali ke akun default? Tindakan ini tidak bisa dibatalkan.', function (ok) {
+        if (!ok) return;
+        S.Data.clearAll();
+        refreshMore();
+        w.NotesUI.render(); w.TxUI.render(); w.CalcUI.render();
+        TG.haptic('success');
+        App.toast('Semua data dihapus');
+      });
+    };
+    if (w.AppLock && typeof w.AppLock.isEnabled === 'function' && w.AppLock.isEnabled() && typeof w.AppLock.verifyOwner === 'function') {
+      w.AppLock.verifyOwner({
+        title: 'Reset Data Perangkat',
+        subtitle: 'Konfirmasi dengan PIN login atau sidik jari'
+      }).then(function (res) {
+        if (res && res.ok) doReset();
+      });
+      return;
+    }
+    doReset();
   }
 
   /* ---------------- Init ---------------- */
@@ -641,7 +788,8 @@
     refreshMore();
 
     // Kategori
-    $('#catReset').addEventListener('click', function () {
+    var catResetBtn = $('#catReset');
+    if (catResetBtn) catResetBtn.addEventListener('click', function () {
       S.Settings.resetCategories();
       refreshMore();
       w.TxUI.render();
@@ -649,6 +797,14 @@
       App.toast('Kategori direset ke default');
     });
     $('#catManager').addEventListener('click', function (e) {
+      // Tombol tambah kategori pop-up (di bawah Rejeki Tak Terduga)
+      var addTrig = e.target.closest('#btnAddCatTrigger');
+      if (addTrig) {
+        TG.haptic('light');
+        openAddCatSheet();
+        return;
+      }
+
       // Lipat / buka dropdown kategori
       var acc = e.target.closest('[data-cat-acc]');
       if (acc) {
@@ -753,8 +909,10 @@
         TG.haptic('select');
       }
     });
-    $('#ncType').addEventListener('change', renderNewParent);
-    $('#ncAdd').addEventListener('click', function () {
+    var ncTypeEl = $('#ncType');
+    var ncAddEl = $('#ncAdd');
+    if (ncTypeEl) ncTypeEl.addEventListener('change', renderNewParent);
+    if (ncAddEl) ncAddEl.addEventListener('click', function () {
       var type = $('#ncType').value;
       var groupName = $('#ncGroup').value.trim();
       var subName = $('#ncSub').value.trim();
@@ -1004,26 +1162,43 @@
       return titik ? 'background:' + k : '';
     };
 
+    var metaEl = $('#bkMeta');
+    if (metaEl) {
+      var lastBk = '';
+      try {
+        var rawBk = w.localStorage.getItem('alima_last_backup_at');
+        if (rawBk) {
+          var dbk = new Date(rawBk);
+          if (!isNaN(dbk.getTime())) {
+            lastBk = dbk.toLocaleDateString('id-ID', { day: '2-digit', month: 'short' }) + ' ' +
+              dbk.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+          }
+        }
+      } catch (e) {}
+      metaEl.textContent = lastBk
+        ? 'Cadangan file terakhir: ' + lastBk + ' · mencakup semua modul.'
+        : 'File JSON mencakup Cashflow, Dana Bank, Servis HP & Ronce.';
+    }
+
     if (syncSt && syncSt.lastSync) {
       var d = new Date(syncSt.lastSync);
       var jam = isNaN(d.getTime()) ? '' : d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-      teks.textContent = 'Tersinkron ke cloud (Supabase)' + (jam ? ' • Pukul ' + jam : '') + '.';
+      teks.textContent = 'Tersinkron' + (jam ? ' · ' + jam : '');
       if (titik) titik.style.cssText = warna('var(--ok)');
       return;
     }
 
     if (s.status === 'selesai' && !s.antrean) {
-      teks.textContent = 'Semua data tersinkron ke cloud (Supabase).';
+      teks.textContent = 'Tersinkron otomatis';
       if (titik) titik.style.cssText = warna('var(--ok)');
       return;
     }
     if (s.antrean) {
-      teks.textContent = s.antrean + ' perubahan menunggu dikirim ke cloud...';
-      if (s.kesalahan) teks.textContent += ' (' + s.kesalahan + ')';
+      teks.textContent = s.antrean + ' menunggu sinkron…';
       if (titik) titik.style.cssText = warna('var(--warn)');
       return;
     }
-    teks.textContent = 'Menghubungkan ke cloud...';
+    teks.textContent = 'Menghubungkan…';
     if (titik) titik.style.cssText = warna('var(--warn)');
   }
 
@@ -1034,27 +1209,27 @@
     if (btnManual) {
       btnManual.addEventListener('click', function () {
         btnManual.disabled = true;
-        btnManual.textContent = '⏳ Menyinkronkan...';
+        btnManual.textContent = '⏳…';
         if (w.Sync && w.Sync.sync) {
           w.Sync.sync().then(function (r) {
             btnManual.disabled = false;
-            btnManual.textContent = '🔄 Sinkronkan Sekarang';
+            btnManual.textContent = '🔄 Sinkron';
             if (r && r.error) {
               App.toast('Gagal sinkron: ' + r.error);
             } else {
               var count = (r && r.total != null) ? r.total : (w.Store && w.Store.state && w.Store.state.txs ? w.Store.state.txs.filter(function (t) { return !t.deleted_at; }).length : 0);
-              App.toast('✅ Sinkron selesai! ' + count + ' transaksi aktif.');
+              App.toast('✅ Tersinkron (' + count + ' transaksi)');
               if (w.TxUI && w.TxUI.render) w.TxUI.render();
             }
             renderSyncStatus();
           }).catch(function (e) {
             btnManual.disabled = false;
-            btnManual.textContent = '🔄 Sinkronkan Sekarang';
+            btnManual.textContent = '🔄 Sinkron';
             App.toast('Gagal sinkron: ' + (e.message || 'jaringan'));
           });
         } else {
           btnManual.disabled = false;
-          btnManual.textContent = '🔄 Sinkronkan Sekarang';
+          btnManual.textContent = '🔄 Sinkron';
         }
       });
     }
