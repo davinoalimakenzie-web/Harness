@@ -26,27 +26,33 @@
               w.Supa && typeof w.Supa.vaultGet === 'function' && typeof w.Supa.vaultPut === 'function');
   }
 
+  function boleh() {
+    // FB Auto-Poster modul pemilik: hanya sesudah gerbang terbuka.
+    return !w.Gate || (w.Gate.mode() === 'pemilik' && w.Gate.isReady());
+  }
   function tarik(diam) {
-    if (!siap() || sedangTarik) return Promise.resolve(false);
-    if (diam && (Date.now() - terakhirTarik) < 3000) return Promise.resolve(false);
+    if (!boleh()) return Promise.resolve({ ok: false, gated: true });
+    if (!siap() || sedangTarik) return Promise.resolve({ ok: false, skipped: true });
+    if (diam && (Date.now() - terakhirTarik) < 3000) return Promise.resolve({ ok: true, skipped: true });
     sedangTarik = true;
     terakhirTarik = Date.now();
-    return w.Supa.vaultGet(KEY).then(function (baris) {
+    return w.Supa.vaultGet(KEY).then(function (hasil) {
       sedangTarik = false;
-      var jauh = baris && baris.isi;
-      if (!jauh) return tarikStatus();
+      if (!hasil || !hasil.ok) return { ok: false, err: (hasil && hasil.err) || 'gagal' };
+      var jauh = hasil.found ? hasil.isi : null;
+      if (!jauh) return tarikStatus().then(function () { return { ok: true, found: false }; });
       if (typeof jauh === 'string') {
-        try { jauh = JSON.parse(jauh); } catch (e) { return tarikStatus(); }
+        try { jauh = JSON.parse(jauh); } catch (e) { return { ok: false, err: 'data-cloud-rusak' }; }
       }
       var berubah = UI()._gabung(jauh);
       if (berubah) UI()._refresh();
-      return tarikStatus();
-    }).catch(function () { sedangTarik = false; return false; });
+      return tarikStatus().then(function () { return { ok: true, found: true }; });
+    }).catch(function () { sedangTarik = false; return { ok: false, err: 'jaringan' }; });
   }
 
   function tarikStatus() {
-    return w.Supa.vaultGet(KEY_STATUS).then(function (baris) {
-      var st = baris && baris.isi;
+    return w.Supa.vaultGet(KEY_STATUS).then(function (hasil) {
+      var st = (hasil && hasil.ok && hasil.found) ? hasil.isi : null;
       if (st && typeof st === 'string') {
         try { st = JSON.parse(st); } catch (e) { st = null; }
       }
@@ -56,7 +62,7 @@
   }
 
   function kirim() {
-    if (!siap() || sedangKirim) return;
+    if (!boleh() || !siap() || sedangKirim) return;
     var tunggu = GAP - (Date.now() - terakhirKirim);
     if (tunggu > 0) {
       w.clearTimeout(kirim._t);
@@ -65,7 +71,11 @@
     }
     sedangKirim = true;
     terakhirKirim = Date.now();
-    tarik().then(function () {
+    tarik(false).then(function (hasil) {
+      // Pull gagal = jangan push: origin kosong tidak boleh menimpa
+      // konfigurasi fbposter_data di server. Penjaga kedua di
+      // Supa.vaultPut (pull awal + nyaris kosong).
+      if (!hasil || !hasil.ok) return false;
       return w.Supa.vaultPut(KEY, UI()._doc());
     }).then(function () {
       sedangKirim = false;
@@ -74,7 +84,15 @@
 
   function mulai() {
     if (!siap()) return;
-    tarik().then(function () { kirim(); });
+    if (!boleh()) {
+      if (w.Gate && w.Gate.mode() === 'pemilik') {
+        w.Gate.whenReady().then(function () { mulai(); });
+      }
+      return;
+    }
+    tarik(false).then(function (hasil) {
+      if (hasil && hasil.ok) kirim();
+    });
     if (timer) w.clearInterval(timer);
     timer = w.setInterval(function () {
       if (!w.document.hidden && w.App && w.App.view === 'fbpp') tarik(true);

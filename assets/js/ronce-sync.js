@@ -39,14 +39,23 @@
 
   /* Tarik dokumen dari server lalu gabung ke data lokal.
      diam=true memakai jeda minimal 3 detik; false memaksa tarik sekarang. */
+  function boleh() {
+    // Alur mitra (?m=) tetap jalan tanpa sesi pemilik (batas dicatat
+    // di gerbang-pin.js); mode pemilik menunggu gerbang terbuka.
+    return !w.Gate || w.Gate.mode() === 'mitra' || w.Gate.isReady();
+  }
   function tarik(diam) {
+    if (!boleh()) return Promise.resolve({ ok: false, gated: true });
     if (!siap() || sedangTarik) return Promise.resolve(false);
     if (diam && (Date.now() - terakhirTarik) < 3000) return Promise.resolve(false);
     sedangTarik = true;
     terakhirTarik = Date.now();
-    return w.Supa.vaultGet(KEY).then(function (baris) {
+    return w.Supa.vaultGet(KEY).then(function (hasil) {
       sedangTarik = false;
-      var jauh = baris && baris.isi;
+      if (!hasil || !hasil.ok) {
+        return { ok: false, remote: terakhirRemote, changed: false, err: (hasil && hasil.err) || 'gagal' };
+      }
+      var jauh = hasil.found ? hasil.isi : null;
       if (!jauh) {
         terakhirRemote = null;
         return { ok: true, remote: null, changed: false };
@@ -98,7 +107,7 @@
   /* Kirim data lokal ke server. Tarik+gabung paksa dulu supaya kiriman dari
      perangkat lain tidak tertimpa, dan blokir jika tarikan gagal. */
   function kirim() {
-    if (!siap() || sedangKirim) return;
+    if (!boleh() || !siap() || sedangKirim) return;
     var tunggu = GAP - (Date.now() - terakhirKirim);
     if (tunggu > 0) {
       w.clearTimeout(kirim._t);
@@ -126,6 +135,12 @@
   }
 
   function mulai() {
+    if (!boleh()) {
+      if (w.Gate && w.Gate.mode() === 'pemilik') {
+        w.Gate.whenReady().then(function () { mulai(); });
+      }
+      return;
+    }
     if (!siap()) return;
     /* Tarik dulu. Hanya kirim saat awal bila server kosong atau data lokal
        punya isi lebih baru/lengkap — browser baru yang kosong tidak lagi

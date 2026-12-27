@@ -38,6 +38,8 @@
     isSyncing: false
   };
 
+  var pullAwalOk = false;      // pull cashflow sukses pada sesi ini
+  var pullWfAwalOk = false;    // pull workflow sukses pada sesi ini
   var pushTimer = null;
   var autoTimer = null;
   var isPulling = false;
@@ -56,6 +58,37 @@
   }
 
   function S() { return w.Store; }
+
+  /* Sync pemilik hanya jalan sesudah gerbang (kunci + sesi pemilik)
+     terbuka, dan berhenti lagi selama layar terkunci. Mode mitra
+     tidak pernah menyinkronkan cashflow/workflow pemilik. */
+  function bolehSync() {
+    if (!w.Gate) return true;
+    return w.Gate.mode() === 'pemilik' && w.Gate.isReady();
+  }
+  function tungguGerbangLaluSync() {
+    if (!w.Gate || w.Gate.mode() !== 'pemilik') return;
+    w.Gate.whenReady().then(function () {
+      if (bolehSync()) sync();
+    });
+  }
+  /* Label render awal: data lokal mungkin basi sampai merge pertama. */
+  function tampilLabelBasi(pesan) {
+    if (!w.document || !w.document.body || !w.document.body.appendChild) return;
+    var el = w.document.getElementById('syncStaleLabel');
+    if (!pesan) { if (el) el.remove(); return; }
+    if (!el) {
+      el = w.document.createElement('div');
+      el.id = 'syncStaleLabel';
+      el.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);' +
+        'bottom:calc(env(safe-area-inset-bottom,0px) + 74px);z-index:9998;' +
+        'background:#3a2f07;color:#ffe9a8;border:1px solid #8a6d1a;border-radius:999px;' +
+        'padding:6px 12px;font:600 11px/1.3 system-ui,sans-serif;pointer-events:none;' +
+        'max-width:92vw;text-align:center';
+      w.document.body.appendChild(el);
+    }
+    el.textContent = pesan;
+  }
 
   /* ------------------------------------------------------------
      Helper Gabung Transaksi (Dua Arah & Aman)
@@ -750,6 +783,7 @@
   }
 
   function pullWorkflow(silent) {
+    if (!bolehSync()) return Promise.resolve({ skipped: true, gated: true });
     if (isPullingWf) return wfPullPromise || Promise.resolve({ skipped: true });
     if (silent && (Date.now() - lastPullWfAt) < SILENT_COOLDOWN_MS) return Promise.resolve({ skipped: true });
     if (!w.Supa || typeof w.Supa.vaultGet !== 'function') return Promise.resolve({ skipped: true });
@@ -757,10 +791,14 @@
     isPullingWf = true;
     lastPullWfAt = Date.now();
     wfPullPromise = w.Supa.vaultGet(WORKFLOW_VAULT_KEY)
-      .then(function (baris) {
+      .then(function (hasil) {
         isPullingWf = false;
         wfPullPromise = null;
-        var remoteWf = (baris && baris.isi && typeof baris.isi === 'object') ? baris.isi : { months: {}, remindLastAt: null };
+        if (!hasil || !hasil.ok) {
+          return { ok: false, error: (hasil && hasil.err) || 'gagal' };
+        }
+        pullWfAwalOk = true;
+        var remoteWf = (hasil.found && hasil.isi && typeof hasil.isi === 'object') ? hasil.isi : { months: {}, remindLastAt: null };
         lastRemoteWorkflow = JSON.parse(JSON.stringify(remoteWf));
 
         var localWf = readLocalWorkflow();
@@ -788,6 +826,13 @@
   }
 
   function pushWorkflow() {
+    if (!bolehSync()) return Promise.resolve({ skipped: true, gated: true });
+    if (!pullWfAwalOk) {
+      // Push hanya sesudah pull workflow berhasil pada sesi ini.
+      return pullWorkflow(false).then(function (r) {
+        return (r && r.ok) ? pushWorkflow() : { pushed: false, ditolak: 'pull-awal-belum-berhasil' };
+      });
+    }
     if (wfPushTimer) {
       clearTimeout(wfPushTimer);
       wfPushTimer = null;
@@ -847,6 +892,7 @@
   }
 
   function scheduleWorkflowPush() {
+    if (!bolehSync()) { tungguGerbangLaluSync(); return; }
     if (wfPushTimer) clearTimeout(wfPushTimer);
     wfPushTimer = setTimeout(function () {
       wfPushTimer = null;
@@ -858,6 +904,7 @@
      PULL: Tarik data dari Supabase vault dan gabungkan ke lokal
      ------------------------------------------------------------ */
   function pull(silent) {
+    if (!bolehSync()) return Promise.resolve({ skipped: true, gated: true });
     if (isPulling) return Promise.resolve({ skipped: true });
     if (silent && (Date.now() - lastPullAt) < SILENT_COOLDOWN_MS) return Promise.resolve({ skipped: true });
     if (!w.Supa || typeof w.Supa.vaultGet !== 'function') return Promise.resolve({ skipped: true });
@@ -868,17 +915,26 @@
     status.isSyncing = true;
 
     return w.Supa.vaultGet(VAULT_KEY)
-      .then(function (baris) {
-        var remote = (baris && baris.isi) || null;
+      .then(function (hasil) {
+        if (!hasil || !hasil.ok) {
+          var errPull = new Error((hasil && hasil.err) || 'gagal');
+          errPull.code = hasil && hasil.code;
+          throw errPull;
+        }
+        pullAwalOk = true;
+        var remote = hasil.found ? hasil.isi : null;
         if (!remote || !remote.txs || !remote.txs.length) {
-          // Fallback: periksa cadangan harian terbaru bila cashflow_data masih kosong
+          // Fallback: periksa cadangan harian terbaru bila cashflow_data masih kosong.
+          // Error snapshot dibedakan dari kosong: bila gagal, remote
+          // cashflow (kosong) tetap dipakai, snapshot tidak ditimpa.
           return w.Supa.vaultGet('app:' + new Date().toISOString().slice(0, 10))
-            .then(function (snapBaris) {
-              if (snapBaris && snapBaris.isi && snapBaris.isi['projectnava.v3']) {
+            .then(function (snapHasil) {
+              if (snapHasil && snapHasil.ok && snapHasil.found && snapHasil.isi &&
+                  snapHasil.isi['projectnava.v3']) {
                 try {
-                  var parsedP = JSON.parse(snapBaris.isi['projectnava.v3']);
-                  var parsedM = snapBaris.isi['nava.mascim.local.v1'] ? JSON.parse(snapBaris.isi['nava.mascim.local.v1']) : null;
-                  var parsedB = snapBaris.isi['nava.bank.v1'] ? JSON.parse(snapBaris.isi['nava.bank.v1']) : null;
+                  var parsedP = JSON.parse(snapHasil.isi['projectnava.v3']);
+                  var parsedM = snapHasil.isi['nava.mascim.local.v1'] ? JSON.parse(snapHasil.isi['nava.mascim.local.v1']) : null;
+                  var parsedB = snapHasil.isi['nava.bank.v1'] ? JSON.parse(snapHasil.isi['nava.bank.v1']) : null;
                   return {
                     txs: parsedP.txs || [],
                     notes: parsedP.notes || [],
@@ -887,7 +943,7 @@
                     mascim: parsedM,
                     bank: parsedB
                   };
-                } catch (eP) { return null; }
+                } catch (eP) { return remote; }
               }
               return remote;
             });
@@ -897,10 +953,11 @@
       .then(function (remote) {
         isPulling = false;
         status.isSyncing = false;
-        if (!remote) return { added: 0, updated: 0 };
+        tampilLabelBasi(null);
+        if (!remote) return { ok: true, added: 0, updated: 0 };
 
         var store = S();
-        if (!store || !store.state) return { added: 0, updated: 0 };
+        if (!store || !store.state) return { ok: true, added: 0, updated: 0 };
 
         var localTxs = store.state.txs || [];
         var merged = mergeTxs(localTxs, remote.txs || []);
@@ -1049,14 +1106,16 @@
           }
         }
 
-        return { added: merged.added, updated: merged.updated, total: status.lastCount };
+        return { ok: true, added: merged.added, updated: merged.updated, total: status.lastCount };
       })
       .catch(function (err) {
         isPulling = false;
         status.isSyncing = false;
+        pullAwalOk = false;
         status.lastError = err && err.message ? err.message : String(err);
+        tampilLabelBasi('Data lokal — belum tersinkron, mungkin basi');
         emitSyncStatus();
-        return { error: status.lastError };
+        return { ok: false, error: status.lastError };
       });
   }
 
@@ -1064,6 +1123,10 @@
      PUSH: Kirim data lokal saat ini ke Supabase vault
      ------------------------------------------------------------ */
   function push() {
+    if (!bolehSync()) return Promise.resolve({ skipped: true, gated: true });
+    if (!pullAwalOk) {
+      return Promise.resolve({ pushed: false, ditolak: 'pull-awal-belum-berhasil' });
+    }
     if (pushTimer) {
       clearTimeout(pushTimer);
       pushTimer = null;
@@ -1170,6 +1233,7 @@
      ------------------------------------------------------------ */
   function schedulePush() {
     lastLocalMutationAt = Date.now();
+    if (!bolehSync()) { tungguGerbangLaluSync(); return; }
     if (pushTimer) clearTimeout(pushTimer);
     pushTimer = setTimeout(function () {
       pushTimer = null;
@@ -1181,12 +1245,17 @@
      SYNC: Tarik dulu (merge) lalu dorong hasilnya
      ------------------------------------------------------------ */
   function sync() {
+    if (!bolehSync()) return Promise.resolve({ skipped: true, gated: true });
     return pull().then(function (r) {
-      return push().then(function () { return r; });
+      if (!r || !r.ok) return r;   // pull gagal: JANGAN push
+      return push().then(function (p) {
+        return Object.assign({}, r, { pushed: !!(p && p.pushed), pushResult: p });
+      });
     });
   }
 
   function flushIfPending() {
+    if (!bolehSync()) return;
     try {
       var hasWfTimer = !!wfPushTimer;
       if (hasWfTimer) pushWorkflow();
@@ -1204,15 +1273,29 @@
   /* ------------------------------------------------------------
      Mulai & Event Listeners
      ------------------------------------------------------------ */
+  var _initDimulai = false;
   function init() {
-    // Tarik Workflow (Absensi & Payroll) lebih cepat agar langsung tampil saat dibuka
-    setTimeout(function () {
-      try { pullWorkflow(false); } catch (eWfInit) {}
-    }, 200);
-    // Sinkronisasi otomatis saat pertama kali dibuka
-    setTimeout(function () {
-      sync();
-    }, 800);
+    if (_initDimulai) return Promise.resolve(true);
+    _initDimulai = true;
+    if (w.Gate && w.Gate.mode() === 'pemilik') {
+      tampilLabelBasi('Memuat data lokal — memeriksa sinkronisasi…');
+      // Sesudah relock dibuka lagi, sinkronkan ulang.
+      w.addEventListener('alima:gate-ready', function () {
+        if (bolehSync()) sync();
+      });
+      w.Gate.whenReady().then(function () {
+        setTimeout(function () { try { pullWorkflow(false); } catch (eWfInit) {} }, 200);
+        setTimeout(function () { sync(); }, 800);
+      });
+    } else if (!w.Gate) {
+      setTimeout(function () {
+        try { pullWorkflow(false); } catch (eWfInit) {}
+      }, 200);
+      setTimeout(function () {
+        sync();
+      }, 800);
+    }
+    // Mode mitra: tidak ada sync pemilik sama sekali.
 
     // Sinkronisasi saat kembali aktif atau sebelum meninggalkan tab/aplikasi
     document.addEventListener('visibilitychange', function () {
@@ -1240,6 +1323,7 @@
 
     // Deteksi perubahan dari tab/jendela lain
     w.addEventListener('storage', function (e) {
+      if (!bolehSync()) return;
       if (e && e.key && (e.key === 'projectnava.v3' || e.key === 'nava.mascim.local.v1')) {
         try { if (w.Store && w.Store.load) w.Store.load(); } catch (err) {}
         try { if (w.TxUI && w.TxUI.render) w.TxUI.render(); } catch (err) {}
@@ -1273,7 +1357,7 @@
     pullPool: function () { return Promise.resolve({ added: 0 }); },
     isConfigured: function () { return true; },
     hasInitData: function () { return true; },
-    getStatus: function () { return Object.assign({}, status); },
+    getStatus: function () { return Object.assign({}, status, { pullAwalOk: pullAwalOk }); },
     getConfig: function () { return { baseUrl: 'https://tpolunkalvyrrwodvdov.supabase.co', autoPush: true }; },
     configure: function () { return true; },
     discover: function () { return Promise.resolve('https://tpolunkalvyrrwodvdov.supabase.co'); },
