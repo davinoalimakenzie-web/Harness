@@ -1,0 +1,128 @@
+/* ===================================================================
+   ruang-proxy.js — Lapisan transport untuk Ruang Muse (web_fullstack).
+
+   Di hosting biasa (tgcloud/Vercel) berkas ini TIDAK mengubah apa pun:
+   fetch berjalan langsung seperti sebelumnya.
+
+   Di dalam Ruang Muse, CSP ruang memblokir fetch browser ke host
+   luar (penyebab "Tidak Bisa Memeriksa Kunci (Failed to fetch)" pada
+   ruang statis). Pembungkus ruang menyuntikkan
+   window.__ALIMA_PROXY__ SEBELUM skrip aplikasi dimuat; fungsi itu
+   meneruskan permintaan ke server action same-origin ruang, yang
+   melakukan fetch keluar (egress proxy platform) dengan allowlist
+   ketat. Kontraknya:
+
+     __ALIMA_PROXY__({ method, url, headers, body })
+       -> Promise<{ status, headers?, bodyText }>
+
+   headers: objek polos nama->nilai. body: string atau null.
+   bodyText: teks respons mentah dari server tujuan.
+
+   Yang dialihkan hanya:
+   - dua host Supabase aplikasi (prototipe vault/notas + produk
+     Daftar Pantau), persis host-nya;
+   - Yahoo Finance chart (quote Nava Trader) termasuk bentuk yang
+     dibungkus CORS-proxy lama (diurai kembali ke URL Yahoo-nya,
+     CORS-proxy publik tidak pernah dihubungi dari ruang);
+   - endpoint lokal /api/market, /api/quote, /api/alerts*,
+     /api/push/*, /api/reminders/* (dilayani server action ruang).
+   Permintaan lain (aset same-origin, data/market.json, dll) lewat
+   fetch asli. Token/PIN tidak dicatat di sini; hanya diteruskan
+   dalam memori ke server action, sama seperti fetch langsung.
+   =================================================================== */
+(function (w) {
+  'use strict';
+  if (typeof w.fetch !== 'function' || w.__alimaProxyTerpasang) return;
+  var fetchAsli = w.fetch.bind(w);
+  w.__alimaProxyTerpasang = true;
+
+  var HOST_SUPABASE = {
+    'tpolunkalvyrrwodvdov.supabase.co': true,
+    'umqkeugyafavgjcotlrd.supabase.co': true
+  };
+
+  function urlTujuan(input) {
+    var mentah = typeof input === 'string' ? input
+      : (input && typeof input.url === 'string' ? input.url : '');
+    if (!mentah) return null;
+    var u;
+    try { u = new URL(mentah, w.location.href); } catch (e) { return null; }
+    if (HOST_SUPABASE[u.hostname]) return u.href;
+    if (u.hostname === 'query1.finance.yahoo.com' &&
+        u.pathname.indexOf('/v8/finance/chart/') === 0) return u.href;
+    // Bentuk lama: https://proxy.cors.dev/?url=<yahoo> dan
+    // https://api.allorigins.win/raw?url=<yahoo>. Urai ke Yahoo-nya;
+    // proxy publik itu sendiri tidak boleh dihubungi.
+    if (u.hostname === 'proxy.cors.dev' || u.hostname === 'api.allorigins.win') {
+      var dalam = u.searchParams.get('url') || '';
+      try {
+        var y = new URL(dalam);
+        if (y.hostname === 'query1.finance.yahoo.com' &&
+            y.pathname.indexOf('/v8/finance/chart/') === 0) return y.href;
+      } catch (e) {}
+      return null;
+    }
+    if (u.origin === w.location.origin &&
+        /^\/api\/(market|quote|alerts|push|reminders)(\/|$|\?)/.test(u.pathname)) {
+      return u.pathname + u.search;
+    }
+    return null;
+  }
+
+  function headerPolos(h) {
+    var out = {};
+    if (!h) return out;
+    try {
+      if (typeof h.forEach === 'function') {
+        h.forEach(function (v, k) { out[k] = v; });
+        return out;
+      }
+    } catch (e) {}
+    if (Array.isArray(h)) {
+      h.forEach(function (p) { if (p && p.length >= 2) out[p[0]] = p[1]; });
+      return out;
+    }
+    Object.keys(h).forEach(function (k) { out[k] = h[k]; });
+    return out;
+  }
+
+  w.fetch = function (input, opsi) {
+    var proksi = w.__ALIMA_PROXY__;
+    if (typeof proksi !== 'function') return fetchAsli(input, opsi);
+    var tujuan = urlTujuan(input);
+    if (!tujuan) return fetchAsli(input, opsi);
+    opsi = opsi || {};
+    var method = String(opsi.method ||
+      (input && input.method) || 'GET').toUpperCase();
+    var body = opsi.body == null ? null : opsi.body;
+    if (body !== null && typeof body !== 'string') {
+      // Body non-teks tidak dipakai aplikasi ke host-host ini;
+      // jangan diam-diam mengubahnya.
+      return fetchAsli(input, opsi);
+    }
+    var headers = headerPolos(opsi.headers ||
+      (input && input.headers));
+    return Promise.resolve()
+      .then(function () {
+        return proksi({ method: method, url: tujuan, headers: headers, body: body });
+      })
+      .then(function (r) {
+        if (!r || typeof r.status !== 'number') {
+          throw new TypeError('Failed to fetch');
+        }
+        var teks = r.bodyText == null ? '' : String(r.bodyText);
+        if (typeof w.Response === 'function') {
+          return new w.Response(teks === '' ? null : teks, {
+            status: r.status,
+            headers: r.headers || { 'Content-Type': 'application/json' }
+          });
+        }
+        return {
+          ok: r.status >= 200 && r.status < 300,
+          status: r.status,
+          text: function () { return Promise.resolve(teks); },
+          json: function () { return Promise.resolve(JSON.parse(teks)); }
+        };
+      });
+  };
+})(window);
