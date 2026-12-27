@@ -328,13 +328,15 @@
   function statusTeknisi(t) {
     var sub = t.subscription || {};
     if (t.verifikasi_status === 'menunggu' || sub.status === 'menunggu_verifikasi') {
-      return { kode: 'menunggu', label: 'Menunggu verifikasi', kelas: 'menunggu' };
+      return { kode: 'menunggu', label: 'Menunggu verifikasi OTP', kelas: 'menunggu' };
     }
     if (t.verifikasi_status === 'ditolak') {
       return { kode: 'terkunci', label: 'Ditolak', kelas: 'terkunci' };
     }
     var sisa = hariAntara(state.hariServer || hariIniWib(), tanggalSaja(sub.jatuh_tempo));
-    if (sub.status === 'berhenti' || (sisa != null && sisa < -7)) {
+    if (sub.status === 'berhenti' ||
+        (sub.status === 'trial' && sisa != null && sisa < 0) ||
+        (sisa != null && sisa < -7)) {
       return { kode: 'terkunci', label: 'Terkunci', kelas: 'terkunci' };
     }
     if (sub.status === 'trial') return { kode: 'trial', label: 'Trial', kelas: 'trial' };
@@ -346,11 +348,12 @@
   }
   function sisaTeks(t) {
     var sub = t.subscription || {};
-    if (!sub.jatuh_tempo || statusTeknisi(t).kode === 'menunggu') return 'Trial belum jalan';
+    if (!sub.jatuh_tempo) return '-';
     var sisa = hariAntara(state.hariServer || hariIniWib(), tanggalSaja(sub.jatuh_tempo));
     if (sisa == null) return '-';
     if (sisa > 0) return sisa + ' hari lagi';
     if (sisa === 0) return 'Jatuh tempo hari ini';
+    if (sub.status === 'trial') return 'Trial berakhir ' + Math.abs(sisa) + ' hari lalu';
     if (sisa >= -7) return 'Lewat ' + Math.abs(sisa) + ' hari, masa tenggang';
     return 'Lewat ' + Math.abs(sisa) + ' hari';
   }
@@ -361,7 +364,7 @@
     return pastikanAdmin().then(function (admin) {
       if (!admin) { state.teknisi = []; return null; }
       return Promise.all([
-        request('/rest/v1/shops?select=id,owner_id,nama_aplikasi,nama_teknisi,alamat_kota,whatsapp,verifikasi_status,urutan_pelanggan,hapus_diminta_pada,created_at&order=created_at.asc'),
+        request('/rest/v1/shops?select=id,owner_id,nama_aplikasi,nama_teknisi,alamat_kota,whatsapp,whatsapp_norm,verifikasi_status,verifikasi_jalur,is_internal,urutan_pelanggan,hapus_diminta_pada,created_at&order=created_at.asc'),
         request('/rest/v1/subscriptions?select=shop_id,status,mulai_pada,jatuh_tempo,harga_bulanan,updated_at'),
         request('/rest/v1/payment_claims?select=id,shop_id,jumlah,status,created_at,confirmed_at&order=created_at.desc'),
         request('/rest/v1/subscription_payments?select=id,shop_id,jumlah,dibayar_pada,catatan&order=dibayar_pada.desc'),
@@ -382,7 +385,9 @@
           if (!bayarPerToko[p.shop_id]) bayarPerToko[p.shop_id] = p;
         });
         state.hariServer = tanggalSaja(r[4]) || hariIniWib();
-        state.teknisi = shops.map(function (shop) {
+        state.teknisi = shops.filter(function (shop) {
+          return !shop.is_internal;
+        }).map(function (shop) {
           var klaim = klaimPerToko[shop.id] || [];
           var pending = klaim.filter(function (k) { return k.status === 'pending'; })[0] || null;
           var terakhirKlaim = klaim[0] || null;
@@ -640,7 +645,7 @@
       var sesi = normalSesi(data);
       if (!sesi || !sesi.user) throw new Error('Server tidak menerbitkan sesi teknisi.');
       /* Pastikan sesi ini benar milik toko yang dipilih. */
-      return request('/rest/v1/shop_members?select=peran,shops(id,nama_aplikasi,nama_teknisi,alamat_kota,whatsapp,verifikasi_status,urutan_pelanggan,hapus_diminta_pada,created_at)' +
+      return request('/rest/v1/shop_members?select=peran,shops(id,nama_aplikasi,nama_teknisi,alamat_kota,whatsapp,whatsapp_norm,verifikasi_status,verifikasi_jalur,is_internal,urutan_pelanggan,hapus_diminta_pada,created_at)' +
         '&user_id=eq.' + encodeURIComponent(sesi.user.id) + '&limit=1',
         { bearer: sesi.access_token })
         .then(function (rows) {
@@ -821,10 +826,10 @@
       '<span class="dp-card-top"><span class="dp-nama">' + esc(t.nama_teknisi || '-') + '</span>' +
       badgeStatus(t) + '</span>' +
       '<span class="dp-konter">' + esc(t.nama_aplikasi || 'Konter') + '</span>' +
-      '<span class="dp-meta">WA ' + esc(t.whatsapp || '-') +
+      '<span class="dp-meta">WA ' + esc(t.whatsapp_norm || t.whatsapp || '-') +
       (t.urutan_pelanggan ? ' · pelanggan ke-' + esc(t.urutan_pelanggan) : '') + '</span>' +
       '<span class="dp-meta">' + esc(sisaTeks(t)) +
-      (sub.jatuh_tempo && statusTeknisi(t).kode !== 'menunggu'
+      (sub.jatuh_tempo
         ? ' · jatuh tempo ' + esc(formatTanggal(sub.jatuh_tempo)) : '') +
       ' · ' + esc(rp(sub.harga_bulanan || 49000)) + '/bulan</span>' +
       (t.klaimPending
@@ -839,8 +844,14 @@
     var status = statusTeknisi(t);
     var aksi = '';
     if (status.kode === 'menunggu') {
-      aksi += '<button type="button" class="btn primary block" data-dp-verifikasi="' + esc(t.id) +
-        '">Verifikasi &amp; Mulai Trial</button>' +
+      aksi += '<label class="dp-label" for="dpOtpKode">Kode OTP dari WA teknisi</label>' +
+        '<input id="dpOtpKode" class="dp-input" type="text" inputmode="numeric" maxlength="6" ' +
+        'autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" ' +
+        'placeholder="6 digit" style="text-transform:none;text-align:center;letter-spacing:4px;font-size:18px">' +
+        '<button type="button" class="btn primary block" data-dp-verifikasi-otp="' + esc(t.id) +
+        '">Verifikasi Kode OTP</button>' +
+        '<button type="button" class="btn ghost block" data-dp-verifikasi="' + esc(t.id) +
+        '">Verifikasi Manual (tanpa kode, cadangan)</button>' +
         '<button type="button" class="btn ghost block" data-dp-tolak="' + esc(t.id) +
         '">Tolak &amp; Hapus Pendaftaran</button>';
     }
@@ -849,13 +860,13 @@
         esc(t.klaimPending.id) + '">Konfirmasi Bayar ' + esc(rp(t.klaimPending.jumlah)) +
         ' &amp; Tambah 30 Hari</button>';
     }
-    if (status.kode !== 'menunggu' && t.whatsapp) {
+    if (t.whatsapp_norm || t.whatsapp) {
       aksi += '<button type="button" class="btn primary block" data-dp-akses="' + esc(t.id) +
         '">🛟 Akses Akun Teknisi</button>';
     }
     if (status.kode !== 'menunggu') {
       aksi += '<button type="button" class="btn ghost block" data-dp-reset-pin="' + esc(t.id) +
-        '" data-wa="' + esc(t.whatsapp || '') + '">Reset PIN (setelah verifikasi WA manual)</button>' +
+        '" data-wa="' + esc(t.whatsapp_norm || t.whatsapp || '') + '">Reset PIN (setelah verifikasi WA manual)</button>' +
         '<button type="button" class="btn ghost block dp-danger-btn" data-dp-hapus="' + esc(t.id) +
         '">Hapus Akun &amp; Data Teknisi</button>';
     }
@@ -864,7 +875,10 @@
       '<div class="dp-card-top"><h3>' + esc(t.nama_teknisi || '-') + '</h3>' + badgeStatus(t) + '</div>' +
       '<p class="dp-konter">' + esc(t.nama_aplikasi || 'Konter') + '</p>' +
       '<dl class="dp-dl">' +
-      '<div><dt>Nomor WA</dt><dd>' + esc(t.whatsapp || '-') + '</dd></div>' +
+      '<div><dt>Nomor WA</dt><dd>' + esc(t.whatsapp_norm || t.whatsapp || '-') + '</dd></div>' +
+      '<div><dt>Verifikasi</dt><dd>' + esc(t.verifikasi_status === 'terverifikasi'
+        ? 'Terverifikasi' + (t.verifikasi_jalur ? ' via ' + t.verifikasi_jalur : '')
+        : 'Menunggu verifikasi OTP (trial sudah jalan)') + '</dd></div>' +
       '<div><dt>Kota</dt><dd>' + esc(t.alamat_kota || '-') + '</dd></div>' +
       '<div><dt>Urutan promo</dt><dd>' + (t.urutan_pelanggan ? 'Pelanggan ke-' + esc(t.urutan_pelanggan) : 'Belum terverifikasi') + '</dd></div>' +
       '<div><dt>Harga bulanan</dt><dd>' + esc(rp(sub.harga_bulanan || 49000)) + '</dd></div>' +
@@ -881,9 +895,9 @@
       (t.hapus_diminta_pada
         ? '<p class="dp-alert dp-alert-danger">Teknisi mengajukan hapus akun pada ' +
           esc(formatTanggal(t.hapus_diminta_pada)) + '.</p>' : '') +
-      (t.whatsapp
+      ((t.whatsapp_norm || t.whatsapp)
         ? '<a class="btn ghost block dp-wa" target="_blank" rel="noopener noreferrer" href="https://wa.me/' +
-          esc(t.whatsapp) + '">Chat WA Teknisi</a>' : '') +
+          esc(t.whatsapp_norm || t.whatsapp) + '">Chat WA Teknisi</a>' : '') +
       aksi +
       (t.auditDukungan && t.auditDukungan.length
         ? '<p class="hint">Audit Mode Dukungan terakhir: ' +
@@ -891,7 +905,7 @@
             return esc(a.kejadian === 'masuk' ? 'masuk' : 'keluar') + ' ' +
               esc(formatWaktuWib(a.created_at));
           }).join(' · ') + '</p>' : '') +
-      '<p class="hint">Aksi admin dijalankan server dengan sesi admin pusat. Verifikasi memulai trial 14 hari dan menentukan harga promo. Konfirmasi bayar mencatat pemasukan Jasa Sewa Aplikasi di Cashflow Alima ini tanpa dobel. Akses Akun Teknisi hanya bila teknisi memberi PIN-nya sendiri untuk dibantu; sesudah selesai sarankan teknisi mengganti PIN.</p>' +
+      '<p class="hint">Aksi admin dijalankan server dengan sesi admin pusat. Trial 14 hari langsung jalan sejak teknisi daftar; verifikasi OTP/manual menetapkan urutan promo + harga tanpa me-reset trial. Konfirmasi bayar mencatat pemasukan Jasa Sewa Aplikasi di Cashflow Alima ini tanpa dobel. Akses Akun Teknisi hanya bila teknisi memberi PIN-nya sendiri untuk dibantu; sesudah selesai sarankan teknisi mengganti PIN.</p>' +
       '</div>';
   }
   function tampilanAkses(t) {
@@ -1144,19 +1158,48 @@
         render();
       });
     });
+    Array.prototype.forEach.call(panel.querySelectorAll('[data-dp-verifikasi-otp]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var input = panel.querySelector('#dpOtpKode');
+        var kode = input ? String(input.value || '').replace(/\D/g, '') : '';
+        if (kode.length !== 6) {
+          toast('Masukkan kode 6 digit dari WA teknisi dulu.');
+          if (input) input.focus();
+          return;
+        }
+        btn.disabled = true;
+        btn.textContent = 'Memproses...';
+        rpc('admin_verifikasi_otp', { p_shop: btn.dataset.dpVerifikasiOtp, p_kode: kode })
+          .then(function (h) {
+            if (h && h.ok) {
+              toast('Terverifikasi via OTP. Pelanggan ke-' + h.urutan_pelanggan + ', ' +
+                rp(h.harga_bulanan) + '/bulan, jatuh tempo ' + formatTanggal(h.jatuh_tempo) + '.');
+              state.detailId = null;
+              return muatData();
+            }
+            btn.disabled = false;
+            btn.textContent = 'Verifikasi Kode OTP';
+            toast((h && h.pesan) || 'Kode tidak cocok.');
+          }).catch(function (e) {
+            btn.disabled = false;
+            btn.textContent = 'Verifikasi Kode OTP';
+            toast((e && e.message) || 'Gagal verifikasi OTP.');
+          });
+      });
+    });
     Array.prototype.forEach.call(panel.querySelectorAll('[data-dp-verifikasi]'), function (btn) {
       btn.addEventListener('click', function () {
-        if (!w.confirm('Sudah pastikan nomor WA ini benar milik teknisi? Verifikasi memulai trial 14 hari.')) return;
+        if (!w.confirm('Verifikasi manual tanpa kode OTP. Sudah pastikan nomor WA ini benar milik teknisi (mis. datang langsung)?')) return;
         jalankanAksi(btn, rpc('admin_verifikasi_toko', { p_shop: btn.dataset.dpVerifikasi }),
           function (h) {
-            return 'Terverifikasi. Pelanggan ke-' + h.urutan_pelanggan + ', ' +
-              rp(h.harga_bulanan) + '/bulan, trial sampai ' + formatTanggal(h.jatuh_tempo) + '.';
+            return 'Terverifikasi manual. Pelanggan ke-' + h.urutan_pelanggan + ', ' +
+              rp(h.harga_bulanan) + '/bulan, jatuh tempo ' + formatTanggal(h.jatuh_tempo) + '.';
           });
       });
     });
     Array.prototype.forEach.call(panel.querySelectorAll('[data-dp-tolak]'), function (btn) {
       btn.addEventListener('click', function () {
-        if (!w.confirm('Tolak dan hapus pendaftaran ini? Nomor WA-nya bebas dipakai pemilik aslinya.')) return;
+        if (!w.confirm('Tolak dan hapus pendaftaran ini? Akun terhapus, tetapi riwayat trial nomor WA ini tetap tercatat (tidak dapat trial baru).')) return;
         jalankanAksi(btn, rpc('admin_hapus_akun', { p_shop: btn.dataset.dpTolak }),
           'Pendaftaran ditolak dan dihapus.');
       });
