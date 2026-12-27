@@ -1,0 +1,16 @@
+# Jalur cadangan Vercel Cashflow Alima pribadi: hanya frontend statis
+# di public/ yang dideploy. Screenshot AI Studio (23 MB, tidak dirujuk
+# aplikasi) dan kode server Telegram tidak ikut terpublikasi.
+public/assets/aistudio
+.data
+node_modules
+.github
+server
+server.js
+package.json
+package-lock.json
+bun.lock
+tgcloud.jsonc
+metadata.json
+.env.example
+docs
