@@ -48,6 +48,10 @@
   var pushPromise = null;
   var lastPullAt = 0;
   var lastLocalMutationAt = 0;
+  var pullPromise = null;        // pull yang sedang berjalan (dibagi pemanggil)
+  var lastRemoteCashflow = null; // salinan remote cashflow terakhir (basis union push)
+  var retryPullTimer = null;
+  var retryPullKe = 0;
 
   function emitSyncStatus() {
     try {
@@ -72,7 +76,9 @@
       if (bolehSync()) sync();
     });
   }
-  /* Label render awal: data lokal mungkin basi sampai merge pertama. */
+  /* Label kejujuran sinkron: selama pull pertama belum berhasil, data
+     lokal di layar TIDAK boleh tampak final. Label menetap sampai pull
+     sukses, dan bisa diketuk untuk mencoba lagi sekarang. */
   function tampilLabelBasi(pesan) {
     if (!w.document || !w.document.body || !w.document.body.appendChild) return;
     var el = w.document.getElementById('syncStaleLabel');
@@ -80,14 +86,28 @@
     if (!el) {
       el = w.document.createElement('div');
       el.id = 'syncStaleLabel';
+      el.setAttribute('role', 'button');
       el.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);' +
-        'bottom:calc(env(safe-area-inset-bottom,0px) + 74px);z-index:9998;' +
+        'bottom:calc(env(safe-area-inset-bottom,0px) + 82px);z-index:9998;' +
         'background:#3a2f07;color:#ffe9a8;border:1px solid #8a6d1a;border-radius:999px;' +
-        'padding:6px 12px;font:600 11px/1.3 system-ui,sans-serif;pointer-events:none;' +
-        'max-width:92vw;text-align:center';
+        'padding:8px 14px;font:700 12px/1.35 system-ui,sans-serif;cursor:pointer;' +
+        'max-width:92vw;text-align:center;box-shadow:0 4px 16px rgba(0,0,0,.45)';
+      el.addEventListener('click', function () { sync(); });
       w.document.body.appendChild(el);
     }
     el.textContent = pesan;
+  }
+  /* Pull gagal dicoba lagi sendiri (5/15/30 detik, lalu berkala 30
+     detik yang sudah ada) supaya ruang tidak menetap basi hanya karena
+     satu kegagalan proxy/timeout sesudah PIN. */
+  function jadwalRetryPull() {
+    if (retryPullTimer || !bolehSync()) return;
+    var jeda = [5000, 15000, 30000][Math.min(retryPullKe, 2)];
+    retryPullKe++;
+    retryPullTimer = setTimeout(function () {
+      retryPullTimer = null;
+      if (bolehSync() && !(w.document && w.document.hidden)) pull(false);
+    }, jeda);
   }
 
   /* ------------------------------------------------------------
@@ -102,12 +122,20 @@
       return t.id || t.idem_key || null;
     }
 
-    // Masukkan remote terlebih dahulu
+    // Masukkan remote terlebih dahulu (dedupe per id/idem_key: cloud
+    // yang terlanjur berisi duplikat tidak menggandakan tampilan).
     (remoteList || []).forEach(function (r) {
       var k = getKey(r);
       if (!k) return;
+      var sudah = (r.id && byKey[r.id]) || (r.idem_key && byKey[r.idem_key]);
+      if (sudah) {
+        var tBaru = r.updated_at || r.created_at || '';
+        var tLama = sudah.updated_at || sudah.created_at || '';
+        if (tBaru > tLama) Object.assign(sudah, r);
+        return;
+      }
       var copy = Object.assign({}, r);
-      byKey[r.id] = copy;
+      if (r.id) byKey[r.id] = copy;
       if (r.idem_key) byKey[r.idem_key] = copy;
       result.push(copy);
     });
@@ -130,46 +158,37 @@
         added++;
         remoteNeedsPush = true;
       } else {
-        var changed = false;
-        // 1. Tombstone soft delete vs pemulihan (restore) terbaru
-        if (l.deleted_at && !match.deleted_at) {
-          if (match.restored_at && match.restored_at > l.deleted_at) {
-            l.deleted_at = null;
-            l.restored_at = match.restored_at;
-            l.updated_at = match.updated_at || match.restored_at;
-            changed = true;
-          } else {
-            match.deleted_at = l.deleted_at;
-            match.updated_at = l.updated_at || l.deleted_at;
-            changed = true;
-            remoteNeedsPush = true;
-          }
-        } else if (match.deleted_at && !l.deleted_at) {
-          if (l.restored_at && l.restored_at > match.deleted_at) {
-            match.deleted_at = null;
-            match.restored_at = l.restored_at;
-            match.updated_at = l.updated_at || l.restored_at;
-            changed = true;
-            remoteNeedsPush = true;
-          } else {
-            l.deleted_at = match.deleted_at;
-            l.updated_at = match.updated_at || match.deleted_at;
-            changed = true;
-          }
+        /* Terbaru menang per entri, termasuk tombstone: hapus vs
+           edit/pulihkan diputuskan dari cap waktu paling baru, bukan
+           hapus selalu menang. Waktu edit = updated_at (restore/remove
+           mengisinya), cadangan restored_at/deleted_at/created_at. */
+        function waktuEntri(t) {
+          return t.updated_at || t.restored_at || t.deleted_at || t.created_at || '';
         }
-
-        // 2. Data terbaru menang (perbandingan waktu)
-        var lTime = l.updated_at || l.created_at || '';
-        var mTime = match.updated_at || match.created_at || '';
+        var lTime = waktuEntri(l);
+        var mTime = waktuEntri(match);
+        // Bandingkan tanpa peka urutan field (normalisasi lokal
+        // mengurutkan field berbeda dari salinan cloud).
+        function sidik(t) {
+          return Object.keys(t).sort().map(function (k) {
+            return k + '=' + JSON.stringify(t[k]);
+          }).join('|');
+        }
+        var samaIsi = sidik(l) === sidik(match);
+        if (samaIsi) return;
         if (lTime > mTime) {
           Object.assign(match, l);
-          changed = true;
           remoteNeedsPush = true;
-        } else if (mTime > lTime) {
+          updated++;
+        } else {
+          /* Remote lebih baru, atau seri tetapi isi beda: cloud adalah
+             acuan bersama antarperangkat (lokal origin baru bisa
+             ter-normalisasi/terpotong field-nya), jadi remote menang
+             dan lokal diperbarui. Edit lokal sah selalu menaikkan
+             updated_at, sehingga tidak kalah oleh aturan seri ini. */
           Object.assign(l, match);
-          changed = true;
+          updated++;
         }
-        if (changed) updated++;
       }
     });
 
@@ -408,10 +427,19 @@
           res.push(copyL);
           map[l.id] = copyL;
         } else {
-          var lTime = (timeProp ? l[timeProp] : '') || l.updatedAt || l.createdAt || '';
-          var mTime = (timeProp ? match[timeProp] : '') || match.updatedAt || match.createdAt || '';
-          if (lTime >= mTime) Object.assign(match, l);
-          else Object.assign(l, match);
+          /* Edit part/payment tidak selalu mengubah createdAt; pakai cap
+             terbesar dari updatedAt/createdAt supaya edit terbaru dari
+             perangkat mana pun menang, bukan salinan basi lokal. */
+          function waktuM(x) {
+            var a = x.updatedAt || '', b = x.createdAt || '';
+            var c = timeProp ? (x[timeProp] || '') : '';
+            return a > b ? (a > c ? a : c) : (b > c ? b : c);
+          }
+          var lTime = waktuM(l);
+          var mTime = waktuM(match);
+          if (lTime > mTime) Object.assign(match, l);
+          else if (mTime > lTime) Object.assign(l, match);
+          else if (JSON.stringify(l) !== JSON.stringify(match)) Object.assign(l, match);
         }
       });
       return res;
@@ -905,56 +933,98 @@
      ------------------------------------------------------------ */
   function pull(silent) {
     if (!bolehSync()) return Promise.resolve({ skipped: true, gated: true });
-    if (isPulling) return Promise.resolve({ skipped: true });
-    if (silent && (Date.now() - lastPullAt) < SILENT_COOLDOWN_MS) return Promise.resolve({ skipped: true });
+    /* Pull yang sedang berjalan dibagi ke semua pemanggil: dulu
+       pemanggil kedua menerima {skipped} tanpa ok, sehingga sync()
+       menyerah dan tidak ada yang menunggu hasil sebenarnya. */
+    if (isPulling && pullPromise) return pullPromise;
+    if (silent && pullAwalOk && (Date.now() - lastPullAt) < SILENT_COOLDOWN_MS) {
+      return Promise.resolve({ ok: true, skipped: true });
+    }
     if (!w.Supa || typeof w.Supa.vaultGet !== 'function') return Promise.resolve({ skipped: true });
 
     isPulling = true;
     var pullStartedAt = Date.now();
     lastPullAt = pullStartedAt;
     status.isSyncing = true;
+    emitSyncStatus();
+    if (!pullAwalOk) {
+      tampilLabelBasi('Memuat data terbaru dari server…');
+    }
 
-    return w.Supa.vaultGet(VAULT_KEY)
+    pullPromise = w.Supa.vaultGet(VAULT_KEY)
       .then(function (hasil) {
         if (!hasil || !hasil.ok) {
           var errPull = new Error((hasil && hasil.err) || 'gagal');
           errPull.code = hasil && hasil.code;
           throw errPull;
         }
-        pullAwalOk = true;
         var remote = hasil.found ? hasil.isi : null;
-        if (!remote || !remote.txs || !remote.txs.length) {
-          // Fallback: periksa cadangan harian terbaru bila cashflow_data masih kosong.
-          // Error snapshot dibedakan dari kosong: bila gagal, remote
-          // cashflow (kosong) tetap dipakai, snapshot tidak ditimpa.
-          return w.Supa.vaultGet('app:' + new Date().toISOString().slice(0, 10))
-            .then(function (snapHasil) {
-              if (snapHasil && snapHasil.ok && snapHasil.found && snapHasil.isi &&
-                  snapHasil.isi['projectnava.v3']) {
-                try {
-                  var parsedP = JSON.parse(snapHasil.isi['projectnava.v3']);
-                  var parsedM = snapHasil.isi['nava.mascim.local.v1'] ? JSON.parse(snapHasil.isi['nava.mascim.local.v1']) : null;
-                  var parsedB = snapHasil.isi['nava.bank.v1'] ? JSON.parse(snapHasil.isi['nava.bank.v1']) : null;
-                  return {
-                    txs: parsedP.txs || [],
-                    notes: parsedP.notes || [],
-                    accounts: parsedP.accounts || [],
-                    categories: (parsedP.settings && parsedP.settings.categories) || [],
-                    mascim: parsedM,
-                    bank: parsedB
-                  };
-                } catch (eP) { return remote; }
-              }
-              return remote;
-            });
+        /* Baris ada tetapi bentuknya rusak = error, bukan kosong:
+           pull gagal berlabel basi dan push ditahan. */
+        if (remote && !Array.isArray(remote.txs)) {
+          throw new Error('data-cloud-rusak');
         }
-        return remote;
+        pullAwalOk = true;
+        retryPullKe = 0;
+        if (remote && remote.txs.length) return remote;
+        /* cashflow_data kosong/tidak ada: fallback snapshot harian
+           (hari ini, lalu kemarin — Telegram mungkin terakhir dibuka
+           kemarin). Error snapshot dibedakan dari kosong: bila gagal,
+           remote cashflow kosong tetap dipakai dan snapshot tidak
+           ditimpa; hasil snapshot digabung, bukan menggantikan
+           mascim/bank remote yang mungkin ada. */
+        function dariSnapshot(snapHasil) {
+          if (!snapHasil || !snapHasil.ok || !snapHasil.found || !snapHasil.isi ||
+              !snapHasil.isi['projectnava.v3']) return null;
+          try {
+            var parsedP = JSON.parse(snapHasil.isi['projectnava.v3']);
+            if (!parsedP || !Array.isArray(parsedP.txs) || !parsedP.txs.length) return null;
+            return {
+              txs: parsedP.txs,
+              notes: parsedP.notes || [],
+              accounts: parsedP.accounts || [],
+              categories: (parsedP.settings && parsedP.settings.categories) || [],
+              noteCategories: (parsedP.settings && parsedP.settings.noteCategories) || [],
+              targetFinancial: (parsedP.settings && parsedP.settings.targetFinancial) || null,
+              mascim: snapHasil.isi['nava.mascim.local.v1']
+                ? JSON.parse(snapHasil.isi['nava.mascim.local.v1']) : null,
+              bank: snapHasil.isi['nava.bank.v1']
+                ? JSON.parse(snapHasil.isi['nava.bank.v1']) : null
+            };
+          } catch (eP) { return null; }
+        }
+        function gabungSnapshot(snap) {
+          if (!snap) return remote;
+          if (!remote) return snap;
+          return Object.assign({}, snap, {
+            mascim: remote.mascim || snap.mascim,
+            bank: remote.bank || snap.bank,
+            notes: (remote.notes && remote.notes.length) ? remote.notes : snap.notes
+          });
+        }
+        var hariIni = new Date();
+        var kemarin = new Date(hariIni.getTime() - 86400000);
+        return w.Supa.vaultGet('app:' + hariIni.toISOString().slice(0, 10))
+          .then(function (snapHasil) {
+            var snap = dariSnapshot(snapHasil);
+            if (snap) return gabungSnapshot(snap);
+            return w.Supa.vaultGet('app:' + kemarin.toISOString().slice(0, 10))
+              .then(function (snapKemarin) {
+                return gabungSnapshot(dariSnapshot(snapKemarin));
+              });
+          });
       })
       .then(function (remote) {
         isPulling = false;
+        pullPromise = null;
         status.isSyncing = false;
         tampilLabelBasi(null);
-        if (!remote) return { ok: true, added: 0, updated: 0 };
+        /* Cloud kosong yang sah (server menjawab, baris tidak ada):
+           lanjutkan alur yang sama — lokal ditampilkan apa adanya dan
+           didorong untuk mengisi cloud. Bukan jalan pintas tanpa
+           status/render seperti sebelumnya. */
+        if (!remote) remote = { txs: [] };
+        lastRemoteCashflow = JSON.parse(JSON.stringify(remote));
 
         var store = S();
         if (!store || !store.state) return { ok: true, added: 0, updated: 0 };
@@ -986,14 +1056,22 @@
           : (store.state.settings && store.state.settings.categories || []);
         var catsChanged = !!(remote.categories && remote.categories.length &&
           JSON.stringify(catMergedPreview) !== JSON.stringify((store.state.settings && store.state.settings.categories) || []));
+        /* Akun ikut digabung selalu: dulu akun remote hanya diterapkan
+           bila transaksi/catatan berubah, sehingga origin baru bisa
+           menampilkan akun bawaan dan saldo per akun yang salah. */
+        var mergedAccounts = (remote.accounts && remote.accounts.length)
+          ? mergeAccounts(store.state.accounts || [], remote.accounts)
+          : (store.state.accounts || []);
+        var accountsChanged = !!(remote.accounts && remote.accounts.length &&
+          JSON.stringify(mergedAccounts) !== JSON.stringify(store.state.accounts || []));
 
-        if (hasLocalChanges || notesChanged || noteCatsChanged || tfChanged || catsChanged) {
+        if (hasLocalChanges || notesChanged || noteCatsChanged || tfChanged || catsChanged || accountsChanged) {
           store.state.txs = merged.list;
           if (remote.notes && remote.notes.length) {
             store.state.notes = mergedNotes;
           }
           if (remote.accounts && remote.accounts.length) {
-            store.state.accounts = mergeAccounts(store.state.accounts || [], remote.accounts);
+            store.state.accounts = mergedAccounts;
           }
           if (!store.state.settings) store.state.settings = {};
           if (remote.categories && remote.categories.length) {
@@ -1091,6 +1169,13 @@
         // agar tidak pernah terhapus oleh klien lama yang masih mendorong cashflow_data.
         try { pullWorkflow(false); } catch (eWfPull) {}
 
+        /* Render final sesudah merge, tanpa syarat perubahan terdeteksi:
+           deteksi perubahan bisa meleset (mis. akun/mascim saja yang
+           berubah) dan layar tidak boleh menetap menampilkan render
+           lokal sebelum pull. */
+        try { if (w.TxUI && typeof w.TxUI.render === 'function') w.TxUI.render(); } catch (eR4) {}
+        try { if (w.NotesUI && typeof w.NotesUI.render === 'function') w.NotesUI.render(); } catch (eR5) {}
+
         status.online = true;
         status.lastSync = new Date().toISOString();
         status.lastCount = merged.list.filter(function (t) { return !t.deleted_at; }).length;
@@ -1110,22 +1195,40 @@
       })
       .catch(function (err) {
         isPulling = false;
+        pullPromise = null;
         status.isSyncing = false;
-        pullAwalOk = false;
+        /* pullAwalOk TIDAK direset: sekali pull berhasil sesi ini, push
+           tetap aman karena digabung union dengan remote terakhir.
+           Meresetnya membuat tulis ruang tertahan sesudah satu pull
+           gagal sesaat. Kegagalan pertama tetap menahan push. */
         status.lastError = err && err.message ? err.message : String(err);
-        tampilLabelBasi('Data lokal — belum tersinkron, mungkin basi');
+        tampilLabelBasi('⚠ Belum tersinkron — data di layar mungkin basi. Ketuk untuk coba lagi');
         emitSyncStatus();
+        jadwalRetryPull();
+        try { pullWorkflow(true); } catch (eWfGagal) {}
         return { ok: false, error: status.lastError };
       });
+    return pullPromise;
   }
 
   /* ------------------------------------------------------------
      PUSH: Kirim data lokal saat ini ke Supabase vault
      ------------------------------------------------------------ */
-  function push() {
+  function push(force) {
     if (!bolehSync()) return Promise.resolve({ skipped: true, gated: true });
     if (!pullAwalOk) {
       return Promise.resolve({ pushed: false, ditolak: 'pull-awal-belum-berhasil' });
+    }
+    /* Push dokumen utuh tanpa pull segar bisa menimpa tulisan
+       perangkat lain (Telegram) yang masuk sesudah pull terakhir.
+       Bila pull terakhir sudah >45 detik, tarik dulu lalu dorong
+       hasil gabungannya. flush saat pagehide memakai force karena
+       pull mungkin tidak sempat selesai. */
+    if (!force && !isPulling && (Date.now() - lastPullAt) > 45000) {
+      return pull(false).then(function (r) {
+        if (!r || !r.ok) return { pushed: false, ditolak: 'pull-segar-gagal', error: r && r.error };
+        return push(true);
+      });
     }
     if (pushTimer) {
       clearTimeout(pushTimer);
@@ -1166,19 +1269,78 @@
       }
     } catch (eB) {}
 
+    /* Union dengan remote terakhir sebelum menulis (pola yang sama
+       dengan workflow): payload tidak pernah kehilangan transaksi/
+       nota/order yang sudah ada di cloud hanya karena salinan lokal
+       origin ini sebagian, dan mascim/bank kosong lokal tidak
+       menghapus mascim/bank cloud. Hasil gabungan diterapkan balik
+       ke lokal supaya layar dan cloud konvergen. */
+    var noteCategories = (store.state.settings && store.state.settings.noteCategories) || [];
+    var targetFinancial = (store.state.settings && store.state.settings.targetFinancial) || null;
+    if (lastRemoteCashflow) {
+      var lr = lastRemoteCashflow;
+      txs = mergeTxs(txs, lr.txs || []).list;
+      if (lr.notes && lr.notes.length) notes = mergeNotes(notes, lr.notes);
+      if (lr.accounts && lr.accounts.length) accounts = mergeAccounts(lr.accounts, accounts);
+      if (lr.categories && lr.categories.length) categories = mergeCategories(lr.categories, categories);
+      if (lr.noteCategories && lr.noteCategories.length) {
+        noteCategories = mergeNoteCategories(noteCategories, lr.noteCategories);
+      }
+      if (lr.targetFinancial) targetFinancial = mergeTargetFinancial(targetFinancial, lr.targetFinancial);
+      if (lr.mascim) mascimData = mascimData ? mergeMascim(mascimData, lr.mascim) : lr.mascim;
+      if (lr.bank) bankData = bankData ? mergeBank(bankData, lr.bank) : lr.bank;
+
+      var lokalBerubah = JSON.stringify(store.state.txs || []) !== JSON.stringify(txs) ||
+        JSON.stringify(store.state.notes || []) !== JSON.stringify(notes) ||
+        JSON.stringify(store.state.accounts || []) !== JSON.stringify(accounts);
+      store.state.txs = txs;
+      store.state.notes = notes;
+      store.state.accounts = accounts;
+      if (!store.state.settings) store.state.settings = {};
+      store.state.settings.categories = categories;
+      store.state.settings.noteCategories = noteCategories;
+      if (targetFinancial) store.state.settings.targetFinancial = targetFinancial;
+      if (lokalBerubah) {
+        try { store.saveNow(true); } catch (eSimpan) {}
+        try { if (w.TxUI && typeof w.TxUI.render === 'function') w.TxUI.render(); } catch (eRender) {}
+      }
+      try {
+        if (mascimData && w.MascimLocal && typeof w.MascimLocal._db === 'function' &&
+            JSON.stringify(w.MascimLocal._db()) !== JSON.stringify(mascimData)) {
+          w.localStorage.setItem('nava.mascim.local.v1', JSON.stringify(mascimData));
+          if (typeof w.MascimLocal.reloadCache === 'function') w.MascimLocal.reloadCache(mascimData);
+        }
+      } catch (eM2) {}
+      try {
+        if (bankData && w.NavaBank && typeof w.NavaBank.exportJSON === 'function' &&
+            JSON.stringify(w.NavaBank.exportJSON()) !== JSON.stringify(bankData) &&
+            typeof w.NavaBank.importJSON === 'function') {
+          w.NavaBank.importJSON(bankData);
+        }
+      } catch (eB2) {}
+    }
+
     var payload = {
       updatedAt: new Date().toISOString(),
       txs: txs,
       notes: notes,
       accounts: accounts,
       categories: categories,
-      noteCategories: (store.state.settings && store.state.settings.noteCategories) || [],
-      targetFinancial: (store.state.settings && store.state.settings.targetFinancial) || null,
+      noteCategories: noteCategories,
+      targetFinancial: targetFinancial,
       mascim: mascimData,
       bank: bankData
     };
 
     var queuedOk = w.Supa.vaultPut(VAULT_KEY, payload);
+    if (!queuedOk) {
+      status.lastError = 'push-ditolak-anti-timpa';
+      tampilLabelBasi('⚠ Belum tersinkron — perubahan belum sampai server. Ketuk untuk coba lagi');
+    }
+    if (queuedOk) {
+      // Payload antrean adalah basis union berikutnya (superset remote).
+      lastRemoteCashflow = JSON.parse(JSON.stringify(payload));
+    }
     if (!queuedOk) {
       isPushing = false;
       status.isSyncing = false;
@@ -1200,11 +1362,13 @@
         status.lastSync = payload.updatedAt;
         status.online = true;
         status.lastError = null;
+        tampilLabelBasi(null);
         if (pushedIds.length && store.Tx && typeof store.Tx.clearPushed === 'function') {
           try { store.Tx.clearPushed(pushedIds, true); } catch (eClr) {}
         }
       } else {
         status.lastError = (kRes && kRes.err) ? kRes.err : 'Menunggu sinkronisasi';
+        tampilLabelBasi('⚠ Belum tersinkron — perubahan belum sampai server. Ketuk untuk coba lagi');
       }
       emitSyncStatus();
       if (pendingRepush) {
@@ -1244,14 +1408,23 @@
   /* ------------------------------------------------------------
      SYNC: Tarik dulu (merge) lalu dorong hasilnya
      ------------------------------------------------------------ */
+  var syncPromise = null;
   function sync() {
     if (!bolehSync()) return Promise.resolve({ skipped: true, gated: true });
-    return pull().then(function (r) {
+    if (syncPromise) return syncPromise;
+    syncPromise = pull().then(function (r) {
       if (!r || !r.ok) return r;   // pull gagal: JANGAN push
-      return push().then(function (p) {
+      return push(true).then(function (p) {
         return Object.assign({}, r, { pushed: !!(p && p.pushed), pushResult: p });
       });
+    }).then(function (hasil) {
+      syncPromise = null;
+      return hasil;
+    }, function (err) {
+      syncPromise = null;
+      throw err;
     });
+    return syncPromise;
   }
 
   function flushIfPending() {
@@ -1263,7 +1436,7 @@
       var hasTxPending = !!(w.Store && w.Store.Tx && w.Store.Tx.pendingPush && w.Store.Tx.pendingPush().length);
       var hasSupaQueue = !!(w.Supa && w.Supa.status && w.Supa.status().antrean > 0);
       if (hasTimer || hasTxPending) {
-        push();
+        push(true);
       } else if (hasSupaQueue && w.Supa && typeof w.Supa.kuras === 'function') {
         w.Supa.kuras(true);
       }
@@ -1278,22 +1451,25 @@
     if (_initDimulai) return Promise.resolve(true);
     _initDimulai = true;
     if (w.Gate && w.Gate.mode() === 'pemilik') {
-      tampilLabelBasi('Memuat data lokal — memeriksa sinkronisasi…');
+      tampilLabelBasi('Memuat data terbaru dari server…');
       // Sesudah relock dibuka lagi, sinkronkan ulang.
       w.addEventListener('alima:gate-ready', function () {
         if (bolehSync()) sync();
       });
+      /* Pull cashflow SEGERA sesudah gerbang terbuka (dulu ditunda
+         800ms + workflow 200ms berebut proxy): layar awal berlabel
+         "memuat data terbaru" sampai merge pertama selesai, lalu
+         render final. Workflow ditarik sesudah cashflow agar tidak
+         berebut jalur proxy yang sama. */
       w.Gate.whenReady().then(function () {
-        setTimeout(function () { try { pullWorkflow(false); } catch (eWfInit) {} }, 200);
-        setTimeout(function () { sync(); }, 800);
+        sync().then(function () {
+          try { pullWorkflow(false); } catch (eWfInit) {}
+        });
       });
     } else if (!w.Gate) {
-      setTimeout(function () {
+      sync().then(function () {
         try { pullWorkflow(false); } catch (eWfInit) {}
-      }, 200);
-      setTimeout(function () {
-        sync();
-      }, 800);
+      });
     }
     // Mode mitra: tidak ada sync pemilik sama sekali.
 
@@ -1358,6 +1534,15 @@
     isConfigured: function () { return true; },
     hasInitData: function () { return true; },
     getStatus: function () { return Object.assign({}, status, { pullAwalOk: pullAwalOk }); },
+    _test: {
+      mergeTxs: mergeTxs,
+      mergeNotes: mergeNotes,
+      mergeAccounts: mergeAccounts,
+      mergeMascim: mergeMascim,
+      mergeBank: mergeBank,
+      mergeWorkflow: mergeWorkflow,
+      lastRemote: function () { return lastRemoteCashflow; }
+    },
     getConfig: function () { return { baseUrl: 'https://tpolunkalvyrrwodvdov.supabase.co', autoPush: true }; },
     configure: function () { return true; },
     discover: function () { return Promise.resolve('https://tpolunkalvyrrwodvdov.supabase.co'); },

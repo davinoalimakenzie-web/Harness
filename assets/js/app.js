@@ -1104,9 +1104,11 @@
     initSyncUI();
     if (w.Sync) {
       w.Sync.sync().then(function (r) {
-        if (r && (r.added || r.updated || r.pushed)) {
+        if (r && r.error) {
+          App.toast('Belum tersinkron — data di layar mungkin basi');
+        } else if (r && (r.added || r.updated || r.pushed)) {
           w.TxUI.render();
-          App.toast('Data bot tersinkron');
+          App.toast('Data tersinkron');
         }
         renderSyncStatus();
       });
@@ -1192,22 +1194,29 @@
         : 'File JSON mencakup Cashflow, Dana Bank, Servis HP & Ronce.';
     }
 
-    if (syncSt && syncSt.lastSync) {
-      var d = new Date(syncSt.lastSync);
-      var jam = isNaN(d.getTime()) ? '' : d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-      teks.textContent = 'Tersinkron' + (jam ? ' · ' + jam : '');
-      if (titik) titik.style.cssText = warna('var(--ok)');
+    /* Indikator jujur: hijau hanya bila pull sesi ini berhasil dan
+       tidak ada error/antrean. Dulu "Tersinkron" tampil hanya karena
+       antrean kosong, walau pull gagal dan data di layar basi. */
+    if (syncSt && syncSt.isSyncing) {
+      teks.textContent = 'Menyinkronkan…';
+      if (titik) titik.style.cssText = warna('var(--warn)');
       return;
     }
-
-    if (s.status === 'selesai' && !s.antrean) {
-      teks.textContent = 'Tersinkron otomatis';
-      if (titik) titik.style.cssText = warna('var(--ok)');
+    if (syncSt && (syncSt.lastError || !syncSt.pullAwalOk)) {
+      teks.textContent = 'Belum tersinkron — data mungkin basi';
+      if (titik) titik.style.cssText = warna('var(--danger, #e05a5a)');
       return;
     }
     if (s.antrean) {
       teks.textContent = s.antrean + ' menunggu sinkron…';
       if (titik) titik.style.cssText = warna('var(--warn)');
+      return;
+    }
+    if (syncSt && syncSt.lastSync) {
+      var d = new Date(syncSt.lastSync);
+      var jam = isNaN(d.getTime()) ? '' : d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+      teks.textContent = 'Tersinkron' + (jam ? ' · ' + jam : '');
+      if (titik) titik.style.cssText = warna('var(--success)');
       return;
     }
     teks.textContent = 'Menghubungkan…';
