@@ -10573,3 +10573,18 @@ body.app-locked #app {
 .dp-wa{display:block;text-align:center;text-decoration:none;box-sizing:border-box}
 .dp-danger-btn{color:#f87171!important}
 @media (max-width:380px){.dp-summary{grid-template-columns:repeat(2,1fr)}.dp-dl{grid-template-columns:1fr}}
+/* Mode Dukungan Daftar Pantau (Akses Akun Teknisi) */
+.dp-pinrow{display:flex;gap:8px;align-items:stretch;margin-bottom:10px}
+.dp-pinrow .dp-pin-input{flex:1;margin-bottom:0;text-transform:none}
+.dp-eye{flex:0 0 auto;border:1px solid var(--line);background:var(--bg-elev);color:var(--text);border-radius:12px;padding:0 16px;font-size:18px}
+.dp-dukungan-banner{position:fixed;top:0;left:0;right:0;z-index:9000;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:calc(8px + env(safe-area-inset-top)) 14px 8px;background:#92400e;color:#fff;font-size:13px;font-weight:700;box-shadow:0 2px 12px rgba(0,0,0,.45)}
+.dp-dukungan-banner button{flex:0 0 auto;border:0;border-radius:999px;background:#fff;color:#92400e;font:inherit;font-weight:800;padding:7px 12px}
+.dp-dukungan-head{background:#92400e;color:#fff;border-radius:14px;padding:12px 14px;font-weight:800;margin-bottom:12px}
+.dp-subjudul{margin:16px 0 8px}
+.dp-vault-row{display:flex;flex-direction:column;gap:2px;border:1px solid var(--line);background:var(--bg-elev);border-radius:12px;padding:10px 12px;margin-bottom:8px}
+.dp-vault-row span{color:var(--text-2);font-size:12.5px;line-height:1.45;overflow-wrap:anywhere}
+.dp-popup-wrap{position:fixed;inset:0;z-index:100000;background:rgba(2,6,12,.72);display:flex;align-items:center;justify-content:center;padding:20px}
+.dp-popup{width:100%;max-width:380px;background:#1a2431;border:1px solid #7f1d1d;border-radius:18px;padding:22px;color:#e8eef4;box-shadow:0 18px 50px rgba(0,0,0,.55)}
+.dp-popup-ico{font-size:28px;line-height:1;margin-bottom:10px}
+.dp-popup h3{margin:0 0 8px;font-size:20px}
+.dp-popup p{margin:0 0 18px;color:#cbd5e1;font-size:15px;line-height:1.5}

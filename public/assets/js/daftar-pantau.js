@@ -14,7 +14,18 @@
    Fitur ini khusus aplikasi pribadi pemilik dan tidak boleh ikut ke
    aplikasi teknisi. Sesi bisa dicabut di HP ini (tombol Cabut Sesi)
    atau server-side oleh Nava (Admin API signOut global); ganti PIN
-   AppLock ikut mengganti hash PIN server. */
+   AppLock ikut mengganti hash PIN server.
+   MODE DUKUNGAN (27 Des 2026): tombol "Akses Akun Teknisi" di detail
+   teknisi. Pemilik memasukkan PIN yang diberikan teknisi itu sendiri;
+   PIN tidak ditampilkan, tidak disimpan, tidak di-log. Login memakai
+   jalur auth teknisi yang sama dengan aplikasi pusat (WA + PIN).
+   Sesi dukungan TERPISAH TOTAL dari sesi admin: namespace sendiri
+   (daftar-pantau:v1:dukungan-enc, terenkripsi kunci turunan PIN
+   pemilik), tidak menimpa sesi admin maupun data pemilik, baca-saja,
+   banner "Mode Dukungan" selalu tampil, keluar mengakhiri sesi
+   teknisi di server. Masuk/keluar dicatat ke dukungan_audit
+   (admin-only, tanpa PIN). Teknisi disarankan ganti PIN sesudah
+   dibantu. */
 (function (w) {
   'use strict';
 
@@ -22,7 +33,10 @@
   var PUBLISHABLE_KEY = 'sb_publishable_LOySmdlPVBpzFMQ8z5iyYQ_IIrcHrdG';
   var SESSION_KEY = 'daftar-pantau:v1:session-enc';
   var SESSION_KEY_LAMA = 'daftar-pantau:v1:session';   // plaintext lama: dimigrasi lalu dihapus
+  var DUKUNGAN_KEY = 'daftar-pantau:v1:dukungan-enc';  // sesi teknisi mode dukungan, terpisah dari sesi admin
+  var DUKUNGAN_GAGAL_KEY = 'daftar-pantau:v1:dukungan-gagal';
   var sesiMemori = null;
+  var dukunganMemori = null; // {sesi, shopId, namaKonter, namaTeknisi, whatsapp, masukPada}
   var statusSesiAdmin = 'belum-dicoba'; // aktif|belum-aktif|ditolak|jaringan|perlu-pin
   var APP_PUSAT = 'https://aplikasi-pusat-teknisi.vercel.app';
 
@@ -34,7 +48,11 @@
     teknisi: [],
     cari: '',
     filter: 'semua',
-    detailId: null
+    detailId: null,
+    aksesId: null,
+    dukunganData: null,
+    dukunganMemuat: false,
+    dukunganError: ''
   };
 
   function $(s) { return w.document.querySelector(s); }
@@ -127,10 +145,14 @@
       user: data.user ? { id: data.user.id, email: data.user.email } : null
     };
   }
-  function pesanError(data, status) {
+  function pesanError(data, status, opts) {
     var mentah = String((data && (data.msg || data.message || data.error_description || data.error)) || '');
     var rendah = mentah.toLowerCase();
-    if (rendah.indexOf('invalid login credentials') >= 0) return 'Sesi admin ditolak server.';
+    if (rendah.indexOf('invalid login credentials') >= 0) {
+      return (opts && opts.salahPin)
+        ? 'PIN teknisi salah. Minta PIN yang benar dari teknisi itu sendiri, lalu coba lagi.'
+        : 'Sesi admin ditolak server.';
+    }
     if (rendah.indexOf('rate limit') >= 0 || status === 429) {
       return 'Terlalu banyak percobaan PIN. Tunggu sebentar lalu coba lagi.';
     }
@@ -143,7 +165,11 @@
     opts = opts || {};
     var sesi = bacaSesi();
     var headers = { apikey: PUBLISHABLE_KEY, 'Content-Type': 'application/json' };
-    if (opts.auth !== false && sesi && sesi.access_token) {
+    if ('bearer' in opts) {
+      /* Bearer eksplisit (sesi teknisi dukungan): JANGAN jatuh ke
+         sesi admin, termasuk saat token kosong. */
+      if (opts.bearer) headers.Authorization = 'Bearer ' + opts.bearer;
+    } else if (opts.auth !== false && sesi && sesi.access_token) {
       headers.Authorization = 'Bearer ' + sesi.access_token;
     }
     return w.fetch(URL_PUSAT + path, {
@@ -155,8 +181,9 @@
         var data = null;
         if (text) { try { data = JSON.parse(text); } catch (e) { data = text; } }
         if (!res.ok) {
-          var err = new Error(pesanError(data, res.status));
+          var err = new Error(pesanError(data, res.status, opts));
           err.status = res.status;
+          err.mentah = String((data && (data.msg || data.message || data.error)) || '');
           throw err;
         }
         return data;
@@ -260,6 +287,9 @@
       if (res.ok && sesiMemori && w.SesiPin) {
         w.SesiPin.simpan(SESSION_KEY, sesiMemori, String(pinBaru || ''));
       }
+      if (res.ok && dukunganMemori && w.SesiPin) {
+        w.SesiPin.simpan(DUKUNGAN_KEY, dukunganMemori, String(pinBaru || ''));
+      }
       return !!res.ok;
     }).catch(function () { return false; });
   }
@@ -335,7 +365,9 @@
         request('/rest/v1/subscriptions?select=shop_id,status,mulai_pada,jatuh_tempo,harga_bulanan,updated_at'),
         request('/rest/v1/payment_claims?select=id,shop_id,jumlah,status,created_at,confirmed_at&order=created_at.desc'),
         request('/rest/v1/subscription_payments?select=id,shop_id,jumlah,dibayar_pada,catatan&order=dibayar_pada.desc'),
-        request('/rest/v1/rpc/server_today', { method: 'POST', body: {} }).catch(function () { return null; })
+        request('/rest/v1/rpc/server_today', { method: 'POST', body: {} }).catch(function () { return null; }),
+        request('/rest/v1/dukungan_audit?select=id,shop_id,kejadian,created_at&order=created_at.desc&limit=50')
+          .catch(function () { return []; })
       ]).then(function (r) {
         var shops = r[0] || [];
         var subs = {};
@@ -364,7 +396,10 @@
           return Object.assign({}, shop, {
             subscription: subs[shop.id] || null,
             klaimPending: pending,
-            pembayaranTerakhir: pembayaran
+            pembayaranTerakhir: pembayaran,
+            auditDukungan: (r[5] || []).filter(function (a) {
+              return a.shop_id === shop.id;
+            }).slice(0, 3)
           });
         }).sort(function (a, b) {
           var urut = { menunggu: 0, terkunci: 1, trial: 2, aktif: 3 };
@@ -440,6 +475,321 @@
     });
   }
 
+  /* ---------- Mode Dukungan: Akses Akun Teknisi ----------
+     Login teknisi persis jalur aplikasi pusat: WA ternormalisasi ->
+     email internal, password turunan SHA-256 WA+PIN (passwordDariPin
+     di atas, rumus sama dengan pusat-gate.js). PIN hanya hidup di
+     variabel lokal selama percobaan: tidak ditampilkan, tidak
+     disimpan, tidak di-log. Sesi hasil login disimpan di namespace
+     sendiri terenkripsi kunci turunan PIN pemilik; sesi admin dan
+     data pemilik tidak disentuh. Mode ini BACA-SAJA: tidak ada jalur
+     tulis ke data teknisi dari sini. */
+  function normalWa(raw) {
+    var d = String(raw || '').replace(/\D/g, '');
+    if (d.indexOf('62') === 0) d = d;
+    else if (d.indexOf('0') === 0) d = '62' + d.slice(1);
+    else if (d.indexOf('8') === 0) d = '62' + d;
+    return /^628\d{7,12}$/.test(d) ? d : null;
+  }
+  function bacaGagalDukungan(shopId) {
+    try {
+      return (JSON.parse(w.localStorage.getItem(DUKUNGAN_GAGAL_KEY) || '{}'))[shopId] || null;
+    } catch (e) { return null; }
+  }
+  function catatGagalDukungan(shopId, kunciMenit) {
+    try {
+      var semua = JSON.parse(w.localStorage.getItem(DUKUNGAN_GAGAL_KEY) || '{}');
+      var r = semua[shopId] || { n: 0, sampai: 0 };
+      r.n += 1;
+      if (kunciMenit) r.sampai = Date.now() + kunciMenit * 60000;
+      else if (r.n >= 5) r.sampai = Date.now() + (r.n >= 10 ? 15 : 5) * 60000;
+      semua[shopId] = r;
+      w.localStorage.setItem(DUKUNGAN_GAGAL_KEY, JSON.stringify(semua));
+      return r;
+    } catch (e) { return null; }
+  }
+  function bersihGagalDukungan(shopId) {
+    try {
+      var semua = JSON.parse(w.localStorage.getItem(DUKUNGAN_GAGAL_KEY) || '{}');
+      delete semua[shopId];
+      w.localStorage.setItem(DUKUNGAN_GAGAL_KEY, JSON.stringify(semua));
+    } catch (e) {}
+  }
+  function popupDukungan(judul, pesan) {
+    var lama = w.document.getElementById('dpPopup');
+    if (lama) lama.remove();
+    var d = w.document.createElement('div');
+    d.id = 'dpPopup';
+    d.className = 'dp-popup-wrap';
+    d.setAttribute('role', 'alertdialog');
+    d.setAttribute('aria-modal', 'true');
+    d.innerHTML = '<div class="dp-popup">' +
+      '<div class="dp-popup-ico" aria-hidden="true">⚠️</div>' +
+      '<h3>' + esc(judul) + '</h3>' +
+      '<p>' + esc(pesan) + '</p>' +
+      '<button type="button" class="btn primary block" id="dpPopupTutup">Mengerti</button>' +
+      '</div>';
+    w.document.body.appendChild(d);
+    var tutup = d.querySelector('#dpPopupTutup');
+    tutup.addEventListener('click', function () { d.remove(); });
+    tutup.focus();
+  }
+  function simpanDukungan() {
+    if (!dukunganMemori) {
+      if (w.SesiPin) w.SesiPin.hapus(DUKUNGAN_KEY);
+      return;
+    }
+    var pin = pinMemori();
+    if (pin && w.SesiPin) w.SesiPin.simpan(DUKUNGAN_KEY, dukunganMemori, pin);
+    else if (w.SesiPin) w.SesiPin.hapus(DUKUNGAN_KEY);
+  }
+  function muatDukungan() {
+    if (dukunganMemori) return Promise.resolve(dukunganMemori);
+    var pin = pinMemori();
+    if (pin && w.SesiPin && w.SesiPin.ada(DUKUNGAN_KEY)) {
+      return w.SesiPin.baca(DUKUNGAN_KEY, pin).then(function (d) {
+        if (d && d.sesi && d.sesi.access_token && d.shopId) dukunganMemori = d;
+        pasangBannerDukungan();
+        return dukunganMemori;
+      }).catch(function () { return null; });
+    }
+    return Promise.resolve(null);
+  }
+  function pasangBannerDukungan() {
+    var banner = w.document.getElementById('dpDukunganBanner');
+    if (!dukunganMemori) {
+      if (banner) banner.remove();
+      return;
+    }
+    if (!banner) {
+      banner = w.document.createElement('div');
+      banner.id = 'dpDukunganBanner';
+      banner.className = 'dp-dukungan-banner';
+      w.document.body.appendChild(banner);
+    }
+    banner.innerHTML = '<span>🛟 Mode Dukungan: <b>' +
+      esc(dukunganMemori.namaKonter || 'Konter Teknisi') + '</b> (baca-saja)</span>' +
+      '<button type="button" id="dpBannerKeluar">Keluar Mode Dukungan</button>';
+    banner.querySelector('#dpBannerKeluar')
+      .addEventListener('click', function () { keluarDukungan(); });
+  }
+  function catatAuditDukungan(shopId, kejadian) {
+    /* Dicatat dengan sesi ADMIN (bukan sesi teknisi). Gagal catat
+       tidak menggagalkan bantuan, tapi dilaporkan ke pemilik. */
+    return rpc('admin_catat_dukungan', { p_shop: shopId, p_kejadian: kejadian })
+      .then(function () { return true; })
+      .catch(function () { return false; });
+  }
+  function segarkanDukungan() {
+    if (!dukunganMemori || !dukunganMemori.sesi) return Promise.resolve(null);
+    var sesi = dukunganMemori.sesi;
+    var sekarang = Math.floor(Date.now() / 1000);
+    if (sesi.expires_at && sesi.expires_at - sekarang >= 300) {
+      return Promise.resolve(sesi);
+    }
+    if (!sesi.refresh_token) return Promise.resolve(sesi);
+    return request('/auth/v1/token?grant_type=refresh_token', {
+      method: 'POST', auth: false, body: { refresh_token: sesi.refresh_token }
+    }).then(function (data) {
+      var baru = normalSesi(data);
+      if (baru) {
+        if (!baru.user && sesi.user) baru.user = sesi.user;
+        dukunganMemori.sesi = baru;
+        simpanDukungan();
+        return baru;
+      }
+      return sesi;
+    }).catch(function () { return sesi; });
+  }
+  function requestTeknisi(path) {
+    return segarkanDukungan().then(function (sesi) {
+      return request(path, { bearer: sesi && sesi.access_token });
+    });
+  }
+  function masukDukungan(t, pinTeknisi) {
+    var wa = normalWa(t.whatsapp);
+    if (!wa) {
+      popupDukungan('Gagal Masuk Mode Dukungan',
+        'Nomor WA teknisi ini tidak valid di data Daftar Pantau.');
+      return Promise.resolve(false);
+    }
+    if (!/^\d{4,8}$/.test(String(pinTeknisi || ''))) {
+      popupDukungan('Gagal Masuk Mode Dukungan',
+        'PIN teknisi harus 4-8 digit angka, sesuai PIN yang diberikan teknisi itu sendiri.');
+      return Promise.resolve(false);
+    }
+    var gagal = bacaGagalDukungan(t.id);
+    if (gagal && gagal.sampai > Date.now()) {
+      var menit = Math.ceil((gagal.sampai - Date.now()) / 60000);
+      popupDukungan('Terlalu Banyak Percobaan',
+        'Akses dukungan ke konter ini dikunci sementara. Tunggu ' + menit +
+        ' menit lalu coba lagi. Minta teknisi memastikan PIN-nya.');
+      return Promise.resolve(false);
+    }
+    return passwordDariPin(wa, String(pinTeknisi)).then(function (password) {
+      /* Header Authorization sesi admin ikut dikirim (diabaikan
+         Supabase Auth) supaya proxy same-origin Ruang Muse bisa
+         memverifikasi pemilik sebelum meneruskan login teknisi —
+         tanpa itu jalur ini bisa dipakai anon untuk menebak PIN. */
+      return request('/auth/v1/token?grant_type=password', {
+        method: 'POST', auth: false, salahPin: true,
+        bearer: sesiMemori && sesiMemori.access_token,
+        body: { email: wa + '@teknisi.mascim.id', password: password }
+      });
+    }).then(function (data) {
+      var sesi = normalSesi(data);
+      if (!sesi || !sesi.user) throw new Error('Server tidak menerbitkan sesi teknisi.');
+      /* Pastikan sesi ini benar milik toko yang dipilih. */
+      return request('/rest/v1/shop_members?select=peran,shops(id,nama_aplikasi,nama_teknisi,alamat_kota,whatsapp,verifikasi_status,urutan_pelanggan,hapus_diminta_pada,created_at)' +
+        '&user_id=eq.' + encodeURIComponent(sesi.user.id) + '&limit=1',
+        { bearer: sesi.access_token })
+        .then(function (rows) {
+          var shop = rows && rows[0] ? rows[0].shops : null;
+          if (!shop || shop.id !== t.id) {
+            return request('/auth/v1/logout', { method: 'POST', bearer: sesi.access_token })
+              .catch(function () {})
+              .then(function () {
+                throw new Error('Akun yang masuk bukan toko teknisi yang dipilih. Mode dukungan dibatalkan.');
+              });
+          }
+          dukunganMemori = {
+            sesi: sesi,
+            shopId: shop.id,
+            namaKonter: shop.nama_aplikasi || t.nama_aplikasi || 'Konter Teknisi',
+            namaTeknisi: shop.nama_teknisi || t.nama_teknisi || '',
+            whatsapp: shop.whatsapp || t.whatsapp || '',
+            masukPada: new Date().toISOString()
+          };
+          simpanDukungan();
+          bersihGagalDukungan(t.id);
+          state.aksesId = null;
+          state.dukunganData = null;
+          state.dukunganError = '';
+          pasangBannerDukungan();
+          return catatAuditDukungan(t.id, 'masuk').then(function (tercatat) {
+            if (!tercatat) {
+              toast('Mode dukungan aktif, tapi audit masuk gagal dicatat server.');
+            }
+            return muatDataDukungan().then(function () {
+              render();
+              w.scrollTo(0, 0);
+              return true;
+            });
+          });
+        });
+    }).catch(function (e) {
+      var status = e && e.status;
+      if (status === 429) {
+        catatGagalDukungan(t.id, 5);
+        popupDukungan('Terlalu Banyak Percobaan',
+          'Server membatasi percobaan masuk. Tunggu 5 menit lalu coba lagi.');
+      } else if (status === 400 || status === 401 || status === 403) {
+        var r = catatGagalDukungan(t.id);
+        var sisa = r && r.n < 5 ? ' Sisa percobaan sebelum dikunci: ' + (5 - r.n) + 'x.' : '';
+        var kunci = r && r.sampai > Date.now()
+          ? ' Akses dikunci sementara ' +
+            Math.ceil((r.sampai - Date.now()) / 60000) + ' menit.' : '';
+        popupDukungan('Gagal Masuk Mode Dukungan',
+          ((e && e.message) || 'PIN teknisi salah.') + sisa + kunci);
+      } else {
+        popupDukungan('Gagal Masuk Mode Dukungan',
+          (e && e.message) || 'Tidak bisa menghubungi server pusat. Cek koneksi internet.');
+      }
+      return false;
+    });
+  }
+  function muatDataDukungan() {
+    if (!dukunganMemori) return Promise.resolve();
+    state.dukunganMemuat = true;
+    render();
+    var shopId = encodeURIComponent(dukunganMemori.shopId);
+    return Promise.all([
+      requestTeknisi('/rest/v1/subscriptions?select=status,mulai_pada,jatuh_tempo,harga_bulanan&shop_id=eq.' + shopId + '&limit=1')
+        .catch(function () { return null; }),
+      requestTeknisi('/rest/v1/tenant_vault?select=kunci,updated_at,isi&shop_id=eq.' + shopId + '&order=kunci.asc')
+        .catch(function () { return null; }),
+      requestTeknisi('/rest/v1/tenant_notas?select=id,service_status,created_at&shop_id=eq.' + shopId + '&order=created_at.desc&limit=501')
+        .catch(function () { return null; }),
+      requestTeknisi('/rest/v1/payment_claims?select=id,jumlah,status,created_at&shop_id=eq.' + shopId + '&order=created_at.desc&limit=5')
+        .catch(function () { return null; })
+    ]).then(function (r) {
+      if (r[0] === null && r[1] === null && r[2] === null) {
+        state.dukunganError = 'Data teknisi tidak terbaca dari server. ' +
+          'Sesi dukungan mungkin kedaluwarsa — keluar lalu masuk lagi dengan PIN dari teknisi.';
+      } else {
+        state.dukunganError = '';
+      }
+      state.dukunganData = {
+        subscription: r[0] && r[0][0] ? r[0][0] : null,
+        vault: r[1] || [],
+        notas: r[2] || [],
+        klaim: r[3] || []
+      };
+    }).then(function () {
+      state.dukunganMemuat = false;
+      render();
+    });
+  }
+  function keluarDukungan() {
+    if (!dukunganMemori) return Promise.resolve();
+    var shopId = dukunganMemori.shopId;
+    var token = dukunganMemori.sesi && dukunganMemori.sesi.access_token;
+    return catatAuditDukungan(shopId, 'keluar').then(function () {
+      return request('/auth/v1/logout', { method: 'POST', bearer: token })
+        .catch(function () {});
+    }).then(function () {
+      dukunganMemori = null;
+      simpanDukungan();
+      pasangBannerDukungan();
+      state.dukunganData = null;
+      state.dukunganError = '';
+      state.aksesId = null;
+      state.detailId = shopId;
+      toast('Keluar Mode Dukungan. Sarankan teknisi mengganti PIN-nya sekarang.');
+      return muatData();
+    });
+  }
+  function labelKunciVault(kunci) {
+    if (kunci === 'cashflow_data') return 'Data Cashflow & Servis';
+    if (kunci === 'workflow_data') return 'Data Workflow';
+    if (kunci === 'calc_templates') return 'Template Kalkulator';
+    if (kunci === 'ronce_data') return 'Data Ronce';
+    if (String(kunci).indexOf('app:') === 0) {
+      return 'Cadangan ' + formatTanggal(String(kunci).slice(4));
+    }
+    return kunci;
+  }
+  function ringkasIsiVault(isi) {
+    var label = {
+      txs: 'transaksi', accounts: 'akun', notes: 'catatan',
+      categories: 'kategori', noteCategories: 'kategori catatan',
+      services: 'servis', jobs: 'servis', items: 'item', data: 'data'
+    };
+    var bagian = [];
+    function hitung(obj, awalan) {
+      if (!obj || typeof obj !== 'object') return;
+      Object.keys(obj).forEach(function (k) {
+        var v = obj[k];
+        if (Array.isArray(v)) {
+          bagian.push((awalan || '') + (label[k] || k) + ': ' + v.length);
+        } else if (v && typeof v === 'object' && !awalan) {
+          hitung(v, (label[k] || k) + ' ');
+        }
+      });
+    }
+    hitung(isi, '');
+    return bagian.slice(0, 8).join(' · ') || 'tersimpan di server';
+  }
+  function formatWaktuWib(v) {
+    if (!v) return '-';
+    try {
+      return new Intl.DateTimeFormat('id-ID', {
+        timeZone: 'Asia/Jakarta', day: 'numeric', month: 'short', year: 'numeric',
+        hour: '2-digit', minute: '2-digit'
+      }).format(new Date(v)) + ' WIB';
+    } catch (e) { return formatTanggal(v); }
+  }
+
   /* ---------- Tampilan ---------- */
   function ringkasan() {
     var n = { total: state.teknisi.length, menunggu: 0, trial: 0, aktif: 0, terkunci: 0, pending: 0 };
@@ -499,6 +849,10 @@
         esc(t.klaimPending.id) + '">Konfirmasi Bayar ' + esc(rp(t.klaimPending.jumlah)) +
         ' &amp; Tambah 30 Hari</button>';
     }
+    if (status.kode !== 'menunggu' && t.whatsapp) {
+      aksi += '<button type="button" class="btn primary block" data-dp-akses="' + esc(t.id) +
+        '">🛟 Akses Akun Teknisi</button>';
+    }
     if (status.kode !== 'menunggu') {
       aksi += '<button type="button" class="btn ghost block" data-dp-reset-pin="' + esc(t.id) +
         '" data-wa="' + esc(t.whatsapp || '') + '">Reset PIN (setelah verifikasi WA manual)</button>' +
@@ -531,8 +885,104 @@
         ? '<a class="btn ghost block dp-wa" target="_blank" rel="noopener noreferrer" href="https://wa.me/' +
           esc(t.whatsapp) + '">Chat WA Teknisi</a>' : '') +
       aksi +
-      '<p class="hint">Aksi admin dijalankan server dengan sesi admin pusat. Verifikasi memulai trial 14 hari dan menentukan harga promo. Konfirmasi bayar mencatat pemasukan Jasa Sewa Aplikasi di Cashflow Alima ini tanpa dobel.</p>' +
+      (t.auditDukungan && t.auditDukungan.length
+        ? '<p class="hint">Audit Mode Dukungan terakhir: ' +
+          t.auditDukungan.map(function (a) {
+            return esc(a.kejadian === 'masuk' ? 'masuk' : 'keluar') + ' ' +
+              esc(formatWaktuWib(a.created_at));
+          }).join(' · ') + '</p>' : '') +
+      '<p class="hint">Aksi admin dijalankan server dengan sesi admin pusat. Verifikasi memulai trial 14 hari dan menentukan harga promo. Konfirmasi bayar mencatat pemasukan Jasa Sewa Aplikasi di Cashflow Alima ini tanpa dobel. Akses Akun Teknisi hanya bila teknisi memberi PIN-nya sendiri untuk dibantu; sesudah selesai sarankan teknisi mengganti PIN.</p>' +
       '</div>';
+  }
+  function tampilanAkses(t) {
+    var gagal = bacaGagalDukungan(t.id);
+    var terkunci = gagal && gagal.sampai > Date.now();
+    return '<div class="card dp-detail">' +
+      '<button type="button" class="dp-back" data-dp-akses-batal>‹ Kembali ke detail teknisi</button>' +
+      '<h3>🛟 Akses Akun Teknisi</h3>' +
+      '<p class="dp-konter">' + esc(t.nama_aplikasi || 'Konter') + ' · ' +
+      esc(t.nama_teknisi || '-') + '</p>' +
+      '<p class="hint" style="margin-top:0">Masukkan PIN owner yang diberikan teknisi itu sendiri ' +
+      '(mis. lewat chat WA) untuk membantunya. PIN tidak ditampilkan, tidak disimpan, dan tidak ' +
+      'dicatat di mana pun. Mode dukungan bersifat baca-saja dan tercatat di audit. ' +
+      'Sesudah selesai, sarankan teknisi mengganti PIN-nya.</p>' +
+      (terkunci
+        ? '<p class="dp-alert dp-alert-danger">Terlalu banyak PIN salah. Coba lagi dalam ' +
+          Math.ceil((gagal.sampai - Date.now()) / 60000) + ' menit.</p>' : '') +
+      '<label class="dp-label" for="dpPinTeknisi">PIN teknisi</label>' +
+      '<div class="dp-pinrow">' +
+      '<input id="dpPinTeknisi" class="dp-input dp-pin-input" type="password" inputmode="numeric" ' +
+      'maxlength="8" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" ' +
+      'placeholder="PIN dari teknisi" style="text-transform:none">' +
+      '<button type="button" class="dp-eye" id="dpPinMata" aria-label="Tampilkan/Sembunyikan PIN">👁</button>' +
+      '</div>' +
+      '<button type="button" class="btn primary block" id="dpMasukDukungan"' +
+      (terkunci ? ' disabled' : '') + '>Masuk Mode Dukungan</button>' +
+      '<button type="button" class="btn ghost block" data-dp-akses-batal>Batal</button>' +
+      '</div>';
+  }
+  function tampilanDukungan() {
+    var d = dukunganMemori;
+    var data = state.dukunganData;
+    var t = state.teknisi.filter(function (x) { return x.id === d.shopId; })[0];
+    var sub = (data && data.subscription) || (t && t.subscription) || {};
+    var isi = '<div class="dp-dukungan-head">🛟 Mode Dukungan: <b>' +
+      esc(d.namaKonter) + '</b></div>' +
+      '<div class="card dp-detail">' +
+      '<p class="hint" style="margin-top:0">Kamu sedang melihat akun teknisi ini sebagai dukungan ' +
+      '(baca-saja, tidak mengubah data teknisi). Sesi admin dan data Cashflow Alima kamu utuh ' +
+      'dan terpisah. Masuk sejak ' + esc(formatWaktuWib(d.masukPada)) + '.</p>' +
+      '<dl class="dp-dl">' +
+      '<div><dt>Teknisi</dt><dd>' + esc(d.namaTeknisi || '-') + '</dd></div>' +
+      '<div><dt>Nomor WA</dt><dd>' + esc(d.whatsapp || '-') + '</dd></div>' +
+      '<div><dt>Status langganan</dt><dd>' + esc(sub.status || '-') + '</dd></div>' +
+      '<div><dt>Jatuh tempo</dt><dd>' + esc(formatTanggal(sub.jatuh_tempo)) +
+      (t ? ' · ' + esc(sisaTeks(t)) : '') + '</dd></div>' +
+      '<div><dt>Harga bulanan</dt><dd>' + esc(rp(sub.harga_bulanan || 49000)) + '</dd></div>' +
+      '<div><dt>Mulai langganan</dt><dd>' + esc(formatTanggal(sub.mulai_pada)) + '</dd></div>' +
+      '</dl>';
+    if (state.dukunganMemuat && !data) {
+      isi += '<p class="hint">Memuat data teknisi dari server...</p>';
+    } else if (state.dukunganError) {
+      isi += '<p class="dp-alert dp-alert-danger">' + esc(state.dukunganError) + '</p>';
+    } else if (data) {
+      var notaPerStatus = {};
+      data.notas.forEach(function (n) {
+        var s = n.service_status || 'tanpa status';
+        notaPerStatus[s] = (notaPerStatus[s] || 0) + 1;
+      });
+      isi += '<h4 class="dp-subjudul">Data di server teknisi</h4>';
+      if (data.vault.length) {
+        isi += data.vault.map(function (v) {
+          return '<div class="dp-vault-row"><b>' + esc(labelKunciVault(v.kunci)) + '</b>' +
+            '<span>' + esc(ringkasIsiVault(v.isi)) + '</span>' +
+            '<span>Terakhir sinkron ' + esc(formatWaktuWib(v.updated_at)) + '</span></div>';
+        }).join('');
+      } else {
+        isi += '<p class="hint">Belum ada data aplikasi tersinkron ke server untuk toko ini.</p>';
+      }
+      isi += '<div class="dp-vault-row"><b>Nota servis</b><span>' +
+        (data.notas.length > 500 ? '500+' : data.notas.length) + ' nota' +
+        (Object.keys(notaPerStatus).length
+          ? ' · ' + Object.keys(notaPerStatus).map(function (s) {
+              return esc(s) + ': ' + notaPerStatus[s];
+            }).join(' · ') : '') +
+        '</span></div>';
+      if (data.klaim.length) {
+        isi += '<div class="dp-vault-row"><b>Klaim bayar terakhir</b><span>' +
+          data.klaim.map(function (k) {
+            return esc(rp(k.jumlah)) + ' (' + esc(k.status) + ', ' +
+              esc(formatTanggal(k.created_at)) + ')';
+          }).join(' · ') + '</span></div>';
+      }
+    }
+    isi += '<p class="hint">Perlu tindakan perbaikan (verifikasi, konfirmasi bayar, reset PIN)? ' +
+      'Keluar Mode Dukungan dulu, lalu pakai tombol admin di detail teknisi Daftar Pantau. ' +
+      'Sesudah dibantu, sarankan teknisi mengganti PIN-nya di aplikasi mereka.</p>' +
+      '<button type="button" class="btn ghost block" id="dpMuatUlangDukungan">↻ Muat Ulang Data Teknisi</button>' +
+      '<button type="button" class="btn primary block" id="dpKeluarDukungan">Keluar Mode Dukungan</button>' +
+      '</div>';
+    return isi;
   }
   /* Panel tanpa form: sesi admin diterbitkan server dari PIN.
      - perlu-pin: sidik jari membuka aplikasi tetapi blob sesi
@@ -588,6 +1038,12 @@
   function render() {
     var panel = $('#daftarPantauPanel');
     if (!panel) return;
+    pasangBannerDukungan();
+    if (dukunganMemori) {
+      panel.innerHTML = tampilanDukungan();
+      pasangAksi(panel);
+      return;
+    }
     if (state.memuat && !state.admin) {
       panel.innerHTML = '<div class="card"><p class="hint" style="margin-top:0">Membuka sesi admin dari PIN...</p></div>';
       return;
@@ -595,6 +1051,14 @@
     if (!state.admin) { renderGate(state.error || ''); return; }
     if (state.memuat) {
       panel.innerHTML = '<div class="card"><p class="hint" style="margin-top:0">Memuat daftar teknisi dari server pusat...</p></div>';
+      return;
+    }
+    var akses = state.teknisi.filter(function (t) { return t.id === state.aksesId; })[0];
+    if (akses) {
+      panel.innerHTML = tampilanAkses(akses);
+      pasangAksi(panel);
+      var pinInput = $('#dpPinTeknisi');
+      if (pinInput) pinInput.focus();
       return;
     }
     var detail = state.teknisi.filter(function (t) { return t.id === state.detailId; })[0];
@@ -735,11 +1199,66 @@
           'Akun dan data teknisi terhapus dari server.');
       });
     });
+    Array.prototype.forEach.call(panel.querySelectorAll('[data-dp-akses]'), function (btn) {
+      btn.addEventListener('click', function () {
+        state.aksesId = btn.dataset.dpAkses;
+        render();
+        w.scrollTo(0, 0);
+      });
+    });
+    Array.prototype.forEach.call(panel.querySelectorAll('[data-dp-akses-batal]'), function (btn) {
+      btn.addEventListener('click', function () {
+        state.aksesId = null;
+        render();
+      });
+    });
+    var mata = panel.querySelector('#dpPinMata');
+    if (mata) mata.addEventListener('click', function () {
+      var i = panel.querySelector('#dpPinTeknisi');
+      if (!i) return;
+      i.type = i.type === 'password' ? 'text' : 'password';
+      mata.textContent = i.type === 'password' ? '👁' : '🙈';
+      i.focus();
+    });
+    var masukBtn = panel.querySelector('#dpMasukDukungan');
+    if (masukBtn) {
+      var cobaMasuk = function () {
+        var t = state.teknisi.filter(function (x) { return x.id === state.aksesId; })[0];
+        var i = panel.querySelector('#dpPinTeknisi');
+        if (!t || !i) return;
+        var pin = i.value;
+        i.value = '';
+        masukBtn.disabled = true;
+        masukBtn.textContent = 'Memproses...';
+        masukDukungan(t, pin).then(function (berhasil) {
+          pin = '';
+          if (!berhasil) render();
+        });
+      };
+      masukBtn.addEventListener('click', cobaMasuk);
+      var pinField = panel.querySelector('#dpPinTeknisi');
+      if (pinField) pinField.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') cobaMasuk();
+      });
+    }
+    var keluarBtn = panel.querySelector('#dpKeluarDukungan');
+    if (keluarBtn) keluarBtn.addEventListener('click', function () {
+      keluarBtn.disabled = true;
+      keluarBtn.textContent = 'Keluar...';
+      keluarDukungan();
+    });
+    var muatUlangBtn = panel.querySelector('#dpMuatUlangDukungan');
+    if (muatUlangBtn) muatUlangBtn.addEventListener('click', function () {
+      muatDataDukungan();
+    });
   }
 
   function onShow() {
     if (!state.siap) { state.siap = true; }
-    muatData();
+    muatDukungan().then(function (d) {
+      if (d && !state.dukunganData) muatDataDukungan();
+      return muatData();
+    });
   }
 
   w.DaftarPantauUI = {
@@ -751,8 +1270,11 @@
       bacaSesi: bacaSesi, simpanSesi: simpanSesi, segarkanSesi: segarkanSesi,
       pastikanAdmin: pastikanAdmin, muatData: muatData, renderGate: renderGate,
       sesiDariPin: sesiDariPin, muatSesi: muatSesi,
+      masukDukungan: masukDukungan, keluarDukungan: keluarDukungan,
+      muatDukungan: muatDukungan, render: render,
+      dukungan: function () { return dukunganMemori; },
       statusSesiAdmin: function () { return statusSesiAdmin; },
-      SESSION_KEY: SESSION_KEY
+      SESSION_KEY: SESSION_KEY, DUKUNGAN_KEY: DUKUNGAN_KEY
     },
     _hariAntara: hariAntara,
     _state: state
