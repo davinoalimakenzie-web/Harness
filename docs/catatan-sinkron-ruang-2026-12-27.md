@@ -50,3 +50,29 @@ diterbitkan server dari PIN yang sudah dimasukkan di AppLock.
 4. Berikutnya cukup PIN/sidik jari seperti biasa. Bila membuka
    dengan sidik jari dan sesi terenkripsi belum terbuka, Daftar
    Pantau meminta PIN sekali lewat PIN pad yang sama.
+
+## Perbaikan sinkronisasi data sebagian/basi (27 Des 2026 malam)
+
+Gejala: sesudah enrollment PIN, ruang menampilkan sebagian data
+(Des 2026 -139.000, 1 input hari ini) padahal cloud `cashflow_data`
+364 transaksi. Diagnosis kode: render lokal jalan sebelum pull
+selesai (label basi kecil), timeout vault 12 detik lewat proxy,
+respons rusak/terpotong dianggap "baris kosong" (pull dikira
+berhasil, push lokal sebagian bisa menimpa cloud), snapshot
+`app:*` ~1MB bisa memblokir antrean push, dan indikator hijau
+walau pull gagal.
+
+File wajib disalin ke ruang (versi cache `?v=20261227d`):
+`public/assets/js/sync.js`, `supabase.js`, `ruang-proxy.js`,
+`app.js`, serta `public/index.html`, `nota.html`, `ronce.html`,
+`service.html` (hanya bump versi cache di 4 HTML itu).
+
+Syarat server action proxy ruang (di luar repo): GET/POST/PATCH/
+DELETE + query string apa adanya; badan respons/push utuh tanpa
+pemotongan (cashflow ~210KB, snapshot s.d. ~900KB); bila batas
+ukuran terlampaui jawab error/413 atau `{truncated:true}`, jangan
+memotong `bodyText` diam-diam.
+
+Uji: `node tests/sync-ruang.test.cjs` (9 skenario mock: local
+kosong/stale/baru, pull gagal/terpotong, respons >1MB via proxy,
+anti-timpa, antrean snapshot 413, fallback snapshot kemarin).

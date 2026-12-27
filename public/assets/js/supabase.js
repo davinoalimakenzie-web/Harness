@@ -13,9 +13,10 @@
    (verifikasi hash PIN + rate limit di server), yang menerbitkan
    sesi pemilik untuk vault & tulis nota. Sesi disimpan terenkripsi
    kunci turunan PIN (sesi-pin.js), hanya dibuka sesudah PIN benar.
-   Pengecualian sempit: baca SATU nota publik via token (pelanggan)
-   dan kunci mitra calc_templates/ronce_data (alur mitra yang sudah
-   ada; batasnya dicatat di gerbang-pin.js).
+   Pengecualian sempit: baca SATU nota publik via token (pelanggan,
+   RPC ambil_nota; GET tabel lama hanya fallback transisi bila RPC
+   belum diterapkan/404) dan kunci mitra calc_templates/ronce_data
+   (alur mitra yang sudah ada; batasnya dicatat di gerbang-pin.js).
    Selama pin-unlock server belum diaktifkan Nava, vault berjalan
    transisi anon seperti sebelumnya sesudah PIN lokal (status
    'belum-aktif' terlihat di Supa.status()); begitu server aktif dan
@@ -51,13 +52,18 @@
   var SESI_GENERASI = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   var pullState = {};   // kunci -> {ok,found,at,count,ids} pull sukses terakhir sesi ini
   var KADAR_MS = 1200;           // jeda minimum antar pengiriman otomatis
-  var BAWAAN = 12000;            // timeout satu permintaan (12 detik)
+  var BAWAAN = 20000;            // timeout permintaan biasa (20 detik)
+  // Vault bisa besar (cashflow_data ~210KB, snapshot app:* ~1MB) dan di
+  // Ruang Muse lewat proxy same-origin: 12 detik lama mudah timeout
+  // sehingga pull gagal dan layar menampilkan data lokal sebagian.
+  var BAWAAN_VAULT = 60000;      // timeout baca/tulis vault (60 detik)
 
   var antrean = null;
   var status = null;
   var terakhirKirim = 0;
   var berjalan = false;
   var berjalanPromise = null;
+  var kerjaBerjalan = null;   // item antrean yang sedang dikirim
   var retryTimer = null;
 
   /* ------------------------------------------------------------------
@@ -162,8 +168,14 @@
     return mentah || ('Server menjawab HTTP ' + status + '. Coba lagi sebentar.');
   }
 
-  /* Satu permintaan mentah dengan Bearer eksplisit. Tidak pernah melempar. */
-  function reqMentah(method, jalur, body, kirimBalik, bearer) {
+  /* Satu permintaan mentah dengan Bearer eksplisit. Tidak pernah melempar.
+     Semua endpoint di sini (REST/Auth/Edge Function) menjawab JSON atau
+     kosong (204). Badan bukan-JSON pada status sukses berarti respons
+     rusak/terpotong (mis. batas ukuran proxy ruang): itu ERROR, bukan
+     data kosong — dulu teks mentah diteruskan dan vaultGet menganggapnya
+     "baris tidak ada", sehingga pull dikira berhasil kosong lalu push
+     lokal sebagian bisa menimpa cloud yang penuh. */
+  function reqMentah(method, jalur, body, kirimBalik, bearer, timeoutMs) {
     return new Promise(function (res) {
       var kendali = null;
       var selesai = false;
@@ -174,7 +186,8 @@
         res(hasil);
       }
       try {
-        kendali = setTimeout(function () { tutup({ ok: false, err: 'timeout' }); }, BAWAAN);
+        kendali = setTimeout(function () { tutup({ ok: false, err: 'timeout' }); },
+          timeoutMs || BAWAAN);
       } catch (e) { kendali = null; }
       var opsi = {
         method: method,
@@ -191,9 +204,18 @@
       w.fetch(URL + jalur, opsi).then(function (r) {
         return r.text().then(function (t) {
           var data = null;
-          try { data = t ? JSON.parse(t) : null; } catch (e) { data = t; }
-          if (r.ok) tutup({ ok: true, data: data, code: r.status });
-          else tutup({ ok: false, err: pesanErrorAuth(data, r.status), mentah: data, code: r.status });
+          var rusak = false;
+          if (t) {
+            try { data = JSON.parse(t); }
+            catch (e) { rusak = true; data = null; }
+          }
+          if (r.ok && rusak) {
+            tutup({ ok: false, err: 'respons-rusak', code: r.status });
+          } else if (r.ok) {
+            tutup({ ok: true, data: data, code: r.status });
+          } else {
+            tutup({ ok: false, err: pesanErrorAuth(data, r.status), mentah: data, code: r.status });
+          }
         });
       }).catch(function (e) {
         tutup({ ok: false, err: (e && e.message) ? e.message : 'jaringan' });
@@ -247,12 +269,14 @@
     if (path.indexOf('/auth/v1/') === 0) {
       return (method === 'PUT' || path === '/auth/v1/logout') ? 'pemilik' : 'auth';
     }
+    if (path === '/rest/v1/rpc/ambil_nota') return 'anon';
     if (path === '/rest/v1/notas') {
       if (method === 'GET' && /[?&]token=eq\./.test(jalur)) return 'anon';
       return 'pemilik';
     }
     if (path === '/rest/v1/vault') {
       var kunci = kunciVaultDari(method, jalur, body);
+      if (method === 'GET' && kunci === 'app_lock_config') return 'anon';
       return KUNCI_MITRA[kunci] ? 'mitra' : 'pemilik';
     }
     return 'pemilik';
@@ -272,14 +296,16 @@
     // walau sesi pemilik ada. 'mitra' memakai sesi bila ada.
     var bearer = ((kelas === 'pemilik' || kelas === 'mitra') && sesi && sesi.access_token)
       ? sesi.access_token : KEY;
-    return reqMentah(method, jalur, body, kirimBalik, bearer).then(function (r) {
+    var timeoutMs = (opsiReq && opsiReq.timeout) ||
+      (String(jalur).split('?')[0] === '/rest/v1/vault' ? BAWAAN_VAULT : BAWAAN);
+    return reqMentah(method, jalur, body, kirimBalik, bearer, timeoutMs).then(function (r) {
       if (r.ok || kelas !== 'pemilik' || !sesi) return r;
       if (r.code !== 401 && r.code !== 403) return r;
       return segarkanSesiPemilik(true).then(function (hasil) {
         if (!hasil.ok || !hasil.sesi) {
           return { ok: false, err: hasil.err || 'sesi-pin-habis', code: r.code, needOwner: true };
         }
-        return reqMentah(method, jalur, body, kirimBalik, hasil.sesi.access_token);
+        return reqMentah(method, jalur, body, kirimBalik, hasil.sesi.access_token, timeoutMs);
       });
     });
   }
@@ -481,6 +507,19 @@
         }
         if (tertutup < remote * 0.9) return 'lokal-nyaris-kosong';
       }
+      /* Lebih ketat dari sekadar nyaris kosong: merge pull adalah union,
+         jadi payload push yang sah selalu memuat (hampir) semua id
+         remote terakhir — penghapusan sah berbentuk tombstone, id-nya
+         tetap ada. Payload yang kehilangan banyak id remote berarti
+         lokal sebagian/basi dan push-nya akan menghapus transaksi
+         cloud. Ambang kecil memberi ruang purge manual sesekali. */
+      if (ps.ids && isi && Array.isArray(isi.txs)) {
+        var adaLokal = {};
+        isi.txs.forEach(function (t) { if (t && t.id) adaLokal[t.id] = true; });
+        var hilang = 0;
+        Object.keys(ps.ids).forEach(function (id) { if (!adaLokal[id]) hilang++; });
+        if (hilang > Math.max(3, remote * 0.1)) return 'lokal-kehilangan-transaksi';
+      }
     }
     if (kunci === 'fbposter_data' && remote > 0) {
       if (lokal === 0 && remote >= 5) return 'lokal-nyaris-kosong';
@@ -507,10 +546,11 @@
     }
     var a = baca();
     if (kerja && kerja.tipe === 'vault' && kerja.kunci) {
-      // Pertahankan item index 0 bila sedang dikirim, ganti antrean vault lama dengan kunci sama
-      var startIdx = berjalan ? 1 : 0;
-      for (var i = a.length - 1; i >= startIdx; i--) {
-        if (a[i] && a[i].tipe === 'vault' && a[i].kunci === kerja.kunci) {
+      // Pertahankan item yang sedang dikirim, ganti antrean vault lama
+      // dengan kunci sama (payload terbaru yang berlaku).
+      for (var i = a.length - 1; i >= 0; i--) {
+        if (a[i] && a[i] !== kerjaBerjalan && a[i].tipe === 'vault' &&
+            a[i].kunci === kerja.kunci) {
           a.splice(i, 1);
         }
       }
@@ -605,6 +645,7 @@
       if (!a2.length) {
         berjalan = false;
         berjalanPromise = null;
+        kerjaBerjalan = null;
         st('status', 'selesai');
         st('nilai', 0);
         st('coba_lagi', 0);
@@ -612,7 +653,28 @@
         if (w.SBFallback) { try { w.SBFallback(); } catch (e) {} }
         return Promise.resolve({ ok: true, pending: 0 });
       }
-      var kerja = a2[0];
+      /* Prioritas: snapshot cadangan app:* (~1MB, dibuat ulang tiap
+         5 menit) TIDAK boleh memblokir push cashflow/workflow/nota di
+         belakangnya bila proxy/server menolak ukurannya. Item kritis
+         dikirim duluan; snapshot menyusul bila antrean kritis kosong. */
+      var kerja = null;
+      for (var pi = 0; pi < a2.length; pi++) {
+        var kandidat = a2[pi];
+        if (!(kandidat.tipe === 'vault' &&
+              String(kandidat.kunci || '').indexOf('app:') === 0)) {
+          kerja = kandidat;
+          break;
+        }
+      }
+      if (!kerja) kerja = a2[0];
+      kerjaBerjalan = kerja;
+      function lepasDariAntrean() {
+        var b = baca();
+        var idx = b.indexOf(kerja);
+        if (idx >= 0) { b.splice(idx, 1); antrean = b; tulis(); }
+        if (kerjaBerjalan === kerja) kerjaBerjalan = null;
+        st('nilai', baca().length);
+      }
       /* Validasi fail-closed sebelum mengirim antrean:
          - nota & vault pemilik tanpa sesi pemilik: TAHAN (jangan kirim
            sebagai anon, jangan buang).
@@ -620,9 +682,7 @@
          - payload vault basi (antrean lama tanpa cap basis, atau kini
            nyaris kosong dibanding remote terakhir): BUANG. */
       function buangDanLanjut(alasan) {
-        var b = baca();
-        if (b[0] === kerja) { b.shift(); antrean = b; tulis(); }
-        st('nilai', baca().length);
+        lepasDariAntrean();
         st('dibuang_basi', (st('dibuang_basi') || 0) + 1);
         try { console.warn('[Supa] Antrean basi dibuang:', kerja.kunci || kerja.tipe, alasan); } catch (e) {}
         return langkah();
@@ -630,6 +690,7 @@
       function tahan(hasil) {
         berjalan = false;
         berjalanPromise = null;
+        kerjaBerjalan = null;
         st('status', 'menunggu');
         st('nilai', baca().length);
         return hasil;
@@ -655,30 +716,46 @@
       }
       return kirim(kerja).then(function (r) {
         if (r && r.ok) {
-          var b = baca();
-          if (b[0] === kerja) { b.shift(); antrean = b; tulis(); }
-          st('nilai', baca().length);
+          lepasDariAntrean();
           st('coba_lagi', 0);
           st('kesalahan', null);
           return langkah();
         }
-        // Gagal: tahan pekerjaan itu, jangan membuang data vault!
-        berjalan = false;
-        berjalanPromise = null;
+        /* Gagal jaringan/server sesaat: tahan pekerjaan itu dan coba
+           lagi (data vault tidak dibuang). Pengecualian anti-macet:
+           - snapshot app:* yang ditolak permanen (mis. 413 batas proxy)
+             atau gagal 2x: buang, snapshot berikutnya dibuat ulang;
+           - payload vault yang ditolak permanen 400/413/422 sebanyak
+             3x: buang antreannya saja — data lokal utuh dan push
+             berikutnya mengantrekan payload segar;
+           - nota ditolak permanen 4xx 3x: lepas seperti sebelumnya.
+           Tanpa ini satu item macet memblokir semua push di belakangnya
+           selamanya (tulis ruang tidak pernah sampai cloud). */
         var errMsg = r && r.err ? r.err : 'tidak diketahui';
-        var tries = (st('coba_lagi') || 0) + 1;
+        kerja.coba = (kerja.coba || 0) + 1;
+        tulis();
+        var tries = kerja.coba;
         st('status', 'gagal');
         st('kesalahan', errMsg);
         st('coba_lagi', tries);
-
-        // Hanya item non-vault yang ditolak permanen 4xx (bukan timeout/rate-limit) yang dilepas setelah 3x
-        var isHardClientReject = kerja.tipe !== 'vault' && r && r.code >= 400 && r.code < 500 && r.code !== 408 && r.code !== 429;
-        if (isHardClientReject && tries >= 3) {
-          var b2 = baca();
-          if (b2[0] === kerja) { b2.shift(); antrean = b2; tulis(); }
+        var kode = r && typeof r.code === 'number' ? r.code : 0;
+        var tolakPermanen = kode >= 400 && kode < 500 && kode !== 408 && kode !== 429;
+        var snapshotCadangan = kerja.tipe === 'vault' &&
+          String(kerja.kunci || '').indexOf('app:') === 0;
+        var buang = false;
+        if (snapshotCadangan && (tolakPermanen || tries >= 2)) buang = true;
+        else if (kerja.tipe === 'vault' && tries >= 3 &&
+                 (kode === 400 || kode === 413 || kode === 422)) buang = true;
+        else if (kerja.tipe !== 'vault' && tolakPermanen && tries >= 3) buang = true;
+        if (buang) {
+          try { console.warn('[Supa] Antrean macet dibuang:', kerja.kunci || kerja.tipe, errMsg); } catch (eW) {}
+          lepasDariAntrean();
           st('coba_lagi', 0);
-          st('nilai', baca().length);
+          return langkah();
         }
+        berjalan = false;
+        berjalanPromise = null;
+        kerjaBerjalan = null;
         var waitMs = Math.min(30000, 2000 * Math.pow(2, Math.min(tries - 1, 4)));
         if (retryTimer) clearTimeout(retryTimer);
         retryTimer = w.setTimeout(function () { retryTimer = null; kuras(true); }, waitMs);
@@ -686,6 +763,7 @@
       }).catch(function (e) {
         berjalan = false;
         berjalanPromise = null;
+        kerjaBerjalan = null;
         st('status', 'gagal');
         if (retryTimer) clearTimeout(retryTimer);
         retryTimer = w.setTimeout(function () { retryTimer = null; kuras(true); }, 5000);
@@ -766,12 +844,25 @@
       if (!pullOk('cashflow_data')) return null;
       var rawP = w.localStorage.getItem('projectnava.v3');
       if (!rawP || rawP.length < 80) return null; // perlindungan: jangan snapshot jika data lokal belum siap/kosong
+      /* Batasi total snapshot: dulu semua kunci <400KB ikut sehingga
+         totalnya bisa >1MB dan mudah ditolak/terpotong proxy ruang.
+         Kunci inti (dipakai fallback pull) masuk duluan; kunci lain
+         hanya bila masih muat di bawah batas total. */
+      var BATAS_TOTAL = 900000;
       var isi = {};
-      for (var i = 0; i < w.localStorage.length; i++) {
-        var k = w.localStorage.key(i);
-        if (!k || kunciSensitif(k)) continue;
+      var total = 0;
+      var prioritas = ['projectnava.v3', 'nava.mascim.local.v1', 'nava.bank.v1'];
+      function masukkan(k) {
+        if (!k || kunciSensitif(k) || isi[k] !== undefined) return;
         var v = w.localStorage.getItem(k);
-        if (v && v.length < 400000) isi[k] = v;
+        if (!v || v.length >= 400000) return;
+        if (total + v.length > BATAS_TOTAL && k !== 'projectnava.v3') return;
+        isi[k] = v;
+        total += v.length;
+      }
+      prioritas.forEach(masukkan);
+      for (var i = 0; i < w.localStorage.length; i++) {
+        masukkan(w.localStorage.key(i));
       }
       if (!isi['projectnava.v3']) return null;
       var kunci = 'app:' + new Date().toISOString().slice(0, 10);
@@ -784,20 +875,85 @@
 
   /* ------------------------------------------------------------------
      Baca nota publik dari server. Dipakai nota.html.
-     Mengembalikan Promise; menolak kalau tidak ditemukan.
+     Jalur utama RPC ambil_nota(p_token) (server/pin-unlock/
+     rls-ketat.sql tahap 1): POST /rest/v1/rpc/ambil_nota, anon,
+     hasil satu objek nota atau null — bukan array, tanpa id/local_id.
+     Sesudah RLS ketat tahap 2 anon tidak punya akses tabel notas
+     sama sekali, jadi RPC ini satu-satunya jalur publik.
+     Fallback GET tabel lama HANYA bila RPC menjawab 404 (tahap 1
+     belum diterapkan) supaya nota tetap jalan masa transisi; error
+     lain (jaringan/500/dsb) tidak fallback. Token tidak dicatat di
+     log dan disaring dari pesan error yang diteruskan ke halaman.
+     Mengembalikan Promise baris nota (objek kolom putih di bawah,
+     bentuk yang sama seperti select lama untuk nota.html); menolak
+     kalau tidak ditemukan/dicabut/kedaluwarsa.
      ------------------------------------------------------------------ */
+  var KOLOM_NOTA_PUBLIK = [
+    'no_nota', 'token', 'customer_name', 'whatsapp', 'device',
+    'complaint', 'intake_condition', 'handling', 'total_cost',
+    'payment_method', 'paid_at', 'service_status', 'warranty',
+    'warranty_days', 'warranty_until', 'expires_at', 'received_at',
+    'taken_at', 'dicabut'
+  ];
+
+  /* Saring ke kolom putih persis select lama: kolom lain yang ikut
+     terkirim server (id/local_id/dibuat/kolom baru kelak) tidak
+     diteruskan ke nota.html. Bukan objek polos = null. */
+  function normalNotaPublik(b) {
+    if (!b || typeof b !== 'object' || Array.isArray(b)) return null;
+    var out = {};
+    KOLOM_NOTA_PUBLIK.forEach(function (k) {
+      if (b[k] !== undefined) out[k] = b[k];
+    });
+    return out;
+  }
+
+  function errNota(r, token) {
+    var pesan = String((r && r.err) || 'gagal');
+    if (token && pesan.indexOf(token) >= 0) {
+      pesan = pesan.split(token).join('[token]');
+    }
+    return new Error(pesan);
+  }
+
+  /* Satu objek mentah (RPC atau baris fallback) -> baris nota siap
+     nota.html, atau lempar alasan penolakannya. RPC yang sudah
+     diketatkan mengembalikan penanda {dicabut:true} /
+     {kedaluwarsa:true} TANPA isi nota; bentuk lama yang masih
+     membawa isi + dicabut/expires_at lewat juga ditolak di sini. */
+  function hasilNota(b) {
+    if (b === null || b === undefined) throw new Error('nota tidak ditemukan');
+    var nota = normalNotaPublik(b);
+    if (!nota) throw new Error('respons nota rusak');
+    if (b.dicabut) throw new Error('nota dicabut');
+    if (b.kedaluwarsa) throw new Error('nota kedaluwarsa');
+    if (nota.expires_at) {
+      var habis = new Date(nota.expires_at).getTime();
+      if (!isNaN(habis) && habis < Date.now()) throw new Error('nota kedaluwarsa');
+    }
+    return nota;
+  }
+
+  function ambilNotaLama(token) {
+    return req('GET', '/rest/v1/notas?token=eq.' + encodeURIComponent(token) +
+      '&select=' + KOLOM_NOTA_PUBLIK.join(','), undefined, false, { auth: 'anon' })
+      .then(function (r) {
+        if (!r.ok) throw errNota(r, token);
+        if (!Array.isArray(r.data) || !r.data.length) {
+          throw new Error('nota tidak ditemukan');
+        }
+        return hasilNota(r.data[0]);
+      });
+  }
+
   function ambilNota(token) {
     if (!token) return Promise.reject(new Error('token kosong'));
     if (!isUUID(token)) return Promise.reject(new Error('Format token tidak valid'));
-    return req('GET', '/rest/v1/notas?token=eq.' + encodeURIComponent(token) +
-      '&select=no_nota,token,customer_name,whatsapp,device,complaint,intake_condition,' +
-      'handling,total_cost,payment_method,paid_at,service_status,warranty,warranty_days,' +
-      'warranty_until,expires_at,received_at,taken_at,dicabut', undefined, false, { auth: 'anon' })
-      .then(function (r) {
-        if (!r.ok) throw new Error(r.err || 'gagal');
-        if (!Array.isArray(r.data) || !r.data.length) throw new Error('nota tidak ditemukan');
-        if (r.data[0].dicabut) throw new Error('nota dicabut');
-        return r.data[0];
+    return req('POST', '/rest/v1/rpc/ambil_nota', { p_token: token },
+      false, { auth: 'anon' }).then(function (r) {
+        if (r.ok) return hasilNota(r.data);
+        if (r.code === 404) return ambilNotaLama(token);
+        throw errNota(r, token);
       });
   }
 
@@ -941,11 +1097,21 @@
     var t = w.document.getElementById('mascim-sb-teks');
     var dot = w.document.getElementById('mascim-sb-titik');
     if (!t || !dot) return;
+    /* Indikator jujur: titik hijau hanya bila pull cashflow sesi ini
+       sudah berhasil dan tidak ada error/antrean. Dulu lencana hijau
+       "Tersambung" walau pull gagal total dan layar menampilkan data
+       lokal sebagian seolah final. */
+    var syncSt = (w.Sync && typeof w.Sync.getStatus === 'function')
+      ? w.Sync.getStatus() : null;
     var label, warna;
     if (!s2.ada) { label = 'Tanpa server'; warna = '#8a8a8a'; }
+    else if (syncSt && syncSt.isSyncing) { label = 'Menyinkronkan…'; warna = '#e0b400'; }
+    else if (syncSt && (syncSt.lastError || !syncSt.pullAwalOk)) {
+      label = 'Belum tersinkron'; warna = '#e05a5a';
+    }
     else if (s2.antrean > 0) { label = 'Menunggu ' + s2.antrean; warna = '#e0b400'; }
     else if (s2.status === 'gagal') { label = 'Server belum bisa'; warna = '#e05a5a'; }
-    else { label = 'Tersambung'; warna = '#35d07f'; }
+    else { label = 'Tersinkron'; warna = '#35d07f'; }
     t.textContent = label;
     dot.style.background = warna;
     // Kalau ada antrean, pancing supaya pengguna melihat.
@@ -1009,11 +1175,21 @@
           return { ok: false, found: false, isi: null, err: (r && r.err) || 'gagal', code: r && r.code, needOwner: !!(r && r.needOwner) };
         }
         var baris = r.data;
-        if (!Array.isArray(baris) || !baris.length) {
+        /* Bentuk tak terduga = respons rusak/terpotong, BUKAN kosong.
+           Hanya array kosong dari server yang sah disebut found:false;
+           selain itu pull harus gagal berlabel basi dan push ditahan,
+           supaya lokal sebagian tidak menimpa cloud yang penuh. */
+        if (!Array.isArray(baris)) {
+          return { ok: false, found: false, isi: null, err: 'respons-rusak', code: r.code };
+        }
+        if (!baris.length) {
           catatPullSukses(kunci, false, null);
           return { ok: true, found: false, isi: null };
         }
         var isi = baris[0] ? baris[0].isi : null;
+        if (!isi || typeof isi !== 'object') {
+          return { ok: false, found: false, isi: null, err: 'isi-vault-rusak', code: r.code };
+        }
         catatPullSukses(kunci, true, isi);
         return { ok: true, found: true, isi: isi };
       })

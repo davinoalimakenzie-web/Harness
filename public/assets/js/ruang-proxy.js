@@ -29,6 +29,16 @@
    Permintaan lain (aset same-origin, data/market.json, dll) lewat
    fetch asli. Token/PIN tidak dicatat di sini; hanya diteruskan
    dalam memori ke server action, sama seperti fetch langsung.
+
+   SYARAT SERVER ACTION RUANG (di luar repo ini, wajib saat menyalin
+   ke ruang): allowlist harus menerima GET/POST/PATCH/DELETE beserta
+   query string apa adanya (mis. vault?kunci=eq.cashflow_data&select=
+   isi&limit=1), dan meneruskan badan respons UTUH tanpa pemotongan —
+   cashflow_data ~210KB, snapshot app:* s.d. ~900KB, push sama besar.
+   Bila batas ukuran terlampaui, server action harus menjawab status
+   error (mis. 413) atau {truncated:true}, TIDAK PERNAH memotong
+   bodyText diam-diam: badan terpotong yang lolos sebagai sukses
+   membuat pull dikira kosong dan berisiko menimpa cloud.
    =================================================================== */
 (function (w) {
   'use strict';
@@ -107,14 +117,29 @@
         return proksi({ method: method, url: tujuan, headers: headers, body: body });
       })
       .then(function (r) {
-        if (!r || typeof r.status !== 'number') {
+        if (!r || typeof r.status !== 'number' || r.truncated) {
+          // Respons tidak utuh = gagal fetch, bukan data kosong.
           throw new TypeError('Failed to fetch');
         }
         var teks = r.bodyText == null ? '' : String(r.bodyText);
+        /* Hanya content-type yang diteruskan. Header hulu lain
+           (content-length/content-encoding/transfer-encoding) tidak
+           lagi cocok dengan bodyText yang sudah terurai di server
+           action; meneruskannya bisa membuat pembacaan badan gagal
+           atau terpotong di browser. */
+        var tipe = 'application/json';
+        if (r.headers && typeof r.headers === 'object') {
+          Object.keys(r.headers).forEach(function (k) {
+            if (String(k).toLowerCase() === 'content-type' && r.headers[k]) {
+              tipe = String(r.headers[k]);
+            }
+          });
+        }
         if (typeof w.Response === 'function') {
-          return new w.Response(teks === '' ? null : teks, {
+          var tanpaBadan = r.status === 204 || r.status === 205 || r.status === 304;
+          return new w.Response((teks === '' || tanpaBadan) ? null : teks, {
             status: r.status,
-            headers: r.headers || { 'Content-Type': 'application/json' }
+            headers: { 'Content-Type': tipe }
           });
         }
         return {
