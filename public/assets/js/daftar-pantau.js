@@ -1,19 +1,29 @@
 /* Daftar Pantau admin pusat di Cashflow Alima pribadi.
-   Data teknisi dibaca dari Supabase produk aplikasi pusat memakai sesi
-   admin email pemilik. Hanya publishable key (publik) di frontend;
-   keamanan dijaga RLS + RPC khusus admin di server. Jangan pernah
-   menaruh service_role/secret key, password, atau PIN di file ini.
+   SATU KESATUAN PIN (koreksi pemilik 27 Des 2026): tidak ada form
+   email/password admin di sini. Sesudah AppLock PIN/sidik jari
+   dibuka, Daftar Pantau langsung tampil: sesi admin diterbitkan
+   server oleh Edge Function pin-unlock proyek produk sesudah PIN
+   dari memori terverifikasi (hash PIN + rate limit di server),
+   disimpan TERENKRIPSI kunci turunan PIN (sesi-pin.js). Pemilik
+   tidak mengetik email/password; akun admin di server dikelola
+   Nava lewat Auth Admin API, password-nya tidak diketahui siapa pun
+   dan tidak pernah ada di kode/file/log.
+   Hanya publishable key (publik) di frontend; keamanan data dijaga
+   RLS + RPC khusus admin di server. Jangan pernah menaruh
+   service_role/secret key, password, atau PIN di file ini.
    Fitur ini khusus aplikasi pribadi pemilik dan tidak boleh ikut ke
-   aplikasi teknisi. Sesi admin persisten di perangkat pemilik (login
-   sekali, refresh token diingat di HP ini); aplikasi utama sendiri
-   sudah terkunci PIN + sidik jari AppLock, jadi sesudah kunci dibuka
-   Daftar Pantau langsung tampil tanpa email/password lagi. */
+   aplikasi teknisi. Sesi bisa dicabut di HP ini (tombol Cabut Sesi)
+   atau server-side oleh Nava (Admin API signOut global); ganti PIN
+   AppLock ikut mengganti hash PIN server. */
 (function (w) {
   'use strict';
 
   var URL_PUSAT = 'https://umqkeugyafavgjcotlrd.supabase.co';
   var PUBLISHABLE_KEY = 'sb_publishable_LOySmdlPVBpzFMQ8z5iyYQ_IIrcHrdG';
-  var SESSION_KEY = 'daftar-pantau:v1:session';
+  var SESSION_KEY = 'daftar-pantau:v1:session-enc';
+  var SESSION_KEY_LAMA = 'daftar-pantau:v1:session';   // plaintext lama: dimigrasi lalu dihapus
+  var sesiMemori = null;
+  var statusSesiAdmin = 'belum-dicoba'; // aktif|belum-aktif|ditolak|jaringan|perlu-pin
   var APP_PUSAT = 'https://aplikasi-pusat-teknisi.vercel.app';
 
   var state = {
@@ -65,18 +75,47 @@
   }
 
   /* ---------- Sesi admin ---------- */
-  function bacaSesi() {
-    try {
-      var raw = w.localStorage.getItem(SESSION_KEY);
-      return raw ? JSON.parse(raw) : null;
-    } catch (e) { return null; }
+  function pinMemori() {
+    return (w.AppLock && typeof w.AppLock.pinMemori === 'function')
+      ? w.AppLock.pinMemori() : '';
   }
+  function bacaSesi() { return sesiMemori; }
   function simpanSesi(sesi) {
-    try {
-      if (sesi) w.localStorage.setItem(SESSION_KEY, JSON.stringify(sesi));
-      else w.localStorage.removeItem(SESSION_KEY);
-    } catch (e) {}
+    sesiMemori = sesi || null;
+    try { w.localStorage.removeItem(SESSION_KEY_LAMA); } catch (e) {}
+    if (!sesi) {
+      if (w.SesiPin) w.SesiPin.hapus(SESSION_KEY);
+      return null;
+    }
+    var pin = pinMemori();
+    if (pin && w.SesiPin) w.SesiPin.simpan(SESSION_KEY, sesi, pin);
+    else if (w.SesiPin) w.SesiPin.hapus(SESSION_KEY);   // blob lama basi sesudah rotasi
     return sesi;
+  }
+  /* Muat sesi: memori -> blob terenkripsi (butuh PIN) -> migrasi
+     plaintext lama sekali lalu hapus plaintext-nya. */
+  function muatSesi() {
+    if (sesiMemori) return Promise.resolve(sesiMemori);
+    var pin = pinMemori();
+    if (pin && w.SesiPin && w.SesiPin.ada(SESSION_KEY)) {
+      return w.SesiPin.baca(SESSION_KEY, pin).then(function (sesi) {
+        if (sesi) sesiMemori = sesi;
+        return sesiMemori;
+      });
+    }
+    try {
+      var rawLama = w.localStorage.getItem(SESSION_KEY_LAMA);
+      if (rawLama) {
+        var lama = JSON.parse(rawLama);
+        w.localStorage.removeItem(SESSION_KEY_LAMA);
+        if (lama && lama.access_token) {
+          sesiMemori = lama;
+          if (pin && w.SesiPin) w.SesiPin.simpan(SESSION_KEY, lama, pin);
+          return Promise.resolve(sesiMemori);
+        }
+      }
+    } catch (e) {}
+    return Promise.resolve(null);
   }
   function normalSesi(data) {
     if (!data || !data.access_token) return null;
@@ -91,12 +130,12 @@
   function pesanError(data, status) {
     var mentah = String((data && (data.msg || data.message || data.error_description || data.error)) || '');
     var rendah = mentah.toLowerCase();
-    if (rendah.indexOf('invalid login credentials') >= 0) return 'Email atau password admin salah.';
+    if (rendah.indexOf('invalid login credentials') >= 0) return 'Sesi admin ditolak server.';
     if (rendah.indexOf('rate limit') >= 0 || status === 429) {
-      return 'Terlalu banyak percobaan masuk. Tunggu sebentar lalu coba lagi.';
+      return 'Terlalu banyak percobaan PIN. Tunggu sebentar lalu coba lagi.';
     }
     if (status === 401 || status === 403) {
-      return 'Sesi admin tidak valid atau akses ditolak server. Masuk lagi sebagai admin pusat.';
+      return 'Sesi admin tidak valid atau akses ditolak server.';
     }
     return mentah || ('Server menjawab HTTP ' + status + '. Coba lagi sebentar.');
   }
@@ -128,6 +167,9 @@
     });
   }
   function segarkanSesi(paksa) {
+    return muatSesi().then(function () { return segarkanSesiInti(paksa); });
+  }
+  function segarkanSesiInti(paksa) {
     var sesi = bacaSesi();
     if (!sesi) return Promise.resolve(null);
     var sekarang = Math.floor(Date.now() / 1000);
@@ -163,27 +205,91 @@
       encodeURIComponent(sesi.user.id) + '&limit=1')
       .then(function (rows) { return rows && rows[0] ? rows[0] : null; });
   }
+  /* Terbitkan sesi admin dari PIN memori lewat pin-unlock produk.
+     Hasil: sesi | null dengan statusSesiAdmin terisi. Tidak ada form. */
+  function sesiDariPin() {
+    var pin = pinMemori();
+    if (!pin) {
+      statusSesiAdmin = 'perlu-pin';
+      return Promise.resolve(null);
+    }
+    return w.fetch(URL_PUSAT + '/functions/v1/pin-unlock', {
+      method: 'POST',
+      headers: { apikey: PUBLISHABLE_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'unlock', pin: pin })
+    }).then(function (res) {
+      return res.text().then(function (text) {
+        var data = null;
+        if (text) { try { data = JSON.parse(text); } catch (e) { data = null; } }
+        if (res.ok && data) {
+          var sesi = normalSesi(data.session || data);
+          if (sesi) {
+            statusSesiAdmin = 'aktif';
+            return simpanSesi(sesi);
+          }
+          statusSesiAdmin = 'ditolak';
+          return null;
+        }
+        if (res.status === 404 || res.status === 501 || res.status === 409) {
+          statusSesiAdmin = 'belum-aktif';
+        } else if (res.status === 401 || res.status === 403 || res.status === 429) {
+          statusSesiAdmin = 'ditolak';
+          state.error = pesanError(data, res.status);
+        } else {
+          statusSesiAdmin = 'jaringan';
+        }
+        return null;
+      });
+    }).catch(function () {
+      statusSesiAdmin = 'jaringan';
+      return null;
+    });
+  }
+  function gantiPinServer(pinBaru, pinLama) {
+    if (!sesiMemori && !pinLama) return Promise.resolve(false);
+    var headers = { apikey: PUBLISHABLE_KEY, 'Content-Type': 'application/json' };
+    if (sesiMemori) headers.Authorization = 'Bearer ' + sesiMemori.access_token;
+    return w.fetch(URL_PUSAT + '/functions/v1/pin-unlock', {
+      method: 'POST',
+      headers: headers,
+      body: JSON.stringify({
+        action: 'ganti-pin', pin: String(pinLama || ''),
+        pinBaru: String(pinBaru || '')
+      })
+    }).then(function (res) {
+      if (res.ok && sesiMemori && w.SesiPin) {
+        w.SesiPin.simpan(SESSION_KEY, sesiMemori, String(pinBaru || ''));
+      }
+      return !!res.ok;
+    }).catch(function () { return false; });
+  }
   function pastikanAdmin() {
     function cekProfil() {
       return profilSaya().then(function (profil) {
         if (!profil || !profil.is_admin) {
           simpanSesi(null);
-          throw new Error('Akun ini bukan admin pusat. Daftar Pantau khusus admin pusat.');
+          statusSesiAdmin = 'ditolak';
+          throw new Error('Sesi server bukan admin pusat. Daftar Pantau khusus admin pusat.');
         }
         state.admin = profil;
+        statusSesiAdmin = 'aktif';
         return profil;
       });
     }
     return segarkanSesi().then(function (sesi) {
-      if (!sesi) return null;
-      return cekProfil().catch(function (err) {
-        /* Access token bisa ditolak walau belum kedaluwarsa di jam HP;
-           coba refresh sekali sebelum menyerah ke form masuk. */
-        if (!err || (err.status !== 401 && err.status !== 403)) throw err;
-        return segarkanSesi(true).then(function (baru) {
-          if (!baru) return null;
-          return cekProfil();
+      if (sesi) {
+        return cekProfil().catch(function (err) {
+          if (!err || (err.status !== 401 && err.status !== 403)) throw err;
+          return segarkanSesi(true).then(function (baru) {
+            if (baru) return cekProfil();
+            return sesiDariPin().then(function (dariPin) {
+              return dariPin ? cekProfil() : null;
+            });
+          });
         });
+      }
+      return sesiDariPin().then(function (dariPin) {
+        return dariPin ? cekProfil() : null;
       });
     });
   }
@@ -428,47 +534,62 @@
       '<p class="hint">Aksi admin dijalankan server dengan sesi admin pusat. Verifikasi memulai trial 14 hari dan menentukan harga promo. Konfirmasi bayar mencatat pemasukan Jasa Sewa Aplikasi di Cashflow Alima ini tanpa dobel.</p>' +
       '</div>';
   }
+  /* Panel tanpa form: sesi admin diterbitkan server dari PIN.
+     - perlu-pin: sidik jari membuka aplikasi tetapi blob sesi
+       terenkripsi butuh PIN sekali (tombol membuka PIN pad AppLock).
+     - belum-aktif: pin-unlock server belum diaktifkan Nava.
+     - ditolak/jaringan: pesan + coba lagi. */
   function renderGate(pesan) {
     var panel = $('#daftarPantauPanel');
     if (!panel) return;
+    var judul, isi, tombol = '';
+    if (statusSesiAdmin === 'perlu-pin') {
+      judul = 'Buka dengan PIN';
+      isi = 'Daftar Pantau memakai PIN Cashflow Alima yang sama, tanpa akun dan password tambahan. ' +
+        'Ketuk tombol di bawah lalu masukkan PIN sekali untuk membuka sesi admin terenkripsi.';
+      tombol = '<button type="button" class="btn primary block" id="dpPinBtn">Masukkan PIN</button>';
+    } else if (statusSesiAdmin === 'belum-aktif') {
+      judul = 'Sesi Admin Belum Diaktifkan Server';
+      isi = 'Server belum mengaktifkan penerbitan sesi admin dari PIN (pin-unlock). ' +
+        'Tidak ada yang perlu diisi di sini — Nava yang mengaktifkannya di server, ' +
+        'sesudah itu Daftar Pantau langsung tampil sesudah PIN dibuka.';
+      tombol = '<button type="button" class="btn primary block" id="dpRetryBtn">Coba Lagi</button>';
+    } else if (statusSesiAdmin === 'ditolak') {
+      judul = 'PIN Server Ditolak';
+      isi = (pesan || state.error || 'Server menolak PIN untuk sesi admin.') +
+        ' Sinkronisasi Daftar Pantau ditahan; Nava perlu menyamakan PIN server.';
+      tombol = '<button type="button" class="btn primary block" id="dpRetryBtn">Coba Lagi</button>';
+    } else {
+      judul = 'Daftar Pantau';
+      isi = pesan || state.error ||
+        'Tidak bisa menghubungi server pusat. Cek koneksi internet, lalu coba lagi.';
+      tombol = '<button type="button" class="btn primary block" id="dpRetryBtn">Coba Lagi</button>';
+    }
     panel.innerHTML =
       '<div class="card dp-gate">' +
-      '<h3>Masuk Admin Pusat Sekali Saja</h3>' +
-      '<p class="hint" style="margin-top:0">Masuk sekali saja memakai email dan password admin pusat, sesudah itu sesi diingat di HP ini. Berikutnya Daftar Pantau langsung terbuka sesudah kunci PIN/sidik jari Cashflow Alima dibuka, tanpa email dan password lagi. Data teknisi tetap dijaga server.</p>' +
-      (pesan ? '<p class="dp-error">' + esc(pesan) + '</p>' : '') +
-      '<form id="dpLoginForm">' +
-      '<label class="dp-label" for="dpEmail">Email admin</label>' +
-      '<input id="dpEmail" class="dp-input" type="email" autocomplete="email" autocapitalize="none" autocorrect="off" spellcheck="false" style="text-transform:none" required>' +
-      '<label class="dp-label" for="dpPassword">Password admin</label>' +
-      '<input id="dpPassword" class="dp-input" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" style="text-transform:none" required>' +
-      '<button type="submit" class="btn primary block" id="dpLoginBtn">Masuk Sekali &amp; Ingat di HP Ini</button>' +
-      '</form>' +
-      '<a class="btn ghost block dp-wa" href="' + APP_PUSAT + '" target="_blank" rel="noopener noreferrer">Buka Aplikasi Pusat Admin</a>' +
+      '<h3>' + esc(judul) + '</h3>' +
+      '<p class="hint" style="margin-top:0">' + esc(isi) + '</p>' +
+      tombol +
       '</div>';
-    var form = $('#dpLoginForm');
-    form.addEventListener('submit', function (ev) {
-      ev.preventDefault();
-      var btn = $('#dpLoginBtn');
-      btn.disabled = true;
-      btn.textContent = 'Memproses...';
-      request('/auth/v1/token?grant_type=password', {
-        method: 'POST', auth: false,
-        body: { email: $('#dpEmail').value.trim().toLowerCase(), password: $('#dpPassword').value }
-      }).then(function (data) {
-        simpanSesi(normalSesi(data));
-        state.error = '';
-        return muatData();
-      }).catch(function (e) {
-        simpanSesi(null);
-        renderGate((e && e.message) || 'Gagal masuk admin pusat.');
-      });
+    var pinBtn = $('#dpPinBtn');
+    if (pinBtn) pinBtn.addEventListener('click', function () {
+      if (w.AppLock && typeof w.AppLock.verifyOwner === 'function') {
+        w.AppLock.verifyOwner({
+          title: 'PIN Daftar Pantau',
+          subtitle: 'PIN yang sama dengan kunci Cashflow Alima'
+        }).then(function (hasil) {
+          if (hasil && hasil.ok) muatData();
+        });
+      }
     });
+    var retryBtn = $('#dpRetryBtn');
+    if (retryBtn) retryBtn.addEventListener('click', function () { muatData(); });
   }
   function render() {
     var panel = $('#daftarPantauPanel');
     if (!panel) return;
     if (state.memuat && !state.admin) {
-      panel.innerHTML = '<div class="card"><p class="hint" style="margin-top:0">Memeriksa sesi admin pusat...</p></div>';
+      panel.innerHTML = '<div class="card"><p class="hint" style="margin-top:0">Membuka sesi admin dari PIN...</p></div>';
       return;
     }
     if (!state.admin) { renderGate(state.error || ''); return; }
@@ -514,7 +635,7 @@
           (state.teknisi.length
             ? 'Tidak ada teknisi yang cocok dengan pencarian/filter ini.'
             : 'Belum ada teknisi terdaftar di server pusat.') + '</p></div>') +
-      '<button type="button" class="btn ghost block" data-dp-logout>Keluar Admin di HP Ini</button>';
+      '<button type="button" class="btn ghost block" data-dp-logout>Cabut Sesi Admin di HP Ini</button>';
     var cari = $('#dpCari');
     cari.addEventListener('input', function () {
       state.cari = cari.value;
@@ -548,8 +669,10 @@
     if (refresh) refresh.addEventListener('click', function () { muatData(); });
     var logout = panel.querySelector('[data-dp-logout]');
     if (logout) logout.addEventListener('click', function () {
+      if (!w.confirm('Cabut sesi admin di HP ini? Daftar Pantau berikutnya dibuka lagi dengan PIN yang sama.')) return;
       request('/auth/v1/logout', { method: 'POST' }).catch(function () {}).then(function () {
         simpanSesi(null);
+        statusSesiAdmin = 'perlu-pin';
         state.admin = null;
         state.teknisi = [];
         state.detailId = null;
@@ -622,10 +745,13 @@
   w.DaftarPantauUI = {
     init: function () {},
     onShow: onShow,
+    gantiPinServer: gantiPinServer,
     _statusTeknisi: statusTeknisi,
     _test: {
       bacaSesi: bacaSesi, simpanSesi: simpanSesi, segarkanSesi: segarkanSesi,
       pastikanAdmin: pastikanAdmin, muatData: muatData, renderGate: renderGate,
+      sesiDariPin: sesiDariPin, muatSesi: muatSesi,
+      statusSesiAdmin: function () { return statusSesiAdmin; },
       SESSION_KEY: SESSION_KEY
     },
     _hariAntara: hariAntara,

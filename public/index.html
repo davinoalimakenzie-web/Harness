@@ -14,8 +14,66 @@
 <title>Cashflow Alima</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <link rel="stylesheet" href="assets/css/style.css?v=20261227a">
+<style>
+/* Gerbang fail-closed: overlay tampil sinkron sebelum data dirender. */
+body.gate-locked #app { visibility: hidden; }
+#gateOverlay { position:fixed; inset:0; z-index:100000001; display:flex;
+  align-items:center; justify-content:center; padding:20px;
+  background:radial-gradient(circle at 50% 18%, rgba(16,185,129,.14), transparent 48%),
+  linear-gradient(180deg,#070d0b 0%,#050807 60%,#040706 100%);
+  color:#eef7f3; font-family:system-ui,sans-serif; text-transform:none; overflow-y:auto; }
+.gate-card { width:100%; max-width:380px; }
+.gate-brand { text-align:center; color:#34d399; font-weight:800; letter-spacing:.14em;
+  text-transform:uppercase; font-size:12px; margin-bottom:8px; }
+.gate-title { text-align:center; margin:0 0 12px; font-size:24px; }
+.gate-sub { color:#b9cdc4; font-size:14px; line-height:1.55; text-align:center; }
+.gate-dim { color:#7d948a; font-size:12.5px; }
+.gate-error { color:#fda4af; font-size:13.5px; line-height:1.5; text-align:center; min-height:20px; }
+.gate-label { display:block; font-size:12.5px; font-weight:700; color:#b9cdc4; margin:14px 0 6px; }
+.gate-input { width:100%; box-sizing:border-box; padding:13px 14px; border-radius:12px;
+  border:1px solid #24503d; background:#0b1511; color:#eef7f3; font-size:16px;
+  text-transform:none; outline:none; }
+.gate-input:focus { border-color:#34d399; }
+.gate-btn { width:100%; margin-top:14px; padding:14px; border:0; border-radius:12px;
+  background:#10b981; color:#04120c; font-size:15.5px; font-weight:800; cursor:pointer; }
+.gate-btn:disabled { opacity:.55; }
+.gate-btn-ghost { background:transparent; color:#34d399; border:1px solid #24503d; }
+.gate-btn-link { background:transparent; color:#8fb8a6; font-weight:650; font-size:13.5px; padding:8px; }
+.gate-skeleton span { display:block; height:52px; border-radius:14px; margin-top:12px;
+  background:linear-gradient(100deg,#0d1a14 40%,#163025 50%,#0d1a14 60%);
+  background-size:200% 100%; animation:gatePulse 1.4s infinite; }
+@keyframes gatePulse { to { background-position:-200% 0; } }
+</style>
 </head>
 <body>
+<div id="gateOverlay" role="dialog" aria-modal="true" aria-label="Memeriksa kunci Cashflow Alima">
+  <div class="gate-card">
+    <div class="gate-brand">Cashflow Alima</div>
+    <h2 class="gate-title">Memeriksa Kunci…</h2>
+    <p class="gate-sub">Memeriksa kunci aplikasi dan sesi pemilik. Data belum ditampilkan.</p>
+    <div class="gate-skeleton" aria-hidden="true"><span></span><span></span><span></span></div>
+  </div>
+</div>
+<script>
+/* Sinkron sebelum render: aplikasi utama terkunci sampai gerbang
+   gerbang PIN terbuka. Pengecualian hanya mode mitra (?m=/start_param
+   mitra_) yang terkunci di view Ronce. ?t= tidak membuka aplikasi ini. */
+(function () {
+  try {
+    var sp = '';
+    try { sp = window.Telegram.WebApp.initDataUnsafe.start_param || ''; } catch (e) {}
+    var mitra = /^mitra_/i.test(String(sp)) ||
+      new URLSearchParams(window.location.search || '').get('m');
+    if (mitra) {
+      document.getElementById('gateOverlay').style.display = 'none';
+    } else {
+      document.body.classList.add('gate-locked');
+    }
+  } catch (e) {
+    document.body.classList.add('gate-locked');
+  }
+})();
+</script>
 
 <div id="app">
 
@@ -1458,15 +1516,17 @@
 <script src="assets/js/workflow.js?v=20261220d"></script>
 <script src="assets/js/transactions.js?v=20261221b"></script>
 <script src="assets/js/ronce.js?v=20261221b"></script>
-<script src="assets/js/ronce-sync.js?v=20261221a"></script>
+<script src="assets/js/ronce-sync.js?v=20261227b"></script>
 <script src="assets/js/calc.js?v=20261022a"></script>
-<script src="assets/js/calc-sync.js?v=20261214c"></script>
-<script src="assets/js/supabase.js?v=20261216a"></script>
+<script src="assets/js/calc-sync.js?v=20261227b"></script>
+<script src="assets/js/supabase.js?v=20261227b"></script>
+<script src="assets/js/sesi-pin.js?v=20261227b"></script>
+<script src="assets/js/gerbang-pin.js?v=20261227b"></script>
 <script src="assets/js/fb-poster.js?v=20261105b"></script>
-<script src="assets/js/fb-poster-sync.js?v=20261214c"></script>
+<script src="assets/js/fb-poster-sync.js?v=20261227b"></script>
 <script src="assets/js/mascim-local.js?v=20261221b"></script>
 <script src="assets/js/mascim.js?v=20261221b"></script>
-<script src="assets/js/sync.js?v=20261221a"></script>
+<script src="assets/js/sync.js?v=20261227b"></script>
 <script src="assets/js/nava-trader-core.js?v=20261015a"></script>
 <script src="assets/js/nava-trader-bandar.js?v=20261014l"></script>
 <script src="assets/js/nava-trader-fund.js?v=20261014l"></script>
@@ -1477,8 +1537,8 @@
 <script src="assets/js/backup.js?v=20261214c"></script>
 <script src="assets/js/target-financial-engine.js?v=20261221a"></script>
 <script src="assets/js/target-financial.js?v=20261221a"></script>
-<script src="assets/js/app-lock.js?v=20261223a"></script>
-<script src="assets/js/daftar-pantau.js?v=20261227a"></script>
-<script src="assets/js/app.js?v=20261227a"></script>
+<script src="assets/js/app-lock.js?v=20261227b"></script>
+<script src="assets/js/daftar-pantau.js?v=20261227b"></script>
+<script src="assets/js/app.js?v=20261227b"></script>
 </body>
 </html>

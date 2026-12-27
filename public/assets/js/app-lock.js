@@ -10,7 +10,9 @@
    - Auto-lock saat aplikasi dibuka, kembali dari background, & idle.
    - Sinkronisasi konfigurasi hash PIN via Supabase vault `app_lock_config`
      (terpisah dari cashflow_data); status biometrik per perangkat.
-   - Bypass otomatis untuk link publik nota (?t=) & link mitra (?m=).
+   - Bypass sempit: hanya link mitra (?m=/start_param mitra_) yang
+     terkunci di view Ronce. ?t= hanya nota.html; index.html?t= tidak
+     membuka aplikasi utama. Gerbang fail-closed di gerbang-pin.js.
    =================================================================== */
 (function (w) {
   'use strict';
@@ -57,6 +59,11 @@
   };
 
   var _tickets = Object.create(null);
+  /* PIN yang baru dimasukkan pemilik, HANYA di memori (tidak pernah
+     ke localStorage/log). Dipakai membuka sesi server terenkripsi dan
+     verifikasi PIN server-side (pin-unlock) tanpa form tambahan.
+     Dihapus setiap layar dikunci lagi. */
+  var _pinMemori = '';
 
   function issueOwnerTicket() {
     var arr = new Uint8Array(16);
@@ -89,10 +96,14 @@
   /* ---------------- Bypass untuk link eksternal ---------------- */
   function checkBypass() {
     try {
-      var qs = new URLSearchParams(w.location.search || '');
-      if (qs.get('m') || qs.get('t')) return true;
+      // Halaman nota publik tidak memuat modul ini, tetapi jaga-jaga:
+      // ?t= hanya berlaku di nota.html, tidak pernah di aplikasi utama.
+      var path = String(w.location.pathname || '');
+      if (/\/nota\.html$/.test(path)) return true;
       var sp = (w.TG && w.TG.wa && w.TG.wa.initDataUnsafe) ? w.TG.wa.initDataUnsafe.start_param : '';
       if (sp && /^mitra_/i.test(String(sp))) return true;
+      var qs = new URLSearchParams(w.location.search || '');
+      if (qs.get('m')) return true;
     } catch (e) {}
     return false;
   }
@@ -154,19 +165,38 @@
       idleTimeoutSec: cfg.idleTimeoutSec,
       updatedAt: cfg.updatedAt
     };
-    return w.Supa.vaultPut(VAULT_KEY, payload).then(function () { return true; }).catch(function () { return false; });
+    try { return Promise.resolve(!!w.Supa.vaultPut(VAULT_KEY, payload)); }
+    catch (e) { return Promise.resolve(false); }
   }
 
+  /* Tarik config kunci dari cloud. Hasil bertipe:
+     {ok:false, err}            fetch gagal — pemanggil fail-closed
+     {ok:true, found, perluPin} server menjawab; perluPin=true bila
+     config aktif yang berlaku (cloud lebih baru / lokal aktif)
+     belum dibuka pada sesi ini. */
   function pullCfgFromCloud() {
-    if (!w.Supa || typeof w.Supa.vaultGet !== 'function') return Promise.resolve(false);
-    return w.Supa.vaultGet(VAULT_KEY).then(function (row) {
-      var remote = row && row.isi;
-      if (!remote) return false;
-      if (typeof remote === 'string') {
-        try { remote = JSON.parse(remote); } catch (e) { return false; }
+    if (!w.Supa || typeof w.Supa.vaultGet !== 'function') {
+      return Promise.resolve({ ok: false, found: false, err: 'modul-server-belum-siap' });
+    }
+    return w.Supa.vaultGet(VAULT_KEY).then(function (hasil) {
+      if (!hasil || !hasil.ok) {
+        return { ok: false, found: false, err: (hasil && hasil.err) || 'gagal', code: hasil && hasil.code };
       }
-      if (!remote || typeof remote !== 'object') return false;
+      if (!hasil.found) {
+        // Cloud kosong: config lokal (bila ada) yang berlaku; dorong
+        // ke cloud supaya origin berikutnya mengenal kunci ini.
+        if (cfg.updatedAt) pushCfgToCloud();
+        return { ok: true, found: false, perluPin: cfg.enabled && !state.sessionUnlocked };
+      }
+      var remote = hasil.isi;
+      if (typeof remote === 'string') {
+        try { remote = JSON.parse(remote); } catch (e) { return { ok: false, found: true, err: 'config-cloud-rusak' }; }
+      }
+      if (!remote || typeof remote !== 'object') {
+        return { ok: false, found: true, err: 'config-cloud-rusak' };
+      }
       if (String(remote.updatedAt || '') > String(cfg.updatedAt || '')) {
+        var hashBerubah = String(remote.pinHash || '') !== String(cfg.pinHash || '');
         cfg = {
           enabled: !!remote.enabled && !!(remote.pinHash && remote.pinSalt),
           pinLength: Number(remote.pinLength) === 6 ? 6 : 4,
@@ -177,13 +207,35 @@
         };
         saveCfgLocal();
         renderSettingsCard();
-        if (cfg.enabled && !state.bypassed && !state.sessionUnlocked && !state.isLocked) {
-          lockNow('unlock');
-        }
-        return true;
+        if (cfg.enabled && hashBerubah) state.sessionUnlocked = false;
+        return { ok: true, found: true, perluPin: cfg.enabled && !state.sessionUnlocked && !state.bypassed };
       }
-      return false;
-    }).catch(function () { return false; });
+      if (String(cfg.updatedAt || '') > String(remote.updatedAt || '')) {
+        pushCfgToCloud();
+      }
+      return { ok: true, found: true, perluPin: cfg.enabled && !state.sessionUnlocked && !state.bypassed };
+    }).catch(function (e) {
+      return { ok: false, found: false, err: (e && e.message) || 'jaringan' };
+    });
+  }
+
+  var _penungguBuka = [];
+  function selesaikanPenungguBuka() {
+    var daftar = _penungguBuka;
+    _penungguBuka = [];
+    daftar.forEach(function (resolve) { resolve(true); });
+  }
+  /* Kunci layar sekarang (bila config aktif) dan tunggu PIN/biometrik
+     benar. Dipakai gerbang gerbang PIN sebelum data dirender. */
+  function tungguBuka() {
+    if (state.bypassed || !cfg.enabled || !cfg.pinHash || !cfg.pinSalt) {
+      return Promise.resolve(true);
+    }
+    if (state.sessionUnlocked && !state.isLocked) return Promise.resolve(true);
+    return new Promise(function (resolve) {
+      _penungguBuka.push(resolve);
+      lockNow('unlock');
+    });
   }
 
   /* ---------------- Crypto: Salted SHA-256 ---------------- */
@@ -894,6 +946,17 @@
         cfg.updatedAt = new Date().toISOString();
         saveCfgLocal();
         pushCfgToCloud();
+        var pinLama = _pinMemori;
+        _pinMemori = pin;
+        // Samakan hash PIN server di kedua proyek (bukti PIN lama
+        // atau sesi pemilik) supaya pin-unlock berikutnya memakai
+        // PIN baru ini, walau sesi Daftar Pantau belum termuat.
+        if (w.Supa && typeof w.Supa.gantiPinServer === 'function') {
+          w.Supa.gantiPinServer(pin, pinLama).catch(function () {});
+        }
+        if (w.DaftarPantauUI && typeof w.DaftarPantauUI.gantiPinServer === 'function') {
+          w.DaftarPantauUI.gantiPinServer(pin, pinLama).catch(function () {});
+        }
         state.sessionUnlocked = true;
         state.attemptsLeft = MAX_ATTEMPTS;
         state.cooldownRound = 0;
@@ -919,6 +982,7 @@
     // unlock or verify-action
     verifyPin(pin).then(function (ok) {
       if (ok) {
+        _pinMemori = pin;
         state.attemptsLeft = MAX_ATTEMPTS;
         state.cooldownRound = 0;
         state.cooldownUntil = 0;
@@ -960,8 +1024,10 @@
     state.overlayMode = mode || 'unlock';
     state.entered = '';
     if (state.overlayMode === 'unlock') {
+      _pinMemori = '';
       state.isLocked = true;
       w.document.body.classList.add('app-locked');
+      if (w.Gate && w.Gate.setLocked) w.Gate.setLocked(true);
     }
     overlayEl.classList.remove('alock-closing');
     overlayEl.classList.remove('hidden');
@@ -971,6 +1037,9 @@
   function unlockSuccess() {
     state.isLocked = false;
     state.sessionUnlocked = true;
+    selesaikanPenungguBuka();
+    if (w.Gate && w.Gate.setLocked) w.Gate.setLocked(false);
+    try { w.dispatchEvent(new w.CustomEvent('alima:pin-unlocked')); } catch (e) {}
     state.entered = '';
     state.lastActiveAt = Date.now();
     w.document.body.classList.remove('app-locked');
@@ -1068,7 +1137,7 @@
         state.hiddenAt = Date.now();
         return;
       }
-      pullCfgFromCloud();
+      if (!w.Gate || w.Gate.isReady()) pullCfgFromCloud();
       if (state.bypassed || !cfg.enabled || state.isLocked || state.bioBusy) return;
       var timeoutMs = (Number(cfg.idleTimeoutSec) || 0) * 1000;
       if (timeoutMs === 0) {
@@ -1081,7 +1150,7 @@
     });
 
     w.addEventListener('focus', function () {
-      pullCfgFromCloud();
+      if (!w.Gate || w.Gate.isReady()) pullCfgFromCloud();
       if (!state.bioBusy) checkIdleLock();
     });
 
@@ -1156,7 +1225,7 @@
         : '<div class="alock-set-grid single">' +
             '<button type="button" class="btn alock-btn-emerald" id="alockBtnSetup">Aktifkan Kunci PIN &amp; Sidik Jari</button>' +
           '</div>' +
-          '<p class="hint alock-set-hint">Melindungi seluruh tampilan aplikasi saat dibuka &amp; setelah idle (' + idleLabel(cfg.idleTimeoutSec) + '). Link nota pelanggan &amp; link mitra Ronce tetap dapat diakses tanpa kunci.</p>');
+          '<p class="hint alock-set-hint">Melindungi seluruh tampilan aplikasi saat dibuka &amp; setelah idle (' + idleLabel(cfg.idleTimeoutSec) + '). Link nota pelanggan (nota.html) &amp; link mitra Ronce (terkunci di view mitra) tetap dapat diakses tanpa kunci pemilik.</p>');
 
     var btnSetup = box.querySelector('#alockBtnSetup');
     if (btnSetup) btnSetup.addEventListener('click', startSetupFlow);
@@ -1193,6 +1262,8 @@
         disableBiometricHere();
         state.isLocked = false;
         state.sessionUnlocked = true;
+        selesaikanPenungguBuka();
+        if (w.Gate && w.Gate.setLocked) w.Gate.setLocked(false);
         w.document.body.classList.remove('app-locked');
         renderSettingsCard();
         toast('Kunci aplikasi dinonaktifkan');
@@ -1221,12 +1292,18 @@
     detectBiometrics();
     bindIdleWatchers();
 
-    if (!state.bypassed && cfg.enabled && cfg.pinHash && cfg.pinSalt) {
+    if (w.Gate && w.Gate.mode() === 'pemilik') {
+      // Gerbang gerbang PIN yang mengatur urutan: PIN lokal / sesi
+      // pemilik / fetch config cloud fail-closed, sebelum render.
+      // Di sini cukup kunci sinkron bila config lokal aktif supaya
+      // tidak ada celah tampil sebelum gerbang berjalan.
+      if (!state.bypassed && cfg.enabled && cfg.pinHash && cfg.pinSalt) {
+        lockNow('unlock');
+      }
+    } else if (!state.bypassed && cfg.enabled && cfg.pinHash && cfg.pinSalt) {
       lockNow('unlock');
+      w.setTimeout(pullCfgFromCloud, 600);
     }
-
-    // Tarik konfigurasi terbaru dari cloud (menunggu Supa siap)
-    w.setTimeout(pullCfgFromCloud, 600);
   }
 
   if (w.document.readyState === 'loading') {
@@ -1241,6 +1318,12 @@
     openSetup: startSetupFlow,
     renderSettings: renderSettingsCard,
     pullConfig: pullCfgFromCloud,
+    tarikConfigCloud: pullCfgFromCloud,
+    tungguBuka: tungguBuka,
+    cfgLokalAktif: function () { return !!(cfg.enabled && cfg.pinHash && cfg.pinSalt); },
+    pinMemori: function () { return _pinMemori; },
+    hapusPinMemori: function () { _pinMemori = ''; },
+    _checkBypass: checkBypass,
     verifyOwner: verifyOwner,
     verifyOwnerTicket: verifyOwnerTicket,
     isEnabled: function () { return !!(cfg.enabled && cfg.pinHash && cfg.pinSalt); },

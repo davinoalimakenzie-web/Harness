@@ -7,11 +7,25 @@
       bisa dibuka pelanggan dari HP mana pun lewat ?t=<token>.
    2. vault   satu baris per kunci data aplikasi (cadangan terpusat).
 
-   Sifat penting modul ini: TIDAK PERNAH menggagalkan aplikasi. Local
-   tetap jadi sumber kebenaran. Supabase hanya salinan. Kalau jaringan
-   mati atau tabel belum dibuat, semua antrean ditahan di localStorage
-   dan dikirim ulang nanti. Tidak ada satu pun alur yang bergantung
-   pada Supabase supaya berhasil.
+   SATU KESATUAN PIN (koreksi pemilik 27 Des 2026): tidak ada form
+   email/password di mana pun. PIN AppLock yang dimasukkan pemilik
+   diteruskan dari memori ke Edge Function pin-unlock server
+   (verifikasi hash PIN + rate limit di server), yang menerbitkan
+   sesi pemilik untuk vault & tulis nota. Sesi disimpan terenkripsi
+   kunci turunan PIN (sesi-pin.js), hanya dibuka sesudah PIN benar.
+   Pengecualian sempit: baca SATU nota publik via token (pelanggan)
+   dan kunci mitra calc_templates/ronce_data (alur mitra yang sudah
+   ada; batasnya dicatat di gerbang-pin.js).
+   Selama pin-unlock server belum diaktifkan Nava, vault berjalan
+   transisi anon seperti sebelumnya sesudah PIN lokal (status
+   'belum-aktif' terlihat di Supa.status()); begitu server aktif dan
+   PIN ditolak/sesi dicabut, permintaan pemilik ditahan fail-closed,
+   tidak diam-diam kembali ke anon. RLS diketatkan tahap berikutnya
+   sesudah pin-unlock terbukti jalan (server/pin-unlock/README.md).
+
+   Local tetap sumber kebenaran. Kalau jaringan mati, antrean ditahan
+   di localStorage dan dikirim ulang nanti — kecuali payload vault
+   basi/nyaris kosong yang dibuang agar tidak menimpa data server.
 
    Tidak memakai SDK. Hanya fetch, supaya tetap jalan di WebView lama.
    =================================================================== */
@@ -25,6 +39,17 @@
 
   var ANTARE = 'mascim_sb_queue';
   var KUNCI_VAULT = 'mascim_sb_status';
+  var OWNER_EMAIL = 'davinoalimakenzie@gmail.com';
+  var OWNER_SESSION_KEY = 'alima-owner:v1:session-enc';
+  // Kunci vault yang boleh diakses alur mitra tanpa sesi pemilik.
+  var KUNCI_MITRA = { calc_templates: true, ronce_data: true };
+  // Kunci vault yang push-nya wajib didahului pull berhasil pada sesi
+  // ini dan tidak boleh nyaris kosong dibanding remote terakhir.
+  var KUNCI_TERJAGA = {
+    cashflow_data: true, fbposter_data: true, workflow_data: true
+  };
+  var SESI_GENERASI = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  var pullState = {};   // kunci -> {ok,found,at,count,ids} pull sukses terakhir sesi ini
   var KADAR_MS = 1200;           // jeda minimum antar pengiriman otomatis
   var BAWAAN = 12000;            // timeout satu permintaan (12 detik)
 
@@ -84,9 +109,61 @@
   }
 
   /* ------------------------------------------------------------------
-     Satu permintaan ke Supabase. Tidak pernah melempar ke pemanggil.
+     Sesi pemilik via PIN server-side. Tidak ada email/password yang
+     diketik pemilik: PIN AppLock (dari memori) diverifikasi Edge
+     Function pin-unlock, server menerbitkan sesi akun pemilik.
+     Sesi di memori + blob terenkripsi PIN di localStorage.
+     statusSesiServer: belum-dicoba | aktif | belum-aktif (fungsi
+     server belum diaktifkan Nava, transisi anon) | ditolak |
+     jaringan.
      ------------------------------------------------------------------ */
-  function req(method, jalur, body, kirimBalik) {
+  var sesiMemori = null;
+  var statusSesiServer = 'belum-dicoba';
+  function pinMemori() {
+    return (w.AppLock && typeof w.AppLock.pinMemori === 'function')
+      ? w.AppLock.pinMemori() : '';
+  }
+  function bacaSesiPemilik() { return sesiMemori; }
+  function simpanSesiPemilik(sesi) {
+    sesiMemori = sesi || null;
+    if (!sesi) {
+      if (w.SesiPin) w.SesiPin.hapus(OWNER_SESSION_KEY);
+      return null;
+    }
+    var pin = pinMemori();
+    if (pin && w.SesiPin) {
+      w.SesiPin.simpan(OWNER_SESSION_KEY, sesi, pin);
+    } else if (w.SesiPin) {
+      // Refresh berotasi tanpa PIN di memori: blob lama basi, buang.
+      // Cold start berikutnya PIN menerbitkan sesi baru via server.
+      w.SesiPin.hapus(OWNER_SESSION_KEY);
+    }
+    return sesi;
+  }
+  function normalSesiPemilik(data) {
+    if (!data || !data.access_token) return null;
+    var email = data.user && data.user.email ? String(data.user.email).toLowerCase() : '';
+    if (email && email !== OWNER_EMAIL) return null;
+    return {
+      access_token: data.access_token,
+      refresh_token: data.refresh_token || null,
+      expires_at: data.expires_at ||
+        (data.expires_in ? Math.floor(Date.now() / 1000) + data.expires_in : null),
+      user: data.user ? { id: data.user.id, email: data.user.email } : null
+    };
+  }
+  function pesanErrorAuth(data, status) {
+    var mentah = String((data && (data.msg || data.message || data.error_description || data.error)) || '');
+    var rendah = mentah.toLowerCase();
+    if (rendah.indexOf('rate limit') >= 0 || status === 429) {
+      return 'Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.';
+    }
+    if (status === 401 || status === 403) return 'Sesi pemilik ditolak server.';
+    return mentah || ('Server menjawab HTTP ' + status + '. Coba lagi sebentar.');
+  }
+
+  /* Satu permintaan mentah dengan Bearer eksplisit. Tidak pernah melempar. */
+  function reqMentah(method, jalur, body, kirimBalik, bearer) {
     return new Promise(function (res) {
       var kendali = null;
       var selesai = false;
@@ -99,32 +176,197 @@
       try {
         kendali = setTimeout(function () { tutup({ ok: false, err: 'timeout' }); }, BAWAAN);
       } catch (e) { kendali = null; }
-
       var opsi = {
         method: method,
         headers: {
           'apikey': KEY,
-          'Authorization': 'Bearer ' + KEY,
+          'Authorization': 'Bearer ' + (bearer || KEY),
           'Content-Type': 'application/json'
         }
       };
       if (body !== undefined) opsi.body = JSON.stringify(body);
       if (kirimBalik === 'minimal') opsi.headers['Prefer'] = 'return=minimal,resolution=merge-duplicates';
       else if (kirimBalik) opsi.headers['Prefer'] = 'return=representation,resolution=merge-duplicates';
-
-      // fetch tidak ada di WebView sangat lama. Abaikan diam-diam.
       if (typeof w.fetch !== 'function') { tutup({ ok: false, err: 'no-fetch' }); return; }
-
       w.fetch(URL + jalur, opsi).then(function (r) {
         return r.text().then(function (t) {
           var data = null;
           try { data = t ? JSON.parse(t) : null; } catch (e) { data = t; }
-          if (r.ok) tutup({ ok: true, data: data });
-          else tutup({ ok: false, err: (data && data.message) ? data.message : ('HTTP ' + r.status), code: r.status });
+          if (r.ok) tutup({ ok: true, data: data, code: r.status });
+          else tutup({ ok: false, err: pesanErrorAuth(data, r.status), mentah: data, code: r.status });
         });
       }).catch(function (e) {
         tutup({ ok: false, err: (e && e.message) ? e.message : 'jaringan' });
       });
+    });
+  }
+
+  function segarkanSesiPemilik(paksa) {
+    var sesi = bacaSesiPemilik();
+    if (!sesi) return Promise.resolve({ ok: false, sesi: null, alasan: 'tidak-ada-sesi' });
+    var sekarang = Math.floor(Date.now() / 1000);
+    var masihBerlaku = sesi.expires_at && sesi.expires_at - sekarang >= 300;
+    if (!paksa && masihBerlaku) return Promise.resolve({ ok: true, sesi: sesi });
+    if (!sesi.refresh_token) {
+      if (masihBerlaku && !paksa) return Promise.resolve({ ok: true, sesi: sesi });
+      simpanSesiPemilik(null);
+      return Promise.resolve({ ok: false, sesi: null, alasan: 'sesi-habis' });
+    }
+    return reqMentah('POST', '/auth/v1/token?grant_type=refresh_token',
+      { refresh_token: sesi.refresh_token }, false, KEY).then(function (r) {
+      if (r.ok) {
+        var baru = normalSesiPemilik(r.data);
+        if (!baru) { simpanSesiPemilik(null); return { ok: false, sesi: null, alasan: 'bukan-pemilik' }; }
+        if (!baru.user && sesi.user) baru.user = sesi.user;
+        return { ok: true, sesi: simpanSesiPemilik(baru) };
+      }
+      /* Sesi hanya dibuang bila server menolak refresh token.
+         Gangguan jaringan/server sesaat: sesi tetap diingat dan
+         pemanggil menampilkan coba-lagi, bukan form login. */
+      if (r.code === 400 || r.code === 401 || r.code === 403) {
+        simpanSesiPemilik(null);
+        statusSesiServer = 'ditolak';
+        return { ok: false, sesi: null, alasan: 'ditolak-server', err: r.err, code: r.code };
+      }
+      return { ok: false, sesi: sesi, alasan: 'jaringan', err: r.err, code: r.code };
+    });
+  }
+
+  function kunciVaultDari(method, jalur, body) {
+    if (body && body.kunci) return String(body.kunci);
+    var m = String(jalur).match(/[?&]kunci=eq\.([^&]+)/);
+    if (m) { try { return decodeURIComponent(m[1]); } catch (e) { return m[1]; } }
+    return '';
+  }
+  /* Klasifikasi akses: 'pemilik' wajib sesi pemilik; 'anon' boleh
+     tanpa sesi (nota publik satu token + kunci mitra); 'auth' endpoint
+     Auth dengan apikey saja. */
+  function klasifikasi(method, jalur, body, opsiReq) {
+    if (opsiReq && opsiReq.auth) return opsiReq.auth;
+    var path = String(jalur).split('?')[0];
+    if (path.indexOf('/auth/v1/') === 0) {
+      return (method === 'PUT' || path === '/auth/v1/logout') ? 'pemilik' : 'auth';
+    }
+    if (path === '/rest/v1/notas') {
+      if (method === 'GET' && /[?&]token=eq\./.test(jalur)) return 'anon';
+      return 'pemilik';
+    }
+    if (path === '/rest/v1/vault') {
+      var kunci = kunciVaultDari(method, jalur, body);
+      return KUNCI_MITRA[kunci] ? 'mitra' : 'pemilik';
+    }
+    return 'pemilik';
+  }
+
+  /* Satu permintaan ke Supabase. Bearer = access_token sesi pemilik
+     bila ada; rute pemilik tanpa sesi ditolak lokal tanpa jaringan
+     (tidak diam-diam memakai anon). Token ditolak server -> refresh
+     sekali lalu ulangi sekali. Tidak pernah melempar ke pemanggil. */
+  function req(method, jalur, body, kirimBalik, opsiReq) {
+    var kelas = klasifikasi(method, jalur, body, opsiReq);
+    var sesi = bacaSesiPemilik();
+    if (kelas === 'pemilik' && !sesi && statusSesiServer !== 'belum-aktif') {
+      return Promise.resolve({ ok: false, err: 'sesi-pin-belum-ada', code: 401, needOwner: true });
+    }
+    // 'anon' eksplisit (nota publik satu token) selalu apikey saja,
+    // walau sesi pemilik ada. 'mitra' memakai sesi bila ada.
+    var bearer = ((kelas === 'pemilik' || kelas === 'mitra') && sesi && sesi.access_token)
+      ? sesi.access_token : KEY;
+    return reqMentah(method, jalur, body, kirimBalik, bearer).then(function (r) {
+      if (r.ok || kelas !== 'pemilik' || !sesi) return r;
+      if (r.code !== 401 && r.code !== 403) return r;
+      return segarkanSesiPemilik(true).then(function (hasil) {
+        if (!hasil.ok || !hasil.sesi) {
+          return { ok: false, err: hasil.err || 'sesi-pin-habis', code: r.code, needOwner: true };
+        }
+        return reqMentah(method, jalur, body, kirimBalik, hasil.sesi.access_token);
+      });
+    });
+  }
+
+  /* Panggil Edge Function pin-unlock proyek ini. */
+  function panggilPinUnlock(body, bearer) {
+    return reqMentah('POST', '/functions/v1/pin-unlock', body, false, bearer || KEY);
+  }
+  function statusKunciServer() {
+    return panggilPinUnlock({ action: 'status' }).then(function (r) {
+      if (r.ok && r.data) {
+        return { ok: true, enabled: !!r.data.enabled, pinLength: Number(r.data.pinLength) === 6 ? 6 : 4 };
+      }
+      if (r.code === 404 || r.code === 501 || r.code === 409) {
+        statusSesiServer = 'belum-aktif';
+        return { ok: false, belumAktif: true, err: r.err, code: r.code };
+      }
+      return { ok: false, belumAktif: false, err: r.err, code: r.code };
+    });
+  }
+  /* Pastikan sesi pemilik ada: blob terenkripsi -> refresh -> PIN
+     server. Tidak pernah menampilkan form; hasil {ok,status,...}. */
+  function pastikanSesiPin() {
+    function dariPin() {
+      var pin = pinMemori();
+      if (!pin) return Promise.resolve({ ok: false, status: statusSesiServer, perluPin: true });
+      return panggilPinUnlock({ action: 'unlock', pin: pin }).then(function (r) {
+        if (r.ok && r.data) {
+          var sesi = normalSesiPemilik(r.data.session || r.data);
+          if (sesi) {
+            simpanSesiPemilik(sesi);
+            statusSesiServer = 'aktif';
+            return { ok: true, status: 'aktif' };
+          }
+          statusSesiServer = 'ditolak';
+          return { ok: false, status: 'ditolak', err: 'Sesi server bukan akun pemilik.' };
+        }
+        if (r.code === 404 || r.code === 501 || r.code === 409) {
+          statusSesiServer = 'belum-aktif';
+          return { ok: false, status: 'belum-aktif', err: r.err };
+        }
+        if (r.code === 401 || r.code === 403 || r.code === 429) {
+          statusSesiServer = 'ditolak';
+          return { ok: false, status: 'ditolak', err: r.err, code: r.code };
+        }
+        statusSesiServer = 'jaringan';
+        return { ok: false, status: 'jaringan', err: r.err, code: r.code };
+      });
+    }
+    if (sesiMemori) {
+      return segarkanSesiPemilik(false).then(function (hasil) {
+        if (hasil.ok) { statusSesiServer = 'aktif'; return { ok: true, status: 'aktif' }; }
+        if (hasil.alasan === 'jaringan') {
+          statusSesiServer = 'jaringan';
+          return { ok: false, status: 'jaringan', err: hasil.err };
+        }
+        return dariPin();
+      });
+    }
+    var pin = pinMemori();
+    if (pin && w.SesiPin && w.SesiPin.ada(OWNER_SESSION_KEY)) {
+      return w.SesiPin.baca(OWNER_SESSION_KEY, pin).then(function (sesi) {
+        if (!sesi) return dariPin();
+        sesiMemori = sesi;
+        return pastikanSesiPin();
+      });
+    }
+    return dariPin();
+  }
+  function gantiPinServer(pinBaru, pinLama) {
+    if (!sesiMemori && !pinLama) return Promise.resolve(false);
+    return panggilPinUnlock(
+      { action: 'ganti-pin', pin: String(pinLama || ''), pinBaru: String(pinBaru || '') },
+      sesiMemori ? sesiMemori.access_token : KEY).then(function (r) {
+      if (r.ok && sesiMemori && w.SesiPin) w.SesiPin.simpan(OWNER_SESSION_KEY, sesiMemori, String(pinBaru || ''));
+      return !!r.ok;
+    }).catch(function () { return false; });
+  }
+  function cabutSesiPemilik() {
+    var janji = sesiMemori
+      ? reqMentah('POST', '/auth/v1/logout', {}, false, sesiMemori.access_token)
+      : Promise.resolve(null);
+    return Promise.resolve(janji).then(function () {
+      simpanSesiPemilik(null);
+      pullState = {};
+      statusSesiServer = 'belum-dicoba';
+      return { ok: true };
     });
   }
 
@@ -183,10 +425,86 @@
   }
 
   /* ------------------------------------------------------------------
+     Anti-timpa: ringkasan remote terakhir + penolakan push berbahaya.
+     ------------------------------------------------------------------ */
+  function hitungIsi(kunci, isi) {
+    if (!isi || typeof isi !== 'object') return 0;
+    if (kunci === 'cashflow_data') return Array.isArray(isi.txs) ? isi.txs.length : 0;
+    if (kunci === 'fbposter_data') {
+      return (Array.isArray(isi.posters) ? isi.posters.length : 0) +
+             (Array.isArray(isi.accounts) ? isi.accounts.length : 0);
+    }
+    if (kunci === 'workflow_data') {
+      return isi.months && typeof isi.months === 'object' ? Object.keys(isi.months).length : 0;
+    }
+    if (kunci === 'ronce_data') return Array.isArray(isi.tasks) ? isi.tasks.length : 0;
+    if (kunci === 'calc_templates') return Array.isArray(isi.templates) ? isi.templates.length : 0;
+    if (String(kunci).indexOf('app:') === 0) return Object.keys(isi).length;
+    return 0;
+  }
+  function catatPullSukses(kunci, found, isi) {
+    var ids = null;
+    if (kunci === 'cashflow_data' && isi && Array.isArray(isi.txs)) {
+      ids = {};
+      isi.txs.forEach(function (t) { if (t && t.id) ids[t.id] = true; });
+    }
+    pullState[kunci] = {
+      ok: true, found: !!found, at: Date.now(),
+      count: found ? hitungIsi(kunci, isi) : 0, ids: ids
+    };
+    return pullState[kunci];
+  }
+  function pullOk(kunci) {
+    var ps = pullState[kunci];
+    return !!(ps && ps.ok);
+  }
+  /* Mengembalikan alasan penolakan, atau null bila push aman.
+     Push kunci terjaga ditolak bila pull awal sesi belum berhasil,
+     atau lokal nyaris kosong dibanding remote terakhir tanpa
+     tombstone yang menutupi penghapusan itu. */
+  function alasanTolakPush(kunci, isi) {
+    var kunciBasis = String(kunci).indexOf('app:') === 0 ? 'cashflow_data' : kunci;
+    if (!KUNCI_TERJAGA[kunciBasis]) return null;
+    var ps = pullState[kunciBasis];
+    if (!ps || !ps.ok) return 'pull-awal-belum-berhasil';
+    var remote = ps.count || 0;
+    var lokal = hitungIsi(kunci, isi);
+    if (kunci === 'cashflow_data' && remote > 0) {
+      var nyarisKosong = lokal === 0 ||
+        (remote >= 20 && lokal < Math.max(2, remote * 0.1));
+      if (nyarisKosong) {
+        var tertutup = 0;
+        if (ps.ids && isi && Array.isArray(isi.txs)) {
+          isi.txs.forEach(function (t) {
+            if (t && t.id && t.deleted_at && ps.ids[t.id]) tertutup++;
+          });
+        }
+        if (tertutup < remote * 0.9) return 'lokal-nyaris-kosong';
+      }
+    }
+    if (kunci === 'fbposter_data' && remote > 0) {
+      if (lokal === 0 && remote >= 5) return 'lokal-nyaris-kosong';
+      if (remote >= 20 && lokal < remote * 0.1) return 'lokal-nyaris-kosong';
+    }
+    if (kunci === 'workflow_data' && remote >= 3 && lokal === 0) {
+      return 'lokal-nyaris-kosong';
+    }
+    return null;
+  }
+
+  /* ------------------------------------------------------------------
      Antrean: setiap pekerjaan disimpan penuh supaya bisa diulang.
      ------------------------------------------------------------------ */
   function taruh(kerja) {
     kerja.asa = Date.now();
+    if (kerja && kerja.tipe === 'vault' && kerja.kunci) {
+      // Cap basis pull + generasi sesi: antrean lama dari origin/sesi
+      // lain tidak boleh terkirim menimpa tanpa validasi ulang.
+      var kunciBasis = String(kerja.kunci).indexOf('app:') === 0 ? 'cashflow_data' : kerja.kunci;
+      var ps = pullState[kunciBasis];
+      kerja.basisPullAt = (ps && ps.ok) ? ps.at : 0;
+      kerja.generasi = SESI_GENERASI;
+    }
     var a = baca();
     if (kerja && kerja.tipe === 'vault' && kerja.kunci) {
       // Pertahankan item index 0 bila sedang dikirim, ganti antrean vault lama dengan kunci sama
@@ -295,6 +613,46 @@
         return Promise.resolve({ ok: true, pending: 0 });
       }
       var kerja = a2[0];
+      /* Validasi fail-closed sebelum mengirim antrean:
+         - nota & vault pemilik tanpa sesi pemilik: TAHAN (jangan kirim
+           sebagai anon, jangan buang).
+         - vault terjaga tanpa pull sukses sesi ini: TAHAN sampai pull.
+         - payload vault basi (antrean lama tanpa cap basis, atau kini
+           nyaris kosong dibanding remote terakhir): BUANG. */
+      function buangDanLanjut(alasan) {
+        var b = baca();
+        if (b[0] === kerja) { b.shift(); antrean = b; tulis(); }
+        st('nilai', baca().length);
+        st('dibuang_basi', (st('dibuang_basi') || 0) + 1);
+        try { console.warn('[Supa] Antrean basi dibuang:', kerja.kunci || kerja.tipe, alasan); } catch (e) {}
+        return langkah();
+      }
+      function tahan(hasil) {
+        berjalan = false;
+        berjalanPromise = null;
+        st('status', 'menunggu');
+        st('nilai', baca().length);
+        return hasil;
+      }
+      if ((kerja.tipe === 'nota' || kerja.tipe === 'nota-patch') && !bacaSesiPemilik() &&
+          statusSesiServer !== 'belum-aktif') {
+        return Promise.resolve(tahan({ ok: false, pending: a2.length, menungguSesiPin: true }));
+      }
+      if (kerja.tipe === 'vault' && kerja.kunci) {
+        var kunciBasis2 = String(kerja.kunci).indexOf('app:') === 0 ? 'cashflow_data' : kerja.kunci;
+        if (!KUNCI_MITRA[kerja.kunci] && !bacaSesiPemilik() &&
+            statusSesiServer !== 'belum-aktif') {
+          return Promise.resolve(tahan({ ok: false, pending: a2.length, menungguSesiPin: true }));
+        }
+        if (KUNCI_TERJAGA[kunciBasis2]) {
+          if (!kerja.basisPullAt) return buangDanLanjut('antrean-lama-tanpa-basis-pull');
+          if (!pullOk(kunciBasis2)) {
+            return Promise.resolve(tahan({ ok: false, pending: a2.length, menungguPull: true }));
+          }
+          var alasanBasi = alasanTolakPush(kerja.kunci, kerja.isi);
+          if (alasanBasi) return buangDanLanjut(alasanBasi);
+        }
+      }
       return kirim(kerja).then(function (r) {
         if (r && r.ok) {
           var b = baca();
@@ -383,19 +741,39 @@
      Cadangan terpusat: kirim seluruh isi localStorage aplikasi.
      Dipanggil berkala dan saat pengguna menekan tombol Sinkronkan.
      ------------------------------------------------------------------ */
+  /* Kunci localStorage yang TIDAK boleh ikut snapshot app:*: sesi
+     (pemilik + Daftar Pantau), config kunci, antrean, token push,
+     dan snapshot lokal itu sendiri. */
+  function kunciSensitif(k) {
+    if (!k) return true;
+    if (k === ANTARE || k === KUNCI_VAULT || k === OWNER_SESSION_KEY) return true;
+    if (k === 'daftar-pantau:v1:session') return true;
+    if (k === 'alima_lock_config_v1' || k === 'alima_lock_bio_v1') return true;
+    if (k === 'alima_push_action_token' || k === 'alima_push_device_id') return true;
+    if (k === 'nava_ronce_sesi_v3' || k === 'mascim_sb_pos') return true;
+    if (k.indexOf('daftar-pantau:') === 0 || k.indexOf('alima-owner:') === 0) return true;
+    if (k.indexOf('sb-') === 0 || k.indexOf('nava.autobackup') === 0) return true;
+    if (/(^|:|_|-)(session|sesi|token|password|secret)(:|_|-|$)/i.test(k)) return true;
+    return false;
+  }
+
   function cadangan() {
     try {
+      // Snapshot terpusat hanya sesudah sesi pemilik + pull awal
+      // cashflow berhasil: origin baru/kosong tidak boleh menimpa
+      // snapshot hari ini di server.
+      if (!bacaSesiPemilik() && statusSesiServer !== 'belum-aktif') return null;
+      if (!pullOk('cashflow_data')) return null;
       var rawP = w.localStorage.getItem('projectnava.v3');
       if (!rawP || rawP.length < 80) return null; // perlindungan: jangan snapshot jika data lokal belum siap/kosong
       var isi = {};
       for (var i = 0; i < w.localStorage.length; i++) {
         var k = w.localStorage.key(i);
-        if (!k) continue;
-        if (k === ANTARE) continue;
-        if (k === KUNCI_VAULT) continue;
+        if (!k || kunciSensitif(k)) continue;
         var v = w.localStorage.getItem(k);
         if (v && v.length < 400000) isi[k] = v;
       }
+      if (!isi['projectnava.v3']) return null;
       var kunci = 'app:' + new Date().toISOString().slice(0, 10);
       taruh({ tipe: 'vault', kunci: kunci, isi: isi });
       st('cadangan', kunci);
@@ -414,7 +792,7 @@
     return req('GET', '/rest/v1/notas?token=eq.' + encodeURIComponent(token) +
       '&select=no_nota,token,customer_name,whatsapp,device,complaint,intake_condition,' +
       'handling,total_cost,payment_method,paid_at,service_status,warranty,warranty_days,' +
-      'warranty_until,expires_at,received_at,taken_at,dicabut', undefined, false)
+      'warranty_until,expires_at,received_at,taken_at,dicabut', undefined, false, { auth: 'anon' })
       .then(function (r) {
         if (!r.ok) throw new Error(r.err || 'gagal');
         if (!Array.isArray(r.data) || !r.data.length) throw new Error('nota tidak ditemukan');
@@ -576,10 +954,19 @@
   }
 
   if (w.document) {
+    // Lencana sinkron hanya di aplikasi utama sesudah gerbang pemilik
+    // terbuka — bukan di nota pelanggan / halaman kalkulator mitra.
+    var jadwalLencana = function () {
+      if (w.Gate && typeof w.Gate.whenReady === 'function') {
+        w.Gate.whenReady().then(function () {
+          if (w.Gate.mode() === 'pemilik') buatLencana();
+        });
+      }
+    };
     if (w.document.readyState === 'loading') {
-      w.document.addEventListener('DOMContentLoaded', buatLencana);
+      w.document.addEventListener('DOMContentLoaded', jadwalLencana);
     } else {
-      w.setTimeout(buatLencana, 900);
+      w.setTimeout(jadwalLencana, 900);
     }
   }
 
@@ -591,21 +978,48 @@
      ------------------------------------------------------------------ */
   function vaultPut(kunci, isi) {
     if (!URL || !KEY) return false;
+    // Kunci pemilik tanpa sesi pemilik: tolak lokal, jangan antre
+    // sebagai anon. (Antrean lama yang sudah terlanjur ada ditahan
+    // kuras() sampai sesi pemilik masuk.)
+    if (!KUNCI_MITRA[kunci] && !bacaSesiPemilik() &&
+        statusSesiServer !== 'belum-aktif') return false;
+    var alasan = alasanTolakPush(kunci, isi);
+    if (alasan) {
+      try { console.warn('[Supa] Push ditolak:', kunci, alasan); } catch (e) {}
+      st('push_ditolak', kunci + ':' + alasan);
+      return false;
+    }
     taruh({ tipe: 'vault', kunci: kunci, isi: isi });
     w.setTimeout(function () { kuras(true); }, 10);
     return true;
   }
 
+  /* Hasil bertipe supaya pemanggil bisa membedakan ERROR dari KOSONG:
+     {ok:true,  found:true,  isi}  baris ada
+     {ok:true,  found:false, isi:null}  server menjawab, baris kosong
+     {ok:false, found:false, isi:null, err, code}  gagal (jaringan/
+     server/belum masuk pemilik) — JANGAN dianggap kosong. */
   function vaultGet(kunci) {
-    if (!URL || !KEY) return Promise.resolve(null);
+    if (!URL || !KEY) {
+      return Promise.resolve({ ok: false, found: false, isi: null, err: 'tidak-terkonfigurasi' });
+    }
     return req('GET', '/rest/v1/vault?kunci=eq.' + encodeURIComponent(kunci) + '&select=isi&limit=1')
       .then(function (r) {
-        if (!r || !r.ok) return null;
+        if (!r || !r.ok) {
+          return { ok: false, found: false, isi: null, err: (r && r.err) || 'gagal', code: r && r.code, needOwner: !!(r && r.needOwner) };
+        }
         var baris = r.data;
-        if (!Array.isArray(baris) || !baris.length) return null;
-        return baris[0] || null;
+        if (!Array.isArray(baris) || !baris.length) {
+          catatPullSukses(kunci, false, null);
+          return { ok: true, found: false, isi: null };
+        }
+        var isi = baris[0] ? baris[0].isi : null;
+        catatPullSukses(kunci, true, isi);
+        return { ok: true, found: true, isi: isi };
       })
-      .catch(function () { return null; });
+      .catch(function (e) {
+        return { ok: false, found: false, isi: null, err: (e && e.message) || 'jaringan' };
+      });
   }
 
   w.Supa = {
@@ -619,12 +1033,37 @@
     bersihkan: bersihkan,
     vaultPut: vaultPut,
     vaultGet: vaultGet,
+    pullOk: pullOk,
+    gantiPinServer: gantiPinServer,
+    sesiPin: {
+      email: OWNER_EMAIL,
+      sessionKey: OWNER_SESSION_KEY,
+      pastikan: pastikanSesiPin,
+      statusKunci: statusKunciServer,
+      gantiPin: gantiPinServer,
+      cabut: cabutSesiPemilik,
+      status: function () { return statusSesiServer; },
+      punyaSesi: function () { return !!bacaSesiPemilik(); },
+      _setStatus: function (v) { statusSesiServer = v; },
+      _simpanSesi: simpanSesiPemilik,
+      _normalSesi: normalSesiPemilik
+    },
+    _test: {
+      alasanTolakPush: alasanTolakPush,
+      hitungIsi: hitungIsi,
+      kunciSensitif: kunciSensitif,
+      klasifikasi: klasifikasi,
+      catatPullSukses: catatPullSukses,
+      pullState: function () { return pullState; },
+      req: req
+    },
     status: function () {
       return {
         status: st('status') || 'belum',
         antrean: baca().length,
         cadangan: st('cadangan') || null,
         kesalahan: st('kesalahan') || null,
+        sesiServer: statusSesiServer,
         coba_lagi: st('coba_lagi') || 0,
         ada: !!URL
       };

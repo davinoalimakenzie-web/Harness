@@ -71,14 +71,22 @@
      lama — pernah kejadian: endpoint berisi 6 sedangkan vault berisi 73.
      Karena itu kiriman selalu ditulis ke DUA-DUANYA (bukan salah satu),
      dan tarikan selalu membaca DUA-DUANYA lalu digabung. */
+  function bolehCalc() {
+    // Halaman kalkulator mandiri/mitra: jalan seperti sebelumnya.
+    // Di aplikasi utama mode pemilik: tunggu gerbang terbuka.
+    return !w.Gate || w.Gate.mode() === 'mitra' || w.Gate.isReady();
+  }
   function kirimVault(templatesBersih) {
+    if (!bolehCalc()) return;
     if (!w.Supa || typeof w.Supa.vaultPut !== 'function') return;
     var payload = templatesBersih || dedupTemplates(daftar());
+    // Jangan pernah menimpa harga server dengan daftar kosong.
+    if (!payload || !payload.length) return;
     w.Supa.vaultPut(KEY, { rev: rev(), templates: payload });
   }
 
   function kirim() {
-    if (sedangKirim) return;
+    if (!bolehCalc() || sedangKirim) return;
     sedangKirim = true;
     terakhirKirim = Date.now();
     w.setTimeout(function () { sedangKirim = false; }, PUSH_GAP);
@@ -87,6 +95,7 @@
        Mencegah duplikat dari seed vs input manual, atau duplikat
        yang sudah tertumpuk di server dikirim balik ke server lain. */
     var bersih = dedupTemplates(daftar());
+    if (!bersih.length) return;   // daftar kosong tidak pernah menimpa server
 
     /* Lewat endpoint Serverless (tgcloud.ai) kalau tersedia. */
     if (serverlessAktif()) {
@@ -253,13 +262,21 @@
     return true;
   }
 
-  /* Baca SATU jalur cadangan: tabel vault Supabase. Mengembalikan isi
-     atau null (tanpa pernah melempar). */
+  /* Baca SATU jalur cadangan: tabel vault Supabase. Hasil bertipe
+     {ok, found, isi}: error dibedakan dari kosong supaya kegagalan
+     baca tidak dianggap server kosong lalu ditimpa kiriman lokal. */
   function tarikVault() {
-    if (!w.Supa || typeof w.Supa.vaultGet !== 'function') return Promise.resolve(null);
+    if (!w.Supa || typeof w.Supa.vaultGet !== 'function') {
+      return Promise.resolve({ ok: false, found: false, isi: null, err: 'modul-server-belum-siap' });
+    }
     return w.Supa.vaultGet(KEY)
-      .then(function (baris) { return (baris && baris.isi) || null; })
-      .catch(function () { return null; });
+      .then(function (hasil) {
+        if (!hasil || !hasil.ok) {
+          return { ok: false, found: false, isi: null, err: (hasil && hasil.err) || 'gagal' };
+        }
+        return { ok: true, found: !!hasil.found, isi: hasil.found ? hasil.isi : null };
+      })
+      .catch(function () { return { ok: false, found: false, isi: null, err: 'jaringan' }; });
   }
 
   /* Ambil isi dari SEMUA jalur yang tersedia lalu gabungkan daftarnya.
@@ -273,14 +290,18 @@
   function ambilSemua() {
     var janjiServerless = serverlessAktif()
       ? panggil('loadPrices', {})
-          .then(function (h) { return h || null; })
-          .catch(function () { return null; })
+          .then(function (h) { return { ok: true, isi: h || null }; })
+          .catch(function () { return { ok: false, isi: null }; })
       : Promise.resolve(null);
 
     return Promise.all([janjiServerless, tarikVault()]).then(function (hasil) {
       var tplLokal = daftar();  // ambil data lokal sebagai basis untuk gabung
       var revPakai = '';
-      hasil.forEach(function (x) {
+      var adaSumberOk = false;
+      hasil.forEach(function (sumber) {
+        if (!sumber) return;
+        if (sumber.ok) adaSumberOk = true;
+        var x = sumber.isi;
         if (!x) return;
         if (Array.isArray(x.templates) && x.templates.length) {
           // GABUNG, bukan concat! Deduplikasi pakai kunci templateKey (brandId|series|ruleId)
@@ -288,12 +309,13 @@
         }
         if (x.rev && String(x.rev) > revPakai) revPakai = String(x.rev);
       });
-      return { rev: revPakai, templates: tplLokal };
+      return { ok: adaSumberOk, rev: revPakai, templates: tplLokal };
     });
   }
 
   /* Tarik data server (kedua jalur) lalu terapkan ke perangkat ini. */
   function tarik(diam) {
+    if (!bolehCalc()) return Promise.resolve(false);
     if (sedangTarik) return Promise.resolve(false);
     if (diam && (Date.now() - terakhirTarik) < 3000) return Promise.resolve(false);
     sedangTarik = true;
@@ -301,6 +323,9 @@
 
     return ambilSemua().then(function (g) {
       sedangTarik = false;
+      // Semua sumber gagal dibaca: jangan anggap server kosong,
+      // jangan kirim/timpa apa pun.
+      if (!g.ok) return false;
       if (!g.templates.length) {
         /* Kosong di semua jalur: kirim data lokal (migrasi pertama). */
         return terapkan({ rev: '', templates: undefined }, diam);

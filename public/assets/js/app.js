@@ -68,6 +68,12 @@
     },
 
     go: function (v) {
+      /* Gerbang pemilik belum terbuka: jangan render data apa pun.
+         View tujuan diingat dan diterapkan sesudah gerbang terbuka. */
+      if (w.Gate && w.Gate.mode() === 'pemilik' && !w.Gate.isReady()) {
+        App._pendingView = v;
+        return;
+      }
       /* Mode mitra (buka link akses ?m=ID): mitra TERKUNCI di Kalkulator
          Garapan. Semua upaya pindah view diabaikan — termasuk App.go('home')
          di akhir init dan tombol back — supaya mitra tidak bisa nyasar
@@ -1142,7 +1148,10 @@
        harus mendarat langsung di Kalkulator Garapan. Ronce.init() yang
        dipanggil di atas sudah menandai body.mitra-mode + mengaktifkan
        view ronce, jadi App.go('home') di sini akan merusaknya. */
-    if (!w.document.body.classList.contains('mitra-mode')) App.go('home');
+    if (!w.document.body.classList.contains('mitra-mode')) {
+      App.go(App._pendingView || 'home');
+      App._pendingView = null;
+    }
     console.log('Cashflow Alima siap. Telegram:', TG.isTelegram);
   }
 
@@ -1301,8 +1310,18 @@
   }
 
   function mulaiAplikasi() {
-    try { init(); } catch (e) { try { console.warn('[app] init selesai sebagian:', e && e.message); } catch (e2) {} }
     capsPermanen();
+    var jalankanInit = function () {
+      try { init(); } catch (e) { try { console.warn('[app] init selesai sebagian:', e && e.message); } catch (e2) {} }
+    };
+    /* Fail-closed: render data + semua sync ditahan sampai status
+       kunci diketahui, PIN/biometrik benar (bila aktif), dan sesi
+       pemilik ada. Mode mitra langsung jalan terkunci di Ronce. */
+    if (w.Gate && w.Gate.mode() === 'pemilik') {
+      w.Gate.whenReady().then(jalankanInit);
+    } else {
+      jalankanInit();
+    }
   }
 
   if (document.readyState === 'loading') {
