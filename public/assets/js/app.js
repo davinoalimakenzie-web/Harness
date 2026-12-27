@@ -21,6 +21,7 @@
     ronce:   ['Kalkulator', 'Ronce, Servis HP & Riasan'],
     fbpp:    ['AutoPostFB', 'Jadwal posting grup Facebook'],
     target:  ['Target Financial', 'Sistem Target Tertutup (Closed-Loop)'],
+    pantau:  ['Daftar Pantau', 'Teknisi terdaftar, trial, langganan & pembayaran'],
     mascim:  ['Mas cim', 'Service HP']
   };
 
@@ -92,7 +93,7 @@
          full screen dan tidak ada tombol pengganggu. Pakai tombol kembali
          (back) Telegram untuk berpindah. */
       var navbawah = $('.tabbar');
-      if (navbawah) navbawah.style.display = (v === 'ronce' || isWorkflow || v === 'fbpp' || v === 'target') ? 'none' : '';
+      if (navbawah) navbawah.style.display = (v === 'ronce' || isWorkflow || v === 'fbpp' || v === 'target' || v === 'pantau') ? 'none' : '';
       if (w.document.body) {
         w.document.body.classList.toggle('wf-standalone-mode', isWorkflow);
         w.document.body.classList.toggle('tf-standalone-mode', v === 'target');
@@ -116,6 +117,7 @@
         if (w.AppLock && typeof w.AppLock.renderSettings === 'function') w.AppLock.renderSettings();
       }
       if (v === 'fbpp' && w.FbPosterUI && w.FbPosterUI.onShow) w.FbPosterUI.onShow();
+      if (v === 'pantau' && w.DaftarPantauUI && w.DaftarPantauUI.onShow) w.DaftarPantauUI.onShow();
       if (v === 'ronce') {
         var tb = $('.topbar');
         if (tb) document.documentElement.style.setProperty('--topbar-h', tb.offsetHeight + 'px');
@@ -741,7 +743,7 @@
       var txDetail = $('#txDetail');
       if (txDetail && !txDetail.classList.contains('hidden')) { w.TxUI.closeDetail(); return; }
       if (!$('#sheet').classList.contains('hidden')) { closeSheet(); return; }
-      if (App.view === 'target') { App.go('more'); return; }
+      if (App.view === 'target' || App.view === 'pantau') { App.go('more'); return; }
       if (App.view !== 'home') App.go('home');
       else TG.wa.close();
     });
@@ -756,6 +758,7 @@
     try { if (w.Ronce && w.Ronce.init) w.Ronce.init(); } catch (e) { console.error('Ronce init error:', e); }
     try { if (w.NavaTraderUI && w.NavaTraderUI.init) w.NavaTraderUI.init(); } catch (e) { console.error('NavaTraderUI init error:', e); }
     try { if (w.FbPosterUI && w.FbPosterUI.init) w.FbPosterUI.init(); } catch (e) { console.error('FbPosterUI init error:', e); }
+    try { if (w.DaftarPantauUI && w.DaftarPantauUI.init) w.DaftarPantauUI.init(); } catch (e) { console.error('DaftarPantauUI init error:', e); }
     try { if (w.FbPosterSync && w.FbPosterSync.mulai) w.FbPosterSync.mulai(); } catch (e) { console.error('FbPosterSync init error:', e); }
     // Auto refresh harga IHSG berkala hanya saat app terlihat & layar Nava Trader dibuka.
     if (w.NavaTraderQuote && typeof w.NavaTraderQuote.muat === 'function') {

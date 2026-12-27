@@ -13,7 +13,7 @@
      Mini App membacanya tiap dibuka untuk tahu ke mana menarik data. -->
 <title>Cashflow Alima</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<link rel="stylesheet" href="assets/css/style.css?v=20261223b">
+<link rel="stylesheet" href="assets/css/style.css?v=20261227a">
 </head>
 <body>
 
@@ -320,6 +320,11 @@
         <span class="tool-body"><b>AutoPostFB</b><span>Jadwal posting otomatis &amp; aman ke semua grup</span></span>
         <span class="tool-go">›</span>
       </button>
+      <button class="tool" data-goto="pantau">
+        <span class="tool-ico" style="background:linear-gradient(135deg,#b45309,#f59e0b);color:#fff;">👁</span>
+        <span class="tool-body"><b>Daftar Pantau</b><span>Teknisi terdaftar, trial, langganan &amp; pembayaran</span></span>
+        <span class="tool-go">›</span>
+      </button>
 
     </div>
 
@@ -362,6 +367,15 @@
     <div class="list-head"><strong>Tentang</strong></div>
     <div class="card">
       <p class="hint" id="aboutText">Cashflow Alima v3.0 — Cashflow Mini App (gaya Money Lover).</p>
+    </div>
+  </section>
+
+  <!-- ============ TOOL: DAFTAR PANTAU ADMIN PUSAT (akses dari Lainnya) ============ -->
+  <section id="view-pantau" class="view">
+    <div id="daftarPantauPanel">
+      <div class="card">
+        <p class="hint" style="margin-top:0">Memeriksa sesi admin pusat...</p>
+      </div>
     </div>
   </section>
 
@@ -1464,6 +1478,7 @@
 <script src="assets/js/target-financial-engine.js?v=20261221a"></script>
 <script src="assets/js/target-financial.js?v=20261221a"></script>
 <script src="assets/js/app-lock.js?v=20261223a"></script>
-<script src="assets/js/app.js?v=20261223b"></script>
+<script src="assets/js/daftar-pantau.js?v=20261227a"></script>
+<script src="assets/js/app.js?v=20261227a"></script>
 </body>
 </html>
