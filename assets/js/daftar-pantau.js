@@ -4,7 +4,10 @@
    keamanan dijaga RLS + RPC khusus admin di server. Jangan pernah
    menaruh service_role/secret key, password, atau PIN di file ini.
    Fitur ini khusus aplikasi pribadi pemilik dan tidak boleh ikut ke
-   aplikasi teknisi. */
+   aplikasi teknisi. Sesi admin persisten di perangkat pemilik (login
+   sekali, refresh token diingat di HP ini); aplikasi utama sendiri
+   sudah terkunci PIN + sidik jari AppLock, jadi sesudah kunci dibuka
+   Daftar Pantau langsung tampil tanpa email/password lagi. */
 (function (w) {
   'use strict';
 
@@ -124,19 +127,33 @@
       throw new Error('Tidak bisa menghubungi server pusat. Cek koneksi internet.');
     });
   }
-  function segarkanSesi() {
+  function segarkanSesi(paksa) {
     var sesi = bacaSesi();
     if (!sesi) return Promise.resolve(null);
     var sekarang = Math.floor(Date.now() / 1000);
-    if (!sesi.expires_at || sesi.expires_at - sekarang >= 60) return Promise.resolve(sesi);
-    if (!sesi.refresh_token) { simpanSesi(null); return Promise.resolve(null); }
+    var masihBerlaku = sesi.expires_at && sesi.expires_at - sekarang >= 300;
+    if (!paksa && masihBerlaku) return Promise.resolve(sesi);
+    if (!sesi.refresh_token) {
+      if (masihBerlaku && !paksa) return Promise.resolve(sesi);
+      simpanSesi(null);
+      return Promise.resolve(null);
+    }
     return request('/auth/v1/token?grant_type=refresh_token', {
       method: 'POST', auth: false, body: { refresh_token: sesi.refresh_token }
     }).then(function (data) {
-      return simpanSesi(normalSesi(data));
-    }).catch(function () {
-      simpanSesi(null);
-      return null;
+      var baru = normalSesi(data);
+      if (!baru) { simpanSesi(null); return null; }
+      if (!baru.user && sesi.user) baru.user = sesi.user;
+      return simpanSesi(baru);
+    }).catch(function (err) {
+      /* Sesi hanya dibuang bila server menolak refresh token
+         (kedaluwarsa/dicabut). Gangguan jaringan/server sesaat tidak
+         boleh memaksa pemilik login ulang: sesi tetap diingat. */
+      if (err && (err.status === 400 || err.status === 401 || err.status === 403)) {
+        simpanSesi(null);
+        return null;
+      }
+      throw err;
     });
   }
   function profilSaya() {
@@ -147,8 +164,7 @@
       .then(function (rows) { return rows && rows[0] ? rows[0] : null; });
   }
   function pastikanAdmin() {
-    return segarkanSesi().then(function (sesi) {
-      if (!sesi) return null;
+    function cekProfil() {
       return profilSaya().then(function (profil) {
         if (!profil || !profil.is_admin) {
           simpanSesi(null);
@@ -156,6 +172,18 @@
         }
         state.admin = profil;
         return profil;
+      });
+    }
+    return segarkanSesi().then(function (sesi) {
+      if (!sesi) return null;
+      return cekProfil().catch(function (err) {
+        /* Access token bisa ditolak walau belum kedaluwarsa di jam HP;
+           coba refresh sekali sebelum menyerah ke form masuk. */
+        if (!err || (err.status !== 401 && err.status !== 403)) throw err;
+        return segarkanSesi(true).then(function (baru) {
+          if (!baru) return null;
+          return cekProfil();
+        });
       });
     });
   }
@@ -405,15 +433,15 @@
     if (!panel) return;
     panel.innerHTML =
       '<div class="card dp-gate">' +
-      '<h3>Masuk Admin Pusat</h3>' +
-      '<p class="hint" style="margin-top:0">Daftar Pantau hanya menampilkan data teknisi setelah masuk memakai email dan password admin pusat yang sama dengan aplikasi pusat. Data dijaga server, bukan hanya disembunyikan di layar.</p>' +
+      '<h3>Masuk Admin Pusat Sekali Saja</h3>' +
+      '<p class="hint" style="margin-top:0">Masuk sekali saja memakai email dan password admin pusat, sesudah itu sesi diingat di HP ini. Berikutnya Daftar Pantau langsung terbuka sesudah kunci PIN/sidik jari Cashflow Alima dibuka, tanpa email dan password lagi. Data teknisi tetap dijaga server.</p>' +
       (pesan ? '<p class="dp-error">' + esc(pesan) + '</p>' : '') +
       '<form id="dpLoginForm">' +
       '<label class="dp-label" for="dpEmail">Email admin</label>' +
-      '<input id="dpEmail" class="dp-input" type="email" autocomplete="email" required>' +
+      '<input id="dpEmail" class="dp-input" type="email" autocomplete="email" autocapitalize="none" autocorrect="off" spellcheck="false" style="text-transform:none" required>' +
       '<label class="dp-label" for="dpPassword">Password admin</label>' +
-      '<input id="dpPassword" class="dp-input" type="password" autocomplete="current-password" required>' +
-      '<button type="submit" class="btn primary block" id="dpLoginBtn">Masuk &amp; Lihat Daftar Pantau</button>' +
+      '<input id="dpPassword" class="dp-input" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" style="text-transform:none" required>' +
+      '<button type="submit" class="btn primary block" id="dpLoginBtn">Masuk Sekali &amp; Ingat di HP Ini</button>' +
       '</form>' +
       '<a class="btn ghost block dp-wa" href="' + APP_PUSAT + '" target="_blank" rel="noopener noreferrer">Buka Aplikasi Pusat Admin</a>' +
       '</div>';
@@ -425,7 +453,7 @@
       btn.textContent = 'Memproses...';
       request('/auth/v1/token?grant_type=password', {
         method: 'POST', auth: false,
-        body: { email: $('#dpEmail').value.trim(), password: $('#dpPassword').value }
+        body: { email: $('#dpEmail').value.trim().toLowerCase(), password: $('#dpPassword').value }
       }).then(function (data) {
         simpanSesi(normalSesi(data));
         state.error = '';
@@ -486,7 +514,7 @@
           (state.teknisi.length
             ? 'Tidak ada teknisi yang cocok dengan pencarian/filter ini.'
             : 'Belum ada teknisi terdaftar di server pusat.') + '</p></div>') +
-      '<button type="button" class="btn ghost block" data-dp-logout>Keluar Admin Pusat</button>';
+      '<button type="button" class="btn ghost block" data-dp-logout>Keluar Admin di HP Ini</button>';
     var cari = $('#dpCari');
     cari.addEventListener('input', function () {
       state.cari = cari.value;
@@ -595,6 +623,11 @@
     init: function () {},
     onShow: onShow,
     _statusTeknisi: statusTeknisi,
+    _test: {
+      bacaSesi: bacaSesi, simpanSesi: simpanSesi, segarkanSesi: segarkanSesi,
+      pastikanAdmin: pastikanAdmin, muatData: muatData, renderGate: renderGate,
+      SESSION_KEY: SESSION_KEY
+    },
     _hariAntara: hariAntara,
     _state: state
   };
