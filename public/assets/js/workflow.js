@@ -11,7 +11,7 @@
 
   var STORAGE_PREFIX = 'calm_workflow_payroll_';
   var STANDARD_START = '09:00'; // Jam masuk standar 09.00
-  var APP_URL = 'https://app8842237612.tgcloud.ai/?view=workflow';
+  var APP_URL = (w.ALIMA_BASE_URL || 'https://app8842237612.tgcloud.ai/') + '?view=workflow';
 
   // State aktif payroll
   var curMonth = ''; // YYYY-MM
