@@ -55,7 +55,8 @@
     idleTimer: null,
     tgBioInited: false,
     verifyTitle: '',
-    verifySub: ''
+    verifySub: '',
+    verifyPinSaja: false
   };
 
   var _tickets = Object.create(null);
@@ -712,6 +713,9 @@
 
     dom.fingerBtn.addEventListener('click', function () {
       if (state.overlayMode !== 'unlock' && state.overlayMode !== 'verify-action') return;
+      // Mode PIN-saja (sinkronisasi): sidik jari tidak mengisi PIN di
+      // memori, jadi sesi server terenkripsi tidak akan terbuka.
+      if (state.overlayMode === 'verify-action' && state.verifyPinSaja) return;
       if (isInCooldown()) {
         haptic('warning');
         return;
@@ -798,7 +802,8 @@
 
   function updateFingerButtonUI() {
     if (!dom.fingerBtn) return;
-    var showFinger = (state.overlayMode === 'unlock' || state.overlayMode === 'verify-action');
+    var showFinger = (state.overlayMode === 'unlock' ||
+      (state.overlayMode === 'verify-action' && !state.verifyPinSaja));
     dom.fingerBtn.classList.toggle('is-slot-hidden', !showFinger);
     dom.fingerBtn.classList.remove('hidden');
     if (!showFinger) return;
@@ -1077,6 +1082,7 @@
     state.entered = '';
     state.verifyTitle = '';
     state.verifySub = '';
+    state.verifyPinSaja = false;
     lockNow('setup-len');
   }
 
@@ -1092,6 +1098,7 @@
     state.pendingAction = cb;
     state.verifyTitle = opts.title ? String(opts.title) : '';
     state.verifySub = opts.subtitle ? String(opts.subtitle) : '';
+    state.verifyPinSaja = !!opts.pinSaja;
     state.entered = '';
     lockNow('verify-action');
   }
