@@ -38,6 +38,10 @@
   var sesiMemori = null;
   var dukunganMemori = null; // {sesi, shopId, namaKonter, namaTeknisi, whatsapp, masukPada}
   var statusSesiAdmin = 'belum-dicoba'; // aktif|belum-aktif|ditolak|jaringan|perlu-pin
+  /* Sesi admin diingat proxy ruang (bridge /api/alima-session/*):
+     permintaan admin tanpa sesiMemori disuntikkan Authorization
+     server-side. 401 membersihkan tanda ini. */
+  var sesiDiingatAdmin = false;
   var APP_PUSAT = 'https://aplikasi-pusat-teknisi.vercel.app';
 
   var state = {
@@ -99,6 +103,11 @@
   }
   function bacaSesi() { return sesiMemori; }
   function simpanSesi(sesi) {
+    if (sesi && typeof w.__ALIMA_PROXY__ === 'function' && sesi.refresh_token) {
+      /* Refresh token milik simpanan server-side proxy ruang;
+         klien tidak ikut me-refresh token yang sama (rotasi). */
+      sesi = Object.assign({}, sesi, { refresh_token: null });
+    }
     sesiMemori = sesi || null;
     try { w.localStorage.removeItem(SESSION_KEY_LAMA); } catch (e) {}
     if (!sesi) {
@@ -181,6 +190,9 @@
         var data = null;
         if (text) { try { data = JSON.parse(text); } catch (e) { data = text; } }
         if (!res.ok) {
+          if (res.status === 401 && sesiDiingatAdmin && !sesiMemori) {
+            sesiDiingatAdmin = false;
+          }
           var err = new Error(pesanError(data, res.status, opts));
           err.status = res.status;
           err.mentah = String((data && (data.msg || data.message || data.error)) || '');
@@ -234,8 +246,8 @@
   }
   /* Terbitkan sesi admin dari PIN memori lewat pin-unlock produk.
      Hasil: sesi | null dengan statusSesiAdmin terisi. Tidak ada form. */
-  function sesiDariPin() {
-    var pin = pinMemori();
+  function sesiDariPin() { return sesiDariPinDengan(pinMemori()); }
+  function sesiDariPinDengan(pin) {
     if (!pin) {
       statusSesiAdmin = 'perlu-pin';
       return Promise.resolve(null);
@@ -252,6 +264,11 @@
           var sesi = normalSesi(data.session || data);
           if (sesi) {
             statusSesiAdmin = 'aktif';
+            if (w.Supa && w.Supa.sesiPin && w.Supa.sesiPin.statusDiingat) {
+              w.Supa.sesiPin.statusDiingat(true).then(function (d) {
+                sesiDiingatAdmin = !!(d && (d.adminRemembered || d.remembered));
+              }).catch(function () {});
+            }
             return simpanSesi(sesi);
           }
           statusSesiAdmin = 'ditolak';
@@ -290,8 +307,47 @@
       if (res.ok && dukunganMemori && w.SesiPin) {
         w.SesiPin.simpan(DUKUNGAN_KEY, dukunganMemori, String(pinBaru || ''));
       }
+      if (res.ok) {
+        sesiDiingatAdmin = false;
+        if (w.Supa && w.Supa.sesiPin && w.Supa.sesiPin.lupakanDiingat) {
+          w.Supa.sesiPin.lupakanDiingat('admin');
+        }
+      }
       return !!res.ok;
     }).catch(function () { return false; });
+  }
+  /* Profil admin lewat sesi diingat ruang: /auth/v1/user dan query
+     profiles disuntikkan Authorization oleh proxy. Hasil profil
+     atau null (tidak diingat / 401 -> jatuh ke PIN). */
+  function profilDiingat() {
+    if (!w.Supa || !w.Supa.sesiPin || !w.Supa.sesiPin.statusDiingat) {
+      return Promise.resolve(null);
+    }
+    return w.Supa.sesiPin.statusDiingat().then(function (d) {
+      if (!d || !(d.adminRemembered || d.remembered)) return null;
+      sesiDiingatAdmin = true;
+      return request('/auth/v1/user', { auth: false }).then(function (user) {
+        if (!user || !user.id) { sesiDiingatAdmin = false; return null; }
+        return request('/rest/v1/profiles?select=id,nama,whatsapp,is_admin&id=eq.' +
+          encodeURIComponent(user.id) + '&limit=1').then(function (rows) {
+          var profil = rows && rows[0] ? rows[0] : null;
+          if (!profil || !profil.is_admin) {
+            sesiDiingatAdmin = false;
+            statusSesiAdmin = 'ditolak';
+            throw new Error('Sesi server bukan admin pusat. Daftar Pantau khusus admin pusat.');
+          }
+          state.admin = profil;
+          statusSesiAdmin = 'aktif';
+          return profil;
+        });
+      }).catch(function (err) {
+        if (err && (err.status === 401 || err.status === 403)) {
+          sesiDiingatAdmin = false;
+          return null;
+        }
+        throw err;
+      });
+    });
   }
   function pastikanAdmin() {
     function cekProfil() {
@@ -306,21 +362,26 @@
         return profil;
       });
     }
+    function dariDiingatAtauPin() {
+      /* Sesi diingat dicek sebelum minta PIN. */
+      return profilDiingat().then(function (profil) {
+        if (profil) return profil;
+        return sesiDariPin().then(function (dariPin) {
+          return dariPin ? cekProfil() : null;
+        });
+      });
+    }
     return segarkanSesi().then(function (sesi) {
       if (sesi) {
         return cekProfil().catch(function (err) {
           if (!err || (err.status !== 401 && err.status !== 403)) throw err;
           return segarkanSesi(true).then(function (baru) {
             if (baru) return cekProfil();
-            return sesiDariPin().then(function (dariPin) {
-              return dariPin ? cekProfil() : null;
-            });
+            return dariDiingatAtauPin();
           });
         });
       }
-      return sesiDariPin().then(function (dariPin) {
-        return dariPin ? cekProfil() : null;
-      });
+      return dariDiingatAtauPin();
     });
   }
 
@@ -1037,13 +1098,37 @@
       '</div>';
     var pinBtn = $('#dpPinBtn');
     if (pinBtn) pinBtn.addEventListener('click', function () {
-      if (w.AppLock && typeof w.AppLock.verifyOwner === 'function') {
+      if (!w.AppLock) return;
+      var cfgAktif = typeof w.AppLock.cfgLokalAktif === 'function' && w.AppLock.cfgLokalAktif();
+      if (cfgAktif && typeof w.AppLock.verifyOwner === 'function') {
         w.AppLock.verifyOwner({
           title: 'PIN Daftar Pantau',
           subtitle: 'PIN yang sama dengan kunci Cashflow Alima',
           pinSaja: true
         }).then(function (hasil) {
           if (hasil && hasil.ok) muatData();
+        });
+      } else if (typeof w.AppLock.verifyOwnerServer === 'function') {
+        /* Config lokal tidak ada (ruang): PIN diverifikasi server,
+           tanpa password dan tanpa jalan buntu. */
+        var cache = (w.Supa && w.Supa.sesiPin && w.Supa.sesiPin.cacheStatusKunci)
+          ? w.Supa.sesiPin.cacheStatusKunci() : null;
+        w.AppLock.verifyOwnerServer(function (pin) {
+          return sesiDariPinDengan(pin).then(function (sesi) {
+            if (sesi) return { ok: true };
+            if (statusSesiAdmin === 'ditolak') {
+              return { ok: false, tetapDiPad: true, err: state.error || 'PIN salah' };
+            }
+            if (statusSesiAdmin === 'belum-aktif') return { ok: false, belumAktif: true };
+            return { ok: false, jaringan: true, err: 'jaringan' };
+          });
+        }, {
+          title: 'PIN Daftar Pantau',
+          subtitle: 'PIN yang sama dengan kunci Cashflow Alima',
+          pinLength: cache && cache.pinLength, tanpaBatal: true
+        }).then(function (hasil) {
+          if (hasil && hasil.ok) muatData();
+          else renderGate(state.error || '');
         });
       }
     });
@@ -1151,6 +1236,10 @@
       if (!w.confirm('Cabut sesi admin di HP ini? Daftar Pantau berikutnya dibuka lagi dengan PIN yang sama.')) return;
       request('/auth/v1/logout', { method: 'POST' }).catch(function () {}).then(function () {
         simpanSesi(null);
+        sesiDiingatAdmin = false;
+        if (w.Supa && w.Supa.sesiPin && w.Supa.sesiPin.lupakanDiingat) {
+          w.Supa.sesiPin.lupakanDiingat('admin');
+        }
         statusSesiAdmin = 'perlu-pin';
         state.admin = null;
         state.teknisi = [];
@@ -1318,6 +1407,8 @@
       muatDukungan: muatDukungan, render: render,
       dukungan: function () { return dukunganMemori; },
       statusSesiAdmin: function () { return statusSesiAdmin; },
+      sesiDiingatAdmin: function () { return sesiDiingatAdmin; },
+      profilDiingat: profilDiingat,
       SESSION_KEY: SESSION_KEY, DUKUNGAN_KEY: DUKUNGAN_KEY
     },
     _hariAntara: hariAntara,

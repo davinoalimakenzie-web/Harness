@@ -128,9 +128,11 @@ function buatLingkungan(opsi) {
   if (opsi.workflowUI) w.WorkflowUI = opsi.workflowUI;
   if (opsi.proxy) w.__ALIMA_PROXY__ = opsi.proxy;
   if (opsi.gate) w.Gate = opsi.gate;
+  if (opsi.appLock) w.AppLock = opsi.appLock;
   vm.createContext(w);
   if (opsi.proxy) vm.runInContext(bacaJs('ruang-proxy.js'), w);
   vm.runInContext(bacaJs('supabase.js'), w);
+  if (opsi.muatGate) vm.runInContext(bacaJs('gerbang-pin.js'), w);
   vm.runInContext(bacaJs('sync.js'), w);
   if (!opsi.tanpaSesi) w.Supa.sesiPin._simpanSesi({
     access_token: 'token-uji', refresh_token: 'refresh-uji',
@@ -493,6 +495,267 @@ function buatLingkungan(opsi) {
       'badge push sebab: ' + (label && label.textContent));
     assert.ok(/413/.test(label.textContent), 'badge menyebut HTTP 413');
     assert.strictEqual(env.vault.get('cashflow_data').txs.length, 366, 'cloud utuh');
+  });
+
+  /* Proxy ruang mock dengan bridge sesi diingat: status remembered,
+     suntikan Authorization untuk permintaan pemilik berbearer
+     publishable, pin-unlock status. suntik401 mensimulasikan sesi
+     diingat yang ternyata dicabut server tujuan. */
+  function proxyDiingat(vault, opsiProxy) {
+    opsiProxy = opsiProxy || {};
+    const catatan = { status: 0, suntikan: 0, forget: [] };
+    const proxy = async ({ method, url, headers, body }) => {
+      if (url === '/api/alima-session/status') {
+        catatan.status++;
+        return { status: 200, bodyText: JSON.stringify({
+          remembered: opsiProxy.remembered !== false,
+          admin_remembered: opsiProxy.remembered !== false,
+          expires_at: '2027-01-28T00:00:00.000Z'
+        }) };
+      }
+      if (url === '/api/alima-session/forget') {
+        catatan.forget.push(JSON.parse(body || '{}').scope);
+        return { status: 200, bodyText: '{"ok":true}' };
+      }
+      const u = new URL(url);
+      if (u.pathname === '/functions/v1/pin-unlock') {
+        const b = JSON.parse(body || '{}');
+        if (b.action === 'status') {
+          return { status: 200, bodyText: JSON.stringify(
+            { enabled: true, pinLength: 4, updatedAt: '2026-12-27T00:00:00.000Z' }) };
+        }
+        return { status: 401, bodyText: '{"message":"PIN salah"}' };
+      }
+      if (u.pathname === '/rest/v1/vault') {
+        const auth = (headers && (headers.Authorization || headers.authorization)) || '';
+        const disuntik = auth.indexOf('sb_publishable_') >= 0;
+        if (disuntik) catatan.suntikan++;
+        if (opsiProxy.suntik401 && disuntik) {
+          return { status: 401, bodyText: '{"message":"JWT expired"}' };
+        }
+        if (method === 'GET') {
+          const kunci = decodeURIComponent((u.search.match(/kunci=eq\.([^&]+)/) || [])[1] || '');
+          const isi = vault.get(kunci);
+          return { status: 200, bodyText: JSON.stringify(isi === undefined ? [] : [{ isi }]) };
+        }
+        const b = JSON.parse(body || '{}');
+        vault.set(b.kunci, b.isi);
+        return { status: 201, bodyText: '' };
+      }
+      return { status: 404, bodyText: '{"message":"x"}' };
+    };
+    return { proxy, catatan };
+  }
+
+  await cek('sesi diingat ruang: gerbang langsung buka tanpa PIN, pull+push lewat suntikan', async () => {
+    const vault = new Map([['cashflow_data', payloadCloud(banyakTx(50))]]);
+    const { proxy, catatan } = proxyDiingat(vault);
+    let bukaDiingat = 0, padServer = 0;
+    const appLock = {
+      cfgLokalAktif: () => false,
+      pinMemori: () => '',
+      bukaDariSesiDiingat: () => { bukaDiingat++; return true; },
+      tarikConfigCloud: async () => ({ ok: true, found: true, perluPin: false }),
+      tungguBuka: async () => true,
+      verifyOwnerServer: async () => { padServer++; return { ok: true }; }
+    };
+    const env = buatLingkungan({ vault, proxy, appLock, muatGate: true, tanpaSesi: true });
+    const siap = await env.w.Gate.whenReady();
+    assert.strictEqual(siap.mode, 'pemilik');
+    assert.strictEqual(bukaDiingat, 1, 'dibuka dari sesi diingat');
+    assert.strictEqual(padServer, 0, 'tidak ada pad PIN');
+    assert.strictEqual(env.elemen.get('gateOverlay'), undefined,
+      'tidak ada layar Memeriksa Kunci');
+    assert.strictEqual(env.w.Supa.sesiPin.diingat(), true);
+    const r = await env.w.Sync.pull();
+    assert.strictEqual(r.ok, true, 'pull pemilik jalan tanpa sesi memori/PIN');
+    assert.strictEqual(env.w.Store.state.txs.length, 50);
+    assert.ok(catatan.suntikan >= 1, 'proxy menyuntikkan Authorization');
+    env.w.Store.state.txs.push(tx('tx-ruang-diingat', 5000, new Date().toISOString()));
+    const psh = await env.w.Sync.push(true);
+    assert.strictEqual(psh.pushed, true, 'push pemilik jalan lewat suntikan');
+    assert.strictEqual(vault.get('cashflow_data').txs.length, 51);
+    const pastikan = await env.w.Supa.sesiPin.pastikan();
+    assert.strictEqual(pastikan.ok, true);
+    assert.strictEqual(pastikan.diingat, true, 'pastikan cek diingat sebelum PIN');
+  });
+
+  await cek('sesi diingat 401: tanda dibersihkan, perlu PIN, anon tetap ditolak', async () => {
+    const vault = new Map([['cashflow_data', payloadCloud(banyakTx(10))]]);
+    const { proxy } = proxyDiingat(vault, { suntik401: true });
+    const env = buatLingkungan({ vault, proxy, tanpaSesi: true });
+    const st = await env.w.Supa.sesiPin.statusDiingat();
+    assert.strictEqual(st.remembered, true);
+    const g = await env.w.Supa.vaultGet('cashflow_data');
+    assert.strictEqual(g.ok, false);
+    assert.strictEqual(g.needOwner, true, '401 suntikan memicu perlu PIN');
+    assert.strictEqual(env.w.Supa.sesiPin.diingat(), false, 'tanda diingat dibersihkan');
+    const pastikan = await env.w.Supa.sesiPin.pastikan();
+    assert.strictEqual(pastikan.ok, false);
+    assert.strictEqual(pastikan.perluPin, true, 'sesudah 401 PIN diminta lagi');
+    // tanpa sesi dan tanpa diingat: ditolak lokal, tidak jatuh ke anon
+    const g2 = await env.w.Supa.vaultGet('cashflow_data');
+    assert.strictEqual(g2.ok, false);
+    assert.strictEqual(g2.err, 'sesi-pin-belum-ada');
+  });
+
+  await cek('cache status kunci: statusKunci menulis cache, gerbang langsung pad PIN server', async () => {
+    const env1 = buatLingkungan({
+      tanpaSesi: true,
+      fetchKhusus(url, o) {
+        if (url.includes('/functions/v1/pin-unlock')) {
+          return new Response(JSON.stringify(
+            { enabled: true, pinLength: 6, updatedAt: '2026-12-27T10:00:00.000Z' }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        return null;
+      }
+    });
+    const st = await env1.w.Supa.sesiPin.statusKunci();
+    assert.strictEqual(st.ok, true);
+    assert.strictEqual(st.pinLength, 6);
+    const cache = env1.w.Supa.sesiPin.cacheStatusKunci();
+    assert.deepStrictEqual(
+      { enabled: cache.enabled, pinLength: cache.pinLength, updatedAt: cache.updatedAt },
+      { enabled: true, pinLength: 6, updatedAt: '2026-12-27T10:00:00.000Z' });
+
+    // Masuk berikutnya dengan cache: langsung pad PIN server,
+    // tanpa skeleton memeriksa layar penuh.
+    let padServer = 0, pinLengthPad = 0;
+    const appLock = {
+      cfgLokalAktif: () => false,
+      pinMemori: () => '123456',
+      tarikConfigCloud: async () => ({ ok: true, found: true, perluPin: false }),
+      tungguBuka: async () => true,
+      verifyOwnerServer: async (fn, opts) => {
+        padServer++; pinLengthPad = opts.pinLength; return { ok: true };
+      }
+    };
+    const env2 = buatLingkungan({
+      appLock, muatGate: true, tanpaSesi: true,
+      localStorage: {
+        alima_lock_status_cache_v1: JSON.stringify({
+          enabled: true, pinLength: 6,
+          updatedAt: '2026-12-27T10:00:00.000Z', checkedAt: Date.now()
+        })
+      }
+    });
+    await env2.w.Gate.whenReady();
+    assert.strictEqual(padServer, 1, 'langsung pad PIN dari cache');
+    assert.strictEqual(pinLengthPad, 6);
+    assert.strictEqual(env2.elemen.get('gateOverlay'), undefined,
+      'tidak ada skeleton Memeriksa Kunci');
+  });
+
+  await cek('cache kunci nonaktif: gerbang buka langsung tanpa pad PIN', async () => {
+    let padServer = 0;
+    const appLock = {
+      cfgLokalAktif: () => false,
+      pinMemori: () => '',
+      tarikConfigCloud: async () => ({ ok: true, found: true, perluPin: false }),
+      tungguBuka: async () => true,
+      verifyOwnerServer: async () => { padServer++; return { ok: true }; }
+    };
+    const env = buatLingkungan({
+      appLock, muatGate: true, tanpaSesi: true,
+      localStorage: {
+        alima_lock_status_cache_v1: JSON.stringify({
+          enabled: false, pinLength: 4, updatedAt: '2026-12-27T10:00:00.000Z',
+          checkedAt: Date.now()
+        })
+      }
+    });
+    const siap = await env.w.Gate.whenReady();
+    assert.strictEqual(siap.mode, 'pemilik');
+    assert.strictEqual(padServer, 0);
+    assert.strictEqual(env.elemen.get('gateOverlay'), undefined);
+  });
+
+  await cek('sidik jari jujur: tombol hanya tampil bila tersedia dan terdaftar', async () => {
+    function buatAppLock(opsiBio) {
+      const store = new Map(Object.entries(opsiBio.localStorage || {}));
+      const localStorage = {
+        get length() { return store.size; },
+        key: (i) => [...store.keys()][i] || null,
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(String(k), String(v)),
+        removeItem: (k) => store.delete(k)
+      };
+      function elemenBaru() {
+        const kelas = new Set();
+        const anak = new Map();
+        return {
+          id: '', style: {}, textContent: '', innerHTML: '', dataset: {},
+          classList: {
+            add: (...c) => c.forEach((x) => kelas.add(x)),
+            remove: (...c) => c.forEach((x) => kelas.delete(x)),
+            toggle: (c, paksa) => { if (paksa) kelas.add(c); else kelas.delete(c); },
+            contains: (c) => kelas.has(c)
+          },
+          setAttribute() {}, addEventListener() {},
+          querySelector(sel) {
+            if (!anak.has(sel)) anak.set(sel, elemenBaru());
+            return anak.get(sel);
+          },
+          querySelectorAll: () => [],
+          closest: () => null
+        };
+      }
+      let overlayTerpasang = null;
+      const document = {
+        readyState: 'loading', hidden: false,
+        body: Object.assign(elemenBaru(), {
+          appendChild(el) { overlayTerpasang = el; }
+        }),
+        getElementById: () => null,
+        createElement: () => elemenBaru(),
+        addEventListener() {}
+      };
+      const w = {
+        console, setTimeout, clearTimeout, setInterval, clearInterval,
+        URL, URLSearchParams, TextEncoder, TextDecoder, btoa, atob,
+        crypto: require('crypto').webcrypto,
+        localStorage, document,
+        location: { href: 'https://ruang.contoh/', origin: 'https://ruang.contoh', search: '', pathname: '/' },
+        navigator: {},
+        addEventListener() {}, dispatchEvent() { return true; },
+        CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o && o.detail; } }
+      };
+      if (opsiBio.webauthn) {
+        w.PublicKeyCredential = {
+          isUserVerifyingPlatformAuthenticatorAvailable: async () => true
+        };
+      }
+      w.window = w;
+      vm.createContext(w);
+      vm.runInContext(bacaJs('app-lock.js'), w);
+      w.AppLock.init();
+      return { w, overlay: () => overlayTerpasang };
+    }
+    // Webview ruang tanpa WebAuthn: slot disembunyikan, subjudul PIN saja
+    const a1 = buatAppLock({});
+    await tidur(20);
+    assert.strictEqual(a1.w.AppLock.bioSiapDipakai(), false);
+    const finger1 = a1.overlay().querySelector('#alockFingerBtn');
+    assert.ok(finger1.classList.contains('is-slot-hidden'),
+      'slot sidik jari disembunyikan di webview tanpa WebAuthn');
+    assert.strictEqual(a1.overlay().querySelector('#alockSub').textContent,
+      'Masukkan PIN untuk membuka aplikasi');
+    // Tersedia + terdaftar di origin ini: tombol tampil
+    const a2 = buatAppLock({
+      webauthn: true,
+      localStorage: {
+        alima_lock_bio_v1: JSON.stringify(
+          { tgBioEnabled: false, webAuthnCredId: 'cred-uji', enrolledAt: '2026-12-27' })
+      }
+    });
+    await tidur(20);
+    assert.strictEqual(a2.w.AppLock.bioSiapDipakai(), true);
+    const finger2 = a2.overlay().querySelector('#alockFingerBtn');
+    assert.strictEqual(finger2.classList.contains('is-slot-hidden'), false,
+      'tombol sidik jari tampil bila tersedia dan terdaftar');
+    assert.strictEqual(a2.overlay().querySelector('#alockSub').textContent,
+      'Masukkan PIN atau sentuh sidik jari');
   });
 
   console.log('\n' + lulus + ' skenario lulus');

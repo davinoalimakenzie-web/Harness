@@ -25,7 +25,16 @@
      dibungkus CORS-proxy lama (diurai kembali ke URL Yahoo-nya,
      CORS-proxy publik tidak pernah dihubungi dari ruang);
    - endpoint lokal /api/market, /api/quote, /api/alerts*,
-     /api/push/*, /api/reminders/* (dilayani server action ruang).
+     /api/push/*, /api/reminders/* (dilayani server action ruang);
+   - endpoint sesi diingat ruang /api/alima-session/status (GET)
+     dan /api/alima-session/forget (POST): server action ruang
+     menyimpan refresh token sesi pemilik/admin server-side sesudah
+     pin-unlock unlock sukses dan menyuntikkan Authorization hasil
+     refresh untuk permintaan kelas pemilik/admin berikutnya bila
+     klien tidak punya sesi sah. Kontrak persisnya di
+     docs/catatan-sinkron-ruang-2026-12-27.md (bagian 28 Des 2026
+     malam). Klien hanya tahu {remembered:boolean, expires_at?},
+     refresh token tidak pernah dikembalikan ke klien.
    Permintaan lain (aset same-origin, data/market.json, dll) lewat
    fetch asli. Token/PIN tidak dicatat di sini; hanya diteruskan
    dalam memori ke server action, sama seperti fetch langsung.
@@ -73,7 +82,7 @@
       return null;
     }
     if (u.origin === w.location.origin &&
-        /^\/api\/(market|quote|alerts|push|reminders)(\/|$|\?)/.test(u.pathname)) {
+        /^\/api\/(market|quote|alerts|push|reminders|alima-session)(\/|$|\?)/.test(u.pathname)) {
       return u.pathname + u.search;
     }
     return null;
