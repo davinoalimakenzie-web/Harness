@@ -1040,7 +1040,8 @@
       if (w.AppLock && typeof w.AppLock.verifyOwner === 'function') {
         w.AppLock.verifyOwner({
           title: 'PIN Daftar Pantau',
-          subtitle: 'PIN yang sama dengan kunci Cashflow Alima'
+          subtitle: 'PIN yang sama dengan kunci Cashflow Alima',
+          pinSaja: true
         }).then(function (hasil) {
           if (hasil && hasil.ok) muatData();
         });

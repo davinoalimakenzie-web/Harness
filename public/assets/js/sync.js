@@ -92,7 +92,17 @@
         'background:#3a2f07;color:#ffe9a8;border:1px solid #8a6d1a;border-radius:999px;' +
         'padding:8px 14px;font:700 12px/1.35 system-ui,sans-serif;cursor:pointer;' +
         'max-width:92vw;text-align:center;box-shadow:0 4px 16px rgba(0,0,0,.45)';
-      el.addEventListener('click', function () { sync(); });
+      el.addEventListener('click', function () {
+        // Tanpa sesi pemilik (mis. dibuka sidik jari), retry biasa
+        // akan gagal sama selamanya: minta PIN sinkronisasi dulu.
+        if (status.perluPin && w.Gate && typeof w.Gate.mintaPinSinkron === 'function') {
+          w.Gate.mintaPinSinkron().then(function (hasil) {
+            if (hasil && hasil.ok) sync();
+          });
+          return;
+        }
+        sync();
+      });
       w.document.body.appendChild(el);
     }
     el.textContent = pesan;
@@ -956,6 +966,7 @@
         if (!hasil || !hasil.ok) {
           var errPull = new Error((hasil && hasil.err) || 'gagal');
           errPull.code = hasil && hasil.code;
+          errPull.needOwner = !!(hasil && hasil.needOwner);
           throw errPull;
         }
         var remote = hasil.found ? hasil.isi : null;
@@ -1177,6 +1188,7 @@
         try { if (w.NotesUI && typeof w.NotesUI.render === 'function') w.NotesUI.render(); } catch (eR5) {}
 
         status.online = true;
+        status.perluPin = false;
         status.lastSync = new Date().toISOString();
         status.lastCount = merged.list.filter(function (t) { return !t.deleted_at; }).length;
         status.lastError = null;
@@ -1202,7 +1214,12 @@
            Meresetnya membuat tulis ruang tertahan sesudah satu pull
            gagal sesaat. Kegagalan pertama tetap menahan push. */
         status.lastError = err && err.message ? err.message : String(err);
-        tampilLabelBasi('⚠ Belum tersinkron — data di layar mungkin basi. Ketuk untuk coba lagi');
+        status.perluPin = !!(err && (err.needOwner ||
+          status.lastError === 'sesi-pin-belum-ada' ||
+          status.lastError === 'sesi-pin-habis'));
+        tampilLabelBasi(status.perluPin
+          ? '⚠ Belum tersinkron — ketuk lalu masukkan PIN agar data terbaru ditarik'
+          : '⚠ Belum tersinkron — data di layar mungkin basi. Ketuk untuk coba lagi');
         emitSyncStatus();
         jadwalRetryPull();
         try { pullWorkflow(true); } catch (eWfGagal) {}

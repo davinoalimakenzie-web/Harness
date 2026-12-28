@@ -106,11 +106,38 @@
 
   /* Coba sesi server dari PIN memori. Tidak mengunci pemilik dari
      data lokalnya: hasil ditolak/jaringan hanya menahan sync. */
+  var janjiMintaPin = null;
+  /* Sidik jari membuka aplikasi tetapi tidak mengisi PIN di memori,
+     sehingga blob sesi server terenkripsi tidak bisa dibuka dan pull
+     ditolak lokal selamanya berlabel basi (kejadian 28 Des 2026).
+     Minta PIN sekali khusus sinkronisasi; batal = data lokal saja,
+     badge basi bisa diketuk untuk meminta lagi. */
+  function mintaPinSinkron() {
+    if (janjiMintaPin) return janjiMintaPin;
+    if (!w.AppLock || typeof w.AppLock.verifyOwner !== 'function') {
+      return Promise.resolve({ ok: false, perluPin: true });
+    }
+    sembunyikanOverlay();
+    janjiMintaPin = w.AppLock.verifyOwner({
+      title: 'PIN untuk Sinkronisasi',
+      subtitle: 'Sidik jari sudah membuka aplikasi. Masukkan PIN sekali agar data terbaru bisa ditarik dari server.',
+      pinSaja: true
+    }).then(function (hasil) {
+      janjiMintaPin = null;
+      if (!hasil || !hasil.ok) return { ok: false, perluPin: true, dibatalkan: true };
+      return w.Supa.sesiPin.pastikan();
+    }).catch(function () {
+      janjiMintaPin = null;
+      return { ok: false, perluPin: true };
+    });
+    return janjiMintaPin;
+  }
   function cobaSesiServer(diam) {
     if (!w.Supa || !w.Supa.sesiPin) return Promise.resolve({ ok: false, status: 'belum-aktif' });
     if (!diam) tampilMemeriksa('Membuka sesi server dengan PIN…');
     return w.Supa.sesiPin.pastikan().then(function (hasil) {
-      if (hasil.ok || hasil.status === 'belum-aktif' || hasil.perluPin) return hasil;
+      if (hasil.perluPin) return mintaPinSinkron();
+      if (hasil.ok || hasil.status === 'belum-aktif') return hasil;
       if (hasil.status === 'ditolak') {
         return tampilPeringatan('PIN Server Ditolak',
           'PIN lokal benar, tetapi server menolak PIN untuk sesi sinkronisasi (' +
@@ -247,6 +274,14 @@
     setLocked: function (locked) {
       if (!siap) return;
       terkunciLagi = !!locked;
+    },
+    mintaPinSinkron: function () {
+      return mintaPinSinkron().then(function (hasil) {
+        if (hasil && hasil.ok) {
+          try { w.dispatchEvent(new w.CustomEvent('alima:gate-ready', { detail: { mode: mode } })); } catch (e) {}
+        }
+        return hasil;
+      });
     },
     mulai: jalankan,
     _deteksiMitra: deteksiMitra
