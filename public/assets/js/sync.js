@@ -24,6 +24,7 @@
 (function (w) {
   'use strict';
 
+  var VERSI_SINKRON = '20261228c';
   var VAULT_KEY = 'cashflow_data';
   var PUSH_DEBOUNCE_MS = 400;
   var AUTO_PULL_MS = 30000;
@@ -121,7 +122,7 @@
       });
       w.document.body.appendChild(el);
     }
-    el.textContent = pesan;
+    el.textContent = pesan + ' · v' + VERSI_SINKRON;
   }
   /* Pull gagal dicoba lagi sendiri (5/15/30 detik, lalu berkala 30
      detik yang sudah ada) supaya ruang tidak menetap basi hanya karena
@@ -1496,8 +1497,21 @@
   /* ------------------------------------------------------------
      Mulai & Event Listeners
      ------------------------------------------------------------ */
+  function tampilPenandaVersi() {
+    try {
+      if (!w.document || !w.document.body || w.document.getElementById('versiAlima')) return;
+      var chip = w.document.createElement('div');
+      chip.id = 'versiAlima';
+      chip.textContent = 'v' + VERSI_SINKRON;
+      chip.style.cssText = 'position:fixed;left:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 84px);' +
+        'z-index:9997;background:rgba(0,0,0,.55);color:#ffe9a8;border:1px solid rgba(255,233,168,.35);' +
+        'border-radius:999px;padding:2px 7px;font:700 10px/1.4 system-ui,sans-serif;pointer-events:none';
+      w.document.body.appendChild(chip);
+    } catch (e) {}
+  }
   var _initDimulai = false;
   function init() {
+    tampilPenandaVersi();
     if (_initDimulai) return Promise.resolve(true);
     _initDimulai = true;
     if (w.Gate && w.Gate.mode() === 'pemilik') {
@@ -1583,7 +1597,7 @@
     pullPool: function () { return Promise.resolve({ added: 0 }); },
     isConfigured: function () { return true; },
     hasInitData: function () { return true; },
-    getStatus: function () { return Object.assign({}, status, { pullAwalOk: pullAwalOk }); },
+    getStatus: function () { return Object.assign({}, status, { pullAwalOk: pullAwalOk, versi: VERSI_SINKRON }); },
     _test: {
       mergeTxs: mergeTxs,
       mergeNotes: mergeNotes,
