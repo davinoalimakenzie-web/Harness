@@ -1034,6 +1034,19 @@
     if (state.overlayMode === 'unlock') {
       _pinMemori = '';
       state.isLocked = true;
+      /* Auto-lock menimpa prompt verify-action (mis. PIN sinkronisasi):
+         pendingAction WAJIB dibatalkan, kalau tidak promise
+         verifyOwner menggantung selamanya dan ketuk badge berikutnya
+         tidak memunculkan prompt apa pun (kejadian 28 Des 2026). */
+      if (typeof state.pendingAction === 'function') {
+        var batalFn = state.pendingAction;
+        state.pendingAction = null;
+        state.verifyTitle = '';
+        state.verifySub = '';
+        state.verifyPinSaja = false;
+        state.verifyTanpaBatal = false;
+        batalFn({ ok: false, method: 'cancel' });
+      }
       w.document.body.classList.add('app-locked');
       if (w.Gate && w.Gate.setLocked) w.Gate.setLocked(true);
     }
@@ -1132,6 +1145,7 @@
 
   function checkIdleLock() {
     if (state.bypassed || !cfg.enabled || state.isLocked || state.bioBusy) return;
+    if (state.overlayMode !== 'unlock') return; // prompt verify/setup jangan ditimpa auto-lock
     var timeoutMs = (Number(cfg.idleTimeoutSec) || 0) * 1000;
     if (timeoutMs <= 0) return;
     if (Date.now() - state.lastActiveAt >= timeoutMs) {
@@ -1151,6 +1165,7 @@
       }
       if (!w.Gate || w.Gate.isReady()) pullCfgFromCloud();
       if (state.bypassed || !cfg.enabled || state.isLocked || state.bioBusy) return;
+      if (state.overlayMode !== 'unlock') return;
       var timeoutMs = (Number(cfg.idleTimeoutSec) || 0) * 1000;
       if (timeoutMs === 0) {
         lockNow('unlock');
@@ -1163,7 +1178,7 @@
 
     w.addEventListener('focus', function () {
       if (!w.Gate || w.Gate.isReady()) pullCfgFromCloud();
-      if (!state.bioBusy) checkIdleLock();
+      if (!state.bioBusy && state.overlayMode === 'unlock') checkIdleLock();
     });
 
     if (state.idleTimer) w.clearInterval(state.idleTimer);
