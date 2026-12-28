@@ -1,7 +1,7 @@
 /* ===================================================================
    ruang-proxy.js — Lapisan transport untuk Ruang Muse (web_fullstack).
 
-   Di hosting biasa (tgcloud/Vercel) berkas ini TIDAK mengubah apa pun:
+   Di hosting biasa (tgcloud, base URL kanonis) berkas ini TIDAK mengubah apa pun:
    fetch berjalan langsung seperti sebelumnya.
 
    Di dalam Ruang Muse, CSP ruang memblokir fetch browser ke host

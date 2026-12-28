@@ -205,7 +205,7 @@
   }
 
   function linkMitra(u) {
-    try { return w.location.origin + w.location.pathname + '?m=' + encodeURIComponent(u.id); }
+    try { return (w.ALIMA_BASE_URL || (w.location.origin + w.location.pathname)) + '?m=' + encodeURIComponent(u.id); }
     catch (e) { return '?m=' + u.id; }
   }
 

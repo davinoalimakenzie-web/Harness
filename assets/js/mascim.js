@@ -1902,7 +1902,7 @@
 
     var fileName = 'kontak-' + (refStr || cleanName.replace(/[^a-zA-Z0-9]/g, '_')) + '.vcf';
     var blob = new Blob([vcard], { type: 'text/vcard;charset=utf-8' });
-    var vcardApiUrl = (window.location && window.location.origin ? window.location.origin : '') +
+    var vcardApiUrl = (window.ALIMA_BASE_URL || '').replace(/\/$/, '') +
       '/api/vcard?name=' + encodeURIComponent(display) +
       '&phone=' + encodeURIComponent(telLocal) +
       '&intl=' + encodeURIComponent(telIntl) +
@@ -4312,7 +4312,7 @@
   function noteLink(wn, jenis) {
     if (!wn) return '';
     var dir = '';
-    try { dir = w.location.href.split('#')[0].replace(/[^/]+$/, ''); } catch (e) { dir = ''; }
+    dir = w.ALIMA_BASE_URL || ''; if (!dir) { try { dir = w.location.href.split('#')[0].replace(/[^/]+$/, ''); } catch (e) { dir = ''; } }
 
     // Prioritas utama untuk tautan ringkas & stabil: token server Supabase
     // Token hanya ~76 karakter (bukan 700+ karakter seperti mandiri), sehingga
@@ -4421,7 +4421,7 @@
     } catch (e) { muatan = ''; }
     if (!muatan) return '';
     var dir = '';
-    try { dir = w.location.href.split('#')[0].replace(/[^/]+$/, ''); } catch (e) { dir = ''; }
+    dir = w.ALIMA_BASE_URL || ''; if (!dir) { try { dir = w.location.href.split('#')[0].replace(/[^/]+$/, ''); } catch (e) { dir = ''; } }
     return dir + 'nota?s=' + muatan;
   }
 
