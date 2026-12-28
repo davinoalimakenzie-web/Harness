@@ -759,7 +759,7 @@
         var waitMs = Math.min(30000, 2000 * Math.pow(2, Math.min(tries - 1, 4)));
         if (retryTimer) clearTimeout(retryTimer);
         retryTimer = w.setTimeout(function () { retryTimer = null; kuras(true); }, waitMs);
-        return { ok: false, pending: baca().length, err: errMsg };
+        return { ok: false, pending: baca().length, err: errMsg, code: kode || undefined };
       }).catch(function (e) {
         berjalan = false;
         berjalanPromise = null;
@@ -1148,7 +1148,10 @@
     // sebagai anon. (Antrean lama yang sudah terlanjur ada ditahan
     // kuras() sampai sesi pemilik masuk.)
     if (!KUNCI_MITRA[kunci] && !bacaSesiPemilik() &&
-        statusSesiServer !== 'belum-aktif') return false;
+        statusSesiServer !== 'belum-aktif') {
+      st('push_ditolak', kunci + ':sesi-pin-belum-ada');
+      return false;
+    }
     var alasan = alasanTolakPush(kunci, isi);
     if (alasan) {
       try { console.warn('[Supa] Push ditolak:', kunci, alasan); } catch (e) {}
@@ -1208,6 +1211,7 @@
     kuras: kuras,
     bersihkan: bersihkan,
     vaultPut: vaultPut,
+    pushDitolak: function () { return st('push_ditolak') || null; },
     vaultGet: vaultGet,
     pullOk: pullOk,
     gantiPinServer: gantiPinServer,
