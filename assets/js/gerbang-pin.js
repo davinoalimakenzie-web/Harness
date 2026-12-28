@@ -6,12 +6,20 @@
    Daftar Pantau. Urutan membuka aplikasi utama (index.html):
    1. Overlay "memeriksa kunci" tampil sinkron (inline di index.html)
       sebelum data dirender; #app disembunyikan.
-   2. Config kunci lokal aktif -> PIN/sidik jari dulu (offline).
-      Origin baru (config lokal tidak ada) -> tanya status kunci ke
-      server (pin-unlock action=status, hanya enabled/pinLength);
-      fetch gagal = tetap terkunci + Coba Lagi. Kunci aktif -> ambil
-      config, PIN pad. ?t= tidak membuka aplikasi utama; ?m= hanya
-      mode mitra terkunci di view Ronce.
+   2. Sesi diingat ruang (bridge /api/alima-session/status,
+      remembered) -> langsung buka tanpa layar memeriksa dan tanpa
+      PIN; proxy menyuntikkan Authorization, sync jalan, config
+      diverifikasi di latar. PIN hanya bila sesi diingat
+      habis/dicabut/tidak ada.
+      Config kunci lokal aktif -> PIN/sidik jari dulu (offline).
+      Cache status kunci ada -> langsung pad PIN server (config
+      lokal tidak ada) atau buka (kunci nonaktif), verifikasi latar;
+      tanpa skeleton memeriksa layar penuh.
+      Origin yang belum pernah terverifikasi sama sekali -> tanya
+      status kunci ke server (pin-unlock action=status, timeout 8
+      detik); fetch gagal = tetap terkunci + Coba Lagi (fail-closed).
+      ?t= tidak membuka aplikasi utama; ?m= hanya mode mitra
+      terkunci di view Ronce.
    3. Sesudah PIN benar, PIN dari memori diteruskan ke pin-unlock
       server untuk menerbitkan sesi pemilik vault (dan Daftar Pantau
       melakukan hal yang sama ke proyek produk). Sesi disimpan
@@ -114,24 +122,59 @@
      badge basi bisa diketuk untuk meminta lagi. */
   function mintaPinSinkron() {
     if (janjiMintaPin) return janjiMintaPin;
-    if (!w.AppLock || typeof w.AppLock.verifyOwner !== 'function') {
+    if (!w.AppLock) {
       return Promise.resolve({ ok: false, perluPin: true });
     }
     sembunyikanOverlay();
-    janjiMintaPin = w.AppLock.verifyOwner({
-      title: 'PIN untuk Sinkronisasi',
-      subtitle: 'Sidik jari sudah membuka aplikasi. Masukkan PIN sekali agar data terbaru bisa ditarik dari server.',
-      pinSaja: true,
-      tanpaBatal: true
-    }).then(function (hasil) {
+    var janjiPad;
+    if (typeof w.AppLock.cfgLokalAktif === 'function' && w.AppLock.cfgLokalAktif() &&
+        typeof w.AppLock.verifyOwner === 'function') {
+      janjiPad = w.AppLock.verifyOwner({
+        title: 'PIN untuk Sinkronisasi',
+        subtitle: 'Masukkan PIN sekali agar data terbaru bisa ditarik dari server.',
+        pinSaja: true,
+        tanpaBatal: true
+      }).then(function (hasil) {
+        if (!hasil || !hasil.ok) return { ok: false, perluPin: true, dibatalkan: true };
+        return w.Supa.sesiPin.pastikan();
+      });
+    } else if (typeof w.AppLock.verifyOwnerServer === 'function') {
+      /* Config lokal tidak ada (ruang): PIN diverifikasi server. */
+      var cache = (w.Supa.sesiPin.cacheStatusKunci && w.Supa.sesiPin.cacheStatusKunci()) || {};
+      janjiPad = w.AppLock.verifyOwnerServer(function (pin) {
+        return w.Supa.sesiPin.unlockDenganPin(pin).then(petakanHasilUnlock);
+      }, {
+        title: 'PIN untuk Sinkronisasi',
+        subtitle: 'Masukkan PIN sekali agar data terbaru bisa ditarik dari server.',
+        pinLength: cache.pinLength, tanpaBatal: true
+      }).then(function (hasil) {
+        if (hasil && hasil.ok) return { ok: true, status: 'aktif' };
+        return { ok: false, perluPin: true, err: hasil && hasil.err, code: hasil && hasil.code };
+      });
+    } else {
+      return Promise.resolve({ ok: false, perluPin: true });
+    }
+    janjiMintaPin = janjiPad.then(function (hasil) {
       janjiMintaPin = null;
-      if (!hasil || !hasil.ok) return { ok: false, perluPin: true, dibatalkan: true };
-      return w.Supa.sesiPin.pastikan();
+      return hasil;
     }).catch(function (e) {
       janjiMintaPin = null;
       return { ok: false, perluPin: true, err: (e && e.message) || 'gagal-minta-pin' };
     });
     return janjiMintaPin;
+  }
+  /* Hasil unlockDenganPin -> keputusan pad PIN server: PIN salah/
+     rate-limit tetap di pad; jaringan/belum-aktif keluar pad ke
+     layar gagal fail-closed. */
+  function petakanHasilUnlock(hasil) {
+    if (hasil && hasil.ok) return { ok: true };
+    if (hasil && (hasil.code === 401 || hasil.code === 403 || hasil.code === 429)) {
+      return { ok: false, tetapDiPad: true, err: hasil.err || 'PIN salah', code: hasil.code };
+    }
+    if (hasil && hasil.belumAktif) {
+      return { ok: false, belumAktif: true, err: hasil.err, code: hasil.code };
+    }
+    return { ok: false, jaringan: true, err: (hasil && hasil.err) || 'jaringan', code: hasil && hasil.code };
   }
   function cobaSesiServer(diam) {
     if (!w.Supa || !w.Supa.sesiPin) return Promise.resolve({ ok: false, status: 'belum-aktif' });
@@ -174,6 +217,57 @@
     });
   }
 
+  /* Verifikasi config di latar sesudah gerbang terbuka dari sesi
+     diingat / cache nonaktif: aplikasi sudah tampil, sync jalan.
+     Hanya PIN yang diganti di tempat lain (hash berubah dari hash
+     lama yang ada) yang mengunci lagi; config pertama kali terbaca
+     di origin ruang tidak mengunci pemilik yang sesinya diingat. */
+  function verifikasiLatar(dariDiingat) {
+    if (!w.Supa || !w.Supa.sesiPin) return;
+    w.Supa.sesiPin.statusKunci().catch(function () { return null; });
+    if (!w.AppLock || typeof w.AppLock.tarikConfigCloud !== 'function') return;
+    w.AppLock.tarikConfigCloud().then(function (hasil) {
+      if (!hasil || !hasil.ok || !hasil.perluPin) return null;
+      if (dariDiingat && !hasil.hashBerubahDariLama) return null;
+      sembunyikanOverlay();
+      return w.AppLock.tungguBuka().then(function () { return cobaSesiServer(true); });
+    }).catch(function () {});
+  }
+
+  function pesanGagalPeriksa(err) {
+    if (err === 'timeout') {
+      return 'Server tidak menjawab dalam 8 detik saat memeriksa kunci. ' +
+        'Cek koneksi lalu coba lagi.';
+    }
+    return 'Server tidak bisa dihubungi untuk memeriksa kunci (' +
+      (err || 'jaringan') + ').';
+  }
+
+  /* Pad PIN server langsung (tanpa skeleton memeriksa): PIN
+     diverifikasi pin-unlock, sesi diterbitkan dan di ruang
+     diingat proxy untuk masuk berikutnya. */
+  function padPinServer(pinLength) {
+    sembunyikanOverlay();
+    return w.AppLock.verifyOwnerServer(function (pin) {
+      return w.Supa.sesiPin.unlockDenganPin(pin).then(petakanHasilUnlock);
+    }, {
+      title: 'Cashflow Alima',
+      subtitle: 'Masukkan PIN untuk membuka aplikasi',
+      pinLength: pinLength, tanpaBatal: true
+    }).then(function (hasil) {
+      if (hasil && hasil.ok) {
+        /* Config kunci dibaca di latar untuk idle-lock/pengaturan;
+           data tidak menunggu fetch itu. */
+        verifikasiLatar(true);
+        return true;
+      }
+      if (hasil && hasil.belumAktif) return periksaOriginBaru();
+      return tampilGagal('Tidak Bisa Memeriksa PIN',
+        pesanGagalPeriksa(hasil && hasil.err))
+        .then(function () { return padPinServer(pinLength); });
+    });
+  }
+
   /* Origin baru: status kunci wajib diketahui sebelum data tampil. */
   function periksaOriginBaru() {
     tampilMemeriksa('Memeriksa konfigurasi kunci di server…');
@@ -189,14 +283,11 @@
           if (w.Supa.sesiPin._setStatus) w.Supa.sesiPin._setStatus('belum-aktif');
           return true;
         }
-        // Kunci aktif di server: ambil config lalu PIN pad.
-        return w.AppLock.tarikConfigCloud().then(function (hasil) {
-          if (!hasil || !hasil.ok) {
-            return tampilGagal('Tidak Bisa Memeriksa Kunci',
-              'Konfigurasi kunci di server tidak bisa dibaca (' +
-              ((hasil && hasil.err) || 'jaringan') + ').')
-              .then(periksaOriginBaru);
-          }
+        // Kunci aktif di server: ambil config lalu PIN pad. Config
+        // gagal dibaca bukan jalan buntu: PIN tetap bisa
+        // diverifikasi server langsung lewat pad PIN server.
+        return w.AppLock.tarikConfigCloud({ timeout: 15000 }).then(function (hasil) {
+          if (!hasil || !hasil.ok) return padPinServer(status.pinLength);
           sembunyikanOverlay();
           return w.AppLock.tungguBuka().then(cobaSesiServer);
         });
@@ -204,11 +295,10 @@
       if (status.belumAktif) {
         // pin-unlock belum diaktifkan: config dibaca jalur transisi,
         // tetap fail-closed bila bacaan itu gagal.
-        return w.AppLock.tarikConfigCloud().then(function (hasil) {
+        return w.AppLock.tarikConfigCloud({ timeout: 15000 }).then(function (hasil) {
           if (!hasil || !hasil.ok) {
             return tampilGagal('Tidak Bisa Memeriksa Kunci',
-              'Konfigurasi kunci di server tidak bisa dibaca (' +
-              ((hasil && hasil.err) || 'jaringan') + ').')
+              pesanGagalPeriksa(hasil && hasil.err))
               .then(periksaOriginBaru);
           }
           if (hasil.perluPin) {
@@ -219,8 +309,7 @@
         });
       }
       return tampilGagal('Tidak Bisa Memeriksa Kunci',
-        'Server tidak bisa dihubungi untuk memeriksa kunci (' +
-        (status.err || 'jaringan') + ').')
+        pesanGagalPeriksa(status.err))
         .then(periksaOriginBaru);
     });
   }
@@ -237,6 +326,36 @@
     return { mode: mode };
   }
 
+  function alurTanpaDiingat() {
+    var kunciLokalAktif = !!(w.AppLock &&
+      typeof w.AppLock.cfgLokalAktif === 'function' && w.AppLock.cfgLokalAktif());
+    if (kunciLokalAktif) {
+      sembunyikanOverlay();
+      return w.AppLock.tungguBuka()
+        .then(cobaSesiServer)
+        .then(periksaKunciCloud);
+    }
+    var cache = (w.Supa && w.Supa.sesiPin &&
+      typeof w.Supa.sesiPin.cacheStatusKunci === 'function')
+      ? w.Supa.sesiPin.cacheStatusKunci() : null;
+    if (cache && !cache.enabled) {
+      /* Kunci nonaktif terverifikasi sebelumnya: buka langsung,
+         verifikasi ulang di latar (mengunci lagi bila ternyata
+         kunci kini aktif). */
+      sembunyikanOverlay();
+      if (w.Supa.sesiPin._setStatus) w.Supa.sesiPin._setStatus('belum-aktif');
+      verifikasiLatar(false);
+      return Promise.resolve(true);
+    }
+    if (cache && cache.enabled &&
+        w.AppLock && typeof w.AppLock.verifyOwnerServer === 'function') {
+      /* Langsung pad PIN, tanpa skeleton memeriksa layar penuh. */
+      return padPinServer(cache.pinLength);
+    }
+    /* Belum pernah terverifikasi sama sekali: fail-closed. */
+    return periksaOriginBaru();
+  }
+
   function jalankan() {
     if (sudahJalan) return janjiSiap;
     sudahJalan = true;
@@ -246,18 +365,27 @@
       return Promise.resolve().then(bukaGerbang).then(function () { return janjiSiap; });
     }
 
-    tampilMemeriksa();
-    var kunciLokalAktif = !!(w.AppLock &&
-      typeof w.AppLock.cfgLokalAktif === 'function' && w.AppLock.cfgLokalAktif());
-    var alur;
-    if (kunciLokalAktif) {
-      sembunyikanOverlay();
-      alur = w.AppLock.tungguBuka()
-        .then(cobaSesiServer)
-        .then(periksaKunciCloud);
-    } else {
-      alur = periksaOriginBaru();
-    }
+    /* Sesi diingat ruang dicek paling dulu (timeout bridge 3 detik,
+       tanpa jaringan di tgcloud/web): remembered -> langsung buka
+       tanpa layar memeriksa konfigurasi dan tanpa PIN, sync jalan
+       berlabel memuat, config diverifikasi di latar. */
+    var cekDiingat = (w.Supa && w.Supa.sesiPin &&
+      typeof w.Supa.sesiPin.statusDiingat === 'function')
+      ? w.Supa.sesiPin.statusDiingat()
+      : Promise.resolve({ remembered: false });
+    var alur = Promise.resolve(cekDiingat).then(function (diingat) {
+      if (diingat && diingat.remembered) {
+        if (w.AppLock && typeof w.AppLock.bukaDariSesiDiingat === 'function') {
+          w.AppLock.bukaDariSesiDiingat();
+        }
+        sembunyikanOverlay();
+        verifikasiLatar(true);
+        return true;
+      }
+      return alurTanpaDiingat();
+    }).catch(function () {
+      return alurTanpaDiingat();
+    });
     return alur.then(bukaGerbang).then(function () { return janjiSiap; });
   }
 

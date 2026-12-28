@@ -24,7 +24,7 @@
 (function (w) {
   'use strict';
 
-  var VERSI_SINKRON = '20261228e';
+  var VERSI_SINKRON = '20261228f';
   var VAULT_KEY = 'cashflow_data';
   var PUSH_DEBOUNCE_MS = 400;
   var AUTO_PULL_MS = 30000;

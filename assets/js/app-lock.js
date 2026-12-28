@@ -57,7 +57,12 @@
     verifyTitle: '',
     verifySub: '',
     verifyPinSaja: false,
-    verifyTanpaBatal: false
+    verifyTanpaBatal: false,
+    /* Pad PIN server (config lokal tidak ada, mis. origin ruang):
+       PIN diverifikasi pin-unlock server, bukan hash lokal. */
+    verifyServerFn: null,
+    verifyPinLength: 0,
+    verifyBusy: false
   };
 
   var _tickets = Object.create(null);
@@ -133,6 +138,21 @@
 
   function saveCfgLocal() {
     try { w.localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch (e) {}
+    /* Cache status kunci untuk gerbang: masuk berikutnya langsung
+       pad PIN / buka tanpa skeleton memeriksa, verifikasi di latar. */
+    if (w.Supa && w.Supa.sesiPin && typeof w.Supa.sesiPin.simpanCacheStatusKunci === 'function') {
+      w.Supa.sesiPin.simpanCacheStatusKunci({
+        enabled: !!cfg.enabled, pinLength: cfg.pinLength, updatedAt: cfg.updatedAt
+      });
+    } else {
+      try {
+        w.localStorage.setItem('alima_lock_status_cache_v1', JSON.stringify({
+          enabled: !!cfg.enabled,
+          pinLength: Number(cfg.pinLength) === 6 ? 6 : 4,
+          updatedAt: cfg.updatedAt || '', checkedAt: Date.now()
+        }));
+      } catch (e) {}
+    }
   }
 
   function loadBio() {
@@ -176,11 +196,11 @@
      {ok:true, found, perluPin} server menjawab; perluPin=true bila
      config aktif yang berlaku (cloud lebih baru / lokal aktif)
      belum dibuka pada sesi ini. */
-  function pullCfgFromCloud() {
+  function pullCfgFromCloud(opsi) {
     if (!w.Supa || typeof w.Supa.vaultGet !== 'function') {
       return Promise.resolve({ ok: false, found: false, err: 'modul-server-belum-siap' });
     }
-    return w.Supa.vaultGet(VAULT_KEY).then(function (hasil) {
+    return w.Supa.vaultGet(VAULT_KEY, opsi).then(function (hasil) {
       if (!hasil || !hasil.ok) {
         return { ok: false, found: false, err: (hasil && hasil.err) || 'gagal', code: hasil && hasil.code };
       }
@@ -199,6 +219,10 @@
       }
       if (String(remote.updatedAt || '') > String(cfg.updatedAt || '')) {
         var hashBerubah = String(remote.pinHash || '') !== String(cfg.pinHash || '');
+        /* Berubah DARI hash lama yang ada = PIN diganti di tempat
+           lain. Berubah dari kosong = config baru pertama kali
+           terbaca di origin ini (ruang), bukan ganti PIN. */
+        var hashBerubahDariLama = !!cfg.pinHash && hashBerubah;
         cfg = {
           enabled: !!remote.enabled && !!(remote.pinHash && remote.pinSalt),
           pinLength: Number(remote.pinLength) === 6 ? 6 : 4,
@@ -209,8 +233,9 @@
         };
         saveCfgLocal();
         renderSettingsCard();
-        if (cfg.enabled && hashBerubah) state.sessionUnlocked = false;
-        return { ok: true, found: true, perluPin: cfg.enabled && !state.sessionUnlocked && !state.bypassed };
+        if (cfg.enabled && hashBerubahDariLama) state.sessionUnlocked = false;
+        return { ok: true, found: true, hashBerubahDariLama: hashBerubahDariLama,
+          perluPin: cfg.enabled && !state.sessionUnlocked && !state.bypassed };
       }
       if (String(cfg.updatedAt || '') > String(remote.updatedAt || '')) {
         pushCfgToCloud();
@@ -344,7 +369,7 @@
           state.bioSupport = {
             kind: avail ? 'telegram' : 'none',
             available: avail,
-            label: avail ? 'Biometrik Telegram siap' : 'Biometrik tidak tersedia di perangkat ini'
+            label: avail ? 'Biometrik Telegram siap' : 'Sidik jari tidak tersedia di tampilan ini'
           };
           renderSettingsCard();
           updateFingerButtonUI();
@@ -363,20 +388,20 @@
         state.bioSupport = {
           kind: ok ? 'webauthn' : 'none',
           available: !!ok,
-          label: ok ? 'Sidik jari / biometrik browser siap' : 'Perangkat tidak mendukung biometrik browser'
+          label: ok ? 'Sidik jari / biometrik browser siap' : 'Sidik jari tidak tersedia di tampilan ini'
         };
         renderSettingsCard();
         updateFingerButtonUI();
         return state.bioSupport;
       }).catch(function () {
-        state.bioSupport = { kind: 'none', available: false, label: 'Biometrik tidak tersedia' };
+        state.bioSupport = { kind: 'none', available: false, label: 'Sidik jari tidak tersedia di tampilan ini' };
         renderSettingsCard();
         updateFingerButtonUI();
         return state.bioSupport;
       });
     }
 
-    state.bioSupport = { kind: 'none', available: false, label: 'Browser ini belum mendukung biometrik' };
+    state.bioSupport = { kind: 'none', available: false, label: 'Sidik jari tidak tersedia di tampilan ini' };
     renderSettingsCard();
     updateFingerButtonUI();
     return Promise.resolve(state.bioSupport);
@@ -391,7 +416,7 @@
   function enrollBiometric() {
     return detectBiometrics().then(function (sup) {
       if (!sup.available) {
-        toast('Perangkat ini belum mendukung biometrik. Gunakan PIN 4/6 digit.');
+        toast('Sidik jari tidak tersedia di tampilan ini. Gunakan PIN.');
         return false;
       }
 
@@ -498,11 +523,10 @@
 
   function authenticateBiometric() {
     if (state.bioBusy) return Promise.resolve({ ok: false, busy: true });
-    if (!state.bioSupport.available) {
-      return Promise.resolve({ ok: false, msg: 'Perangkat tidak mendukung biometrik · gunakan PIN' });
-    }
-    if (!isBioEnrolledHere()) {
-      return Promise.resolve({ ok: false, msg: 'Sidik jari belum aktif · gunakan PIN atau atur di Lainnya' });
+    if (!state.bioSupport.available || !isBioEnrolledHere()) {
+      /* Bukan kesalahan pemilik: pesan netral, tidak ditampilkan
+         merah di pad PIN (tombolnya pun disembunyikan). */
+      return Promise.resolve({ ok: false, tidakTersedia: true, msg: 'Masukkan PIN untuk membuka aplikasi' });
     }
 
     state.bioBusy = true;
@@ -738,6 +762,9 @@
           } else {
             w.setTimeout(unlockSuccess, 360);
           }
+        } else if (res.tidakTersedia) {
+          setFingerVisual('idle');
+          setStatus('Masukkan PIN untuk membuka aplikasi', '');
         } else {
           setFingerVisual('error');
           haptic('error');
@@ -770,7 +797,11 @@
   /* ---------------- UI Helpers ---------------- */
   function targetLen() {
     if (state.overlayMode === 'setup-new' || state.overlayMode === 'setup-confirm') return state.pendingLen;
+    if (state.verifyServerFn && state.verifyPinLength) return state.verifyPinLength === 6 ? 6 : 4;
     return cfg.pinLength === 6 ? 6 : 4;
+  }
+  function bioSiapDipakai() {
+    return !!(state.bioSupport.available && isBioEnrolledHere());
   }
 
   function renderDots(err) {
@@ -804,18 +835,24 @@
 
   function updateFingerButtonUI() {
     if (!dom.fingerBtn) return;
-    var showFinger = (state.overlayMode === 'unlock' ||
+    /* Tombol sidik jari hanya tampil bila biometrik tersedia DAN
+       terdaftar di origin ini. Bila tidak (mis. webview ruang tanpa
+       WebAuthn), slotnya disembunyikan (visibility, layout pad
+       tetap rapi) dan tidak ada pesan merah soal biometrik. */
+    var modeBoleh = (state.overlayMode === 'unlock' ||
       (state.overlayMode === 'verify-action' && !state.verifyPinSaja));
+    var showFinger = modeBoleh && bioSiapDipakai();
     dom.fingerBtn.classList.toggle('is-slot-hidden', !showFinger);
     dom.fingerBtn.classList.remove('hidden');
-    if (!showFinger) return;
-    var ready = state.bioSupport.available && isBioEnrolledHere();
-    dom.fingerBtn.classList.toggle('is-ready', ready);
-    dom.fingerBtn.classList.toggle('is-dim', !ready);
-    dom.fingerBtn.setAttribute('aria-label', ready ? 'Buka dengan sidik jari' : 'Sidik jari belum aktif');
-    dom.fingerBtn.setAttribute('title', ready ? 'Sentuh sidik jari' : 'Atur sidik jari di menu Lainnya');
-    if (dom.fingerLbl) {
-      dom.fingerLbl.textContent = ready ? 'Sidik jari' : 'Atur bio';
+    dom.fingerBtn.classList.toggle('is-ready', showFinger);
+    dom.fingerBtn.classList.toggle('is-dim', !showFinger);
+    dom.fingerBtn.setAttribute('aria-label', 'Buka dengan sidik jari');
+    dom.fingerBtn.setAttribute('title', 'Sentuh sidik jari');
+    if (dom.fingerLbl) dom.fingerLbl.textContent = 'Sidik jari';
+    if (dom.sub && state.overlayMode === 'unlock') {
+      dom.sub.textContent = showFinger
+        ? 'Masukkan PIN atau sentuh sidik jari'
+        : 'Masukkan PIN untuk membuka aplikasi';
     }
   }
 
@@ -830,7 +867,7 @@
 
     if (m === 'unlock') {
       dom.title.textContent = 'Cashflow Alima';
-      dom.sub.textContent = isBioEnrolledHere()
+      dom.sub.textContent = bioSiapDipakai()
         ? 'Masukkan PIN atau sentuh sidik jari'
         : 'Masukkan PIN untuk membuka aplikasi';
       setStatus(isInCooldown() ? cooldownMessage() : ('Sisa ' + state.attemptsLeft + ' percobaan'), isInCooldown() ? 'danger' : '');
@@ -898,6 +935,7 @@
 
   /* ---------------- Input Handlers ---------------- */
   function onDigit(d) {
+    if (state.verifyBusy) return;
     if (isInCooldown() && (state.overlayMode === 'unlock' || state.overlayMode === 'verify-action')) {
       haptic('warning');
       return;
@@ -987,6 +1025,67 @@
       return;
     }
 
+    // Pad PIN server: verifikasi ke pin-unlock, bukan hash lokal.
+    if (m === 'verify-action' && state.verifyServerFn) {
+      var fnServer = state.verifyServerFn;
+      state.verifyBusy = true;
+      setStatus('Memeriksa PIN…', 'emerald');
+      Promise.resolve().then(function () { return fnServer(pin); }).then(function (hasil) {
+        state.verifyBusy = false;
+        if (hasil && hasil.ok) {
+          _pinMemori = pin;
+          state.attemptsLeft = MAX_ATTEMPTS;
+          state.cooldownRound = 0;
+          state.cooldownUntil = 0;
+          state.sessionUnlocked = true;
+          haptic('success');
+          setStatus('Akses dibuka', 'emerald');
+          var fnOk = state.pendingAction;
+          var tkServer = issueOwnerTicket();
+          state.pendingAction = null;
+          state.verifyServerFn = null;
+          state.verifyPinLength = 0;
+          w.setTimeout(function () {
+            closeModalFlow(true);
+            if (typeof fnOk === 'function') fnOk({ ok: true, method: 'pin-server', ticket: tkServer });
+          }, 260);
+          return;
+        }
+        if (hasil && hasil.tetapDiPad) {
+          haptic('error');
+          state.entered = '';
+          state.attemptsLeft = Math.max(0, state.attemptsLeft - 1);
+          renderDots(true);
+          if (state.attemptsLeft <= 0) startCooldown();
+          else setStatus((hasil.err || 'PIN salah') + ' · sisa ' + state.attemptsLeft + ' percobaan', 'danger');
+          return;
+        }
+        /* Jaringan/belum-aktif: keluar pad, gerbang menampilkan
+           layar gagal fail-closed dengan Coba Lagi. */
+        var fnGagal = state.pendingAction;
+        state.pendingAction = null;
+        state.verifyServerFn = null;
+        state.verifyPinLength = 0;
+        state.entered = '';
+        if (overlayEl) overlayEl.classList.add('hidden');
+        if (typeof fnGagal === 'function') {
+          fnGagal(Object.assign({ ok: false, method: 'pin-server' }, hasil || {}));
+        }
+      }).catch(function (e) {
+        state.verifyBusy = false;
+        var fnErr = state.pendingAction;
+        state.pendingAction = null;
+        state.verifyServerFn = null;
+        state.verifyPinLength = 0;
+        state.entered = '';
+        if (overlayEl) overlayEl.classList.add('hidden');
+        if (typeof fnErr === 'function') {
+          fnErr({ ok: false, method: 'pin-server', jaringan: true, err: (e && e.message) || 'jaringan' });
+        }
+      });
+      return;
+    }
+
     // unlock or verify-action
     verifyPin(pin).then(function (ok) {
       if (ok) {
@@ -1033,6 +1132,7 @@
     state.entered = '';
     if (state.overlayMode === 'unlock') {
       _pinMemori = '';
+      state.dibukaDariDiingat = false;
       state.isLocked = true;
       /* Auto-lock menimpa prompt verify-action (mis. PIN sinkronisasi):
          pendingAction WAJIB dibatalkan, kalau tidak promise
@@ -1045,6 +1145,9 @@
         state.verifySub = '';
         state.verifyPinSaja = false;
         state.verifyTanpaBatal = false;
+        state.verifyServerFn = null;
+        state.verifyPinLength = 0;
+        state.verifyBusy = false;
         batalFn({ ok: false, method: 'cancel' });
       }
       w.document.body.classList.add('app-locked');
@@ -1082,6 +1185,9 @@
     state.pendingAction = null;
     state.verifyTitle = '';
     state.verifySub = '';
+    state.verifyServerFn = null;
+    state.verifyPinLength = 0;
+    state.verifyBusy = false;
     if (state.isLocked) {
       state.overlayMode = 'unlock';
       renderOverlay();
@@ -1117,6 +1223,9 @@
     state.verifySub = opts.subtitle ? String(opts.subtitle) : '';
     state.verifyPinSaja = !!opts.pinSaja;
     state.verifyTanpaBatal = !!opts.tanpaBatal;
+    state.verifyServerFn = null;
+    state.verifyPinLength = 0;
+    state.verifyBusy = false;
     state.entered = '';
     lockNow('verify-action');
   }
@@ -1135,6 +1244,66 @@
         resolve(res && res.ok ? res : { ok: false, method: 'cancel' });
       }, opts);
     });
+  }
+
+  /* Pad PIN yang diverifikasi server (pin-unlock), untuk origin
+     tanpa config kunci lokal (ruang: localStorage tidak persisten).
+     verifikasi(pin) -> Promise<{ok} | {ok:false,tetapDiPad,err} |
+     {ok:false, jaringan|belumAktif, err, code}>. PIN benar mengisi
+     PIN memori sama seperti pad lokal. */
+  function verifyOwnerServer(verifikasi, opts) {
+    opts = opts || {};
+    return new Promise(function (resolve) {
+      if (state.bypassed || typeof verifikasi !== 'function') {
+        resolve({ ok: false, method: 'bypass' });
+        return;
+      }
+      if (typeof state.pendingAction === 'function') {
+        var prev = state.pendingAction;
+        state.pendingAction = null;
+        prev({ ok: false, method: 'cancel' });
+      }
+      state.pendingAction = resolve;
+      state.verifyTitle = opts.title ? String(opts.title) : 'Cashflow Alima';
+      state.verifySub = opts.subtitle ? String(opts.subtitle) : 'Masukkan PIN untuk membuka aplikasi';
+      state.verifyPinSaja = true;
+      state.verifyTanpaBatal = !!opts.tanpaBatal;
+      state.verifyServerFn = verifikasi;
+      state.verifyPinLength = Number(opts.pinLength) === 6 ? 6 : 4;
+      state.verifyBusy = false;
+      state.entered = '';
+      lockNow('verify-action');
+    });
+  }
+
+  /* Sesi diingat ruang terverifikasi bridge: aplikasi dibuka tanpa
+     PIN (proxy menyuntikkan Authorization). Idle auto-lock tetap
+     berlaku sesudah config terbaca di latar. Tidak mengisi PIN
+     memori dan tidak memancarkan alima:pin-unlocked (gerbang yang
+     mengatur urutan buka + sync). */
+  function bukaDariSesiDiingat() {
+    if (state.bypassed) return false;
+    if (typeof state.pendingAction === 'function') {
+      var batal = state.pendingAction;
+      state.pendingAction = null;
+      batal({ ok: false, method: 'cancel' });
+    }
+    state.verifyServerFn = null;
+    state.verifyPinLength = 0;
+    state.verifyBusy = false;
+    state.entered = '';
+    state.isLocked = false;
+    state.sessionUnlocked = true;
+    state.dibukaDariDiingat = true;
+    state.lastActiveAt = Date.now();
+    selesaikanPenungguBuka();
+    if (w.Gate && w.Gate.setLocked) w.Gate.setLocked(false);
+    w.document.body.classList.remove('app-locked');
+    if (overlayEl) {
+      overlayEl.classList.add('hidden');
+      overlayEl.classList.remove('alock-closing');
+    }
+    return true;
   }
 
   /* ---------------- Idle & Background Auto-Lock ---------------- */
@@ -1201,7 +1370,8 @@
     var statusParts = [cfg.enabled ? 'Aktif' : 'Nonaktif'];
     if (cfg.enabled) {
       statusParts.push('PIN ' + cfg.pinLength + ' digit');
-      statusParts.push(bioOn ? 'Sidik jari aktif' : 'Sidik jari mati');
+      statusParts.push(bioOn ? 'Sidik jari aktif'
+        : (bioReady ? 'Sidik jari mati' : 'PIN saja'));
     } else {
       statusParts.push('Belum diatur');
     }
@@ -1239,15 +1409,16 @@
           '<div class="alock-set-grid">' +
             '<button type="button" class="btn alock-btn-emerald" id="alockBtnLockNow">Kunci Sekarang</button>' +
             '<button type="button" class="btn" id="alockBtnChangePin">Ubah PIN</button>' +
-            '<button type="button" class="btn" id="alockBtnToggleBio"' + (bioReady ? '' : ' disabled') + '>' +
-              (bioOn ? 'Matikan Sidik Jari' : 'Aktifkan Sidik Jari') +
-            '</button>' +
+            (bioReady
+              ? '<button type="button" class="btn" id="alockBtnToggleBio">' +
+                (bioOn ? 'Matikan Sidik Jari' : 'Aktifkan Sidik Jari') + '</button>'
+              : '') +
             '<button type="button" class="btn danger ghost" id="alockBtnDisable">Matikan Kunci</button>' +
           '</div>' +
           '<p class="hint alock-set-hint">' +
             (bioReady
               ? (bioOn ? 'Finger on Display aktif di pojok kanan bawah layar kunci.' : 'Ketuk Aktifkan Sidik Jari agar bisa membuka dengan sensor HP ini.')
-              : state.bioSupport.label + ' — gunakan PIN 4/6 digit.') +
+              : 'Sidik jari tidak tersedia di tampilan ini — gunakan PIN.') +
           '</p>'
         : '<div class="alock-set-grid single">' +
             '<button type="button" class="btn alock-btn-emerald" id="alockBtnSetup">Aktifkan Kunci PIN &amp; Sidik Jari</button>' +
@@ -1315,6 +1486,7 @@
     if (_inited) return;
     _inited = true;
     ensureOverlay();
+    if (cfg.updatedAt) saveCfgLocal();
     renderSettingsCard();
     detectBiometrics();
     bindIdleWatchers();
@@ -1324,10 +1496,10 @@
       // pemilik / fetch config cloud fail-closed, sebelum render.
       // Di sini cukup kunci sinkron bila config lokal aktif supaya
       // tidak ada celah tampil sebelum gerbang berjalan.
-      if (!state.bypassed && cfg.enabled && cfg.pinHash && cfg.pinSalt) {
+      if (!state.bypassed && !state.dibukaDariDiingat && cfg.enabled && cfg.pinHash && cfg.pinSalt) {
         lockNow('unlock');
       }
-    } else if (!state.bypassed && cfg.enabled && cfg.pinHash && cfg.pinSalt) {
+    } else if (!state.bypassed && !state.dibukaDariDiingat && cfg.enabled && cfg.pinHash && cfg.pinSalt) {
       lockNow('unlock');
       w.setTimeout(pullCfgFromCloud, 600);
     }
@@ -1352,6 +1524,9 @@
     hapusPinMemori: function () { _pinMemori = ''; },
     _checkBypass: checkBypass,
     verifyOwner: verifyOwner,
+    verifyOwnerServer: verifyOwnerServer,
+    bukaDariSesiDiingat: bukaDariSesiDiingat,
+    bioSiapDipakai: bioSiapDipakai,
     verifyOwnerTicket: verifyOwnerTicket,
     isEnabled: function () { return !!(cfg.enabled && cfg.pinHash && cfg.pinSalt); },
     isLocked: function () { return !!state.isLocked; },

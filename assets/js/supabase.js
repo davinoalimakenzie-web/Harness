@@ -13,6 +13,15 @@
    (verifikasi hash PIN + rate limit di server), yang menerbitkan
    sesi pemilik untuk vault & tulis nota. Sesi disimpan terenkripsi
    kunci turunan PIN (sesi-pin.js), hanya dibuka sesudah PIN benar.
+   Di Ruang Muse localStorage tidak persisten antar masuk, jadi
+   sesi diingat server-side oleh proxy ruang (bridge
+   /api/alima-session/*, kontrak di docs/catatan-sinkron-ruang-
+   2026-12-27.md): sesudah pin-unlock unlock sukses proxy menyimpan
+   refresh token di DB ruang dan menyuntikkan Authorization untuk
+   permintaan kelas pemilik berikutnya. Klien hanya tahu
+   remembered/tidak; PIN hanya diminta lagi bila sesi diingat
+   habis/dicabut. Di tgcloud/web biasa bridge ini tidak ada dan
+   alur PIN + blob terenkripsi berjalan seperti sebelumnya.
    Pengecualian sempit: baca SATU nota publik via token (pelanggan,
    RPC ambil_nota; GET tabel lama hanya fallback transisi bila RPC
    belum diterapkan/404) dan kunci mitra calc_templates/ronce_data
@@ -125,12 +134,44 @@
      ------------------------------------------------------------------ */
   var sesiMemori = null;
   var statusSesiServer = 'belum-dicoba';
+  /* Sesi diingat proxy ruang: true sesudah statusDiingat() menjawab
+     remembered. Permintaan kelas pemilik boleh jalan tanpa
+     sesiMemori (proxy menyuntikkan Authorization server-side);
+     401 pada percobaan suntikan membersihkan tanda ini dan memicu
+     perlu PIN. Hint localStorage hanya untuk UI awal (overlay
+     netral), bukan bukti autentikasi — gerbang tetap memverifikasi
+     statusDiingat() sebelum membuka aplikasi. */
+  var sesiDiingat = false;
+  var sesiDiingatExpiresAt = null;
+  var cacheStatusDiingat = null;   // {at, hasil} jawaban status terakhir
+  var janjiStatusDiingat = null;
+  var HINT_DIINGAT_KEY = 'alima_sesi_diingat_hint_v1';
+  var CACHE_STATUS_KUNCI_KEY = 'alima_lock_status_cache_v1';
+  function adaProxyRuang() { return typeof w.__ALIMA_PROXY__ === 'function'; }
+  function punyaAksesPemilik() {
+    return !!sesiMemori || sesiDiingat || statusSesiServer === 'belum-aktif';
+  }
+  function tandaiDiingat(remembered, expiresAt) {
+    sesiDiingat = !!remembered;
+    sesiDiingatExpiresAt = remembered ? (expiresAt || null) : null;
+    try {
+      if (remembered) w.localStorage.setItem(HINT_DIINGAT_KEY, '1');
+      else w.localStorage.removeItem(HINT_DIINGAT_KEY);
+    } catch (e) {}
+  }
   function pinMemori() {
     return (w.AppLock && typeof w.AppLock.pinMemori === 'function')
       ? w.AppLock.pinMemori() : '';
   }
   function bacaSesiPemilik() { return sesiMemori; }
   function simpanSesiPemilik(sesi) {
+    if (sesi && adaProxyRuang() && sesi.refresh_token) {
+      /* Di ruang refresh token milik simpanan server-side proxy:
+         klien tidak ikut me-refresh token yang sama (rotasi token
+         akan saling membatalkan). Access token tetap dipakai sampai
+         kedaluwarsa, sesudah itu proxy menyuntikkan yang baru. */
+      sesi = Object.assign({}, sesi, { refresh_token: null });
+    }
     sesiMemori = sesi || null;
     if (!sesi) {
       if (w.SesiPin) w.SesiPin.hapus(OWNER_SESSION_KEY);
@@ -254,6 +295,102 @@
     });
   }
 
+  /* --- Bridge sesi diingat ruang (/api/alima-session/*) ---
+     Hanya hidup bila __ALIMA_PROXY__ ada (Ruang Muse). Di tgcloud/
+     web biasa semua fungsi ini menjawab tidak-diingat tanpa
+     jaringan, alur PIN lama tidak berubah. Timeout pendek 3 detik:
+     gerbang tidak boleh menggantung menunggu bridge. */
+  function fetchBridge(jalur, method, body) {
+    return new Promise(function (res) {
+      var selesai = false;
+      function tutup(hasil) { if (!selesai) { selesai = true; res(hasil); } }
+      var kendali = null;
+      try { kendali = setTimeout(function () { tutup({ ok: false, err: 'timeout' }); }, 3000); }
+      catch (e) {}
+      var opsi = { method: method, headers: { 'Accept': 'application/json' } };
+      if (body !== undefined) {
+        opsi.headers['Content-Type'] = 'application/json';
+        opsi.body = JSON.stringify(body);
+      }
+      if (typeof w.fetch !== 'function') { tutup({ ok: false, err: 'no-fetch' }); return; }
+      w.fetch(jalur, opsi).then(function (r) {
+        return r.text().then(function (t) {
+          if (kendali) { try { clearTimeout(kendali); } catch (e) {} }
+          var data = null;
+          if (t) { try { data = JSON.parse(t); } catch (e) { data = null; } }
+          tutup({ ok: !!r.ok, code: r.status, data: data });
+        });
+      }).catch(function (e) {
+        if (kendali) { try { clearTimeout(kendali); } catch (e2) {} }
+        tutup({ ok: false, err: (e && e.message) || 'jaringan' });
+      });
+    });
+  }
+  /* {remembered, adminRemembered, expires_at, tersedia, err?}
+     adminRemembered: sesi admin Daftar Pantau (proyek produk);
+     server lama yang hanya menjawab remembered dianggap mengingat
+     keduanya. Jawaban di-cache 15 detik supaya pastikanSesiPin()
+     berulang tidak membanjiri bridge; paksa=true melewati cache. */
+  function statusDiingat(paksa) {
+    if (!adaProxyRuang()) {
+      return Promise.resolve({ remembered: false, adminRemembered: false, tersedia: false });
+    }
+    if (janjiStatusDiingat) {
+      /* Paksa (sesudah unlock) tidak boleh menerima jawaban lama
+         dari pemeriksaan yang mulai sebelum unlock: tunggu lalu
+         tanya ulang supaya tanda/hint jujur. */
+      return paksa
+        ? janjiStatusDiingat.then(function () { return statusDiingat(true); })
+        : janjiStatusDiingat;
+    }
+    if (!paksa && cacheStatusDiingat && Date.now() - cacheStatusDiingat.at < 15000) {
+      return Promise.resolve(cacheStatusDiingat.hasil);
+    }
+    janjiStatusDiingat = fetchBridge('/api/alima-session/status', 'GET').then(function (r) {
+      janjiStatusDiingat = null;
+      if (r.ok && r.data && typeof r.data.remembered === 'boolean') {
+        var hasil = {
+          remembered: r.data.remembered,
+          adminRemembered: typeof r.data.admin_remembered === 'boolean'
+            ? r.data.admin_remembered
+            : (typeof r.data.adminRemembered === 'boolean'
+              ? r.data.adminRemembered : r.data.remembered),
+          expires_at: r.data.expires_at || null,
+          tersedia: true
+        };
+        tandaiDiingat(hasil.remembered, hasil.expires_at);
+        if (hasil.remembered) statusSesiServer = 'aktif';
+        cacheStatusDiingat = { at: Date.now(), hasil: hasil };
+        return hasil;
+      }
+      if (r.code === 404 || r.code === 501) {
+        /* Builder ruang belum mengimplementasikan bridge: jangan
+           pura-pura diingat, gerbang jatuh ke alur PIN biasa. */
+        tandaiDiingat(false);
+        var belum = { remembered: false, adminRemembered: false, tersedia: false, code: r.code };
+        cacheStatusDiingat = { at: Date.now(), hasil: belum };
+        return belum;
+      }
+      /* Gangguan sesaat: tanda lama tidak dibuang (suntikan proxy
+         mungkin masih jalan), jawaban tidak di-cache. */
+      return {
+        remembered: sesiDiingat, adminRemembered: sesiDiingat,
+        expires_at: sesiDiingatExpiresAt, tersedia: true,
+        err: r.err || ('HTTP ' + r.code), code: r.code
+      };
+    });
+    return janjiStatusDiingat;
+  }
+  /* Lupakan sesi diingat di server ruang. scope: 'pemilik' |
+     'admin' | 'semua' (bawaan). Best-effort, tidak pernah melempar. */
+  function lupakanDiingat(scope) {
+    tandaiDiingat(false);
+    cacheStatusDiingat = null;
+    if (!adaProxyRuang()) return Promise.resolve(false);
+    return fetchBridge('/api/alima-session/forget', 'POST',
+      { scope: scope || 'semua' }).then(function (r) { return !!r.ok; });
+  }
+
   function kunciVaultDari(method, jalur, body) {
     if (body && body.kunci) return String(body.kunci);
     var m = String(jalur).match(/[?&]kunci=eq\.([^&]+)/);
@@ -289,21 +426,49 @@
   function req(method, jalur, body, kirimBalik, opsiReq) {
     var kelas = klasifikasi(method, jalur, body, opsiReq);
     var sesi = bacaSesiPemilik();
-    if (kelas === 'pemilik' && !sesi && statusSesiServer !== 'belum-aktif') {
-      return Promise.resolve({ ok: false, err: 'sesi-pin-belum-ada', code: 401, needOwner: true });
+    if (kelas === 'pemilik' && !punyaAksesPemilik()) {
+      return Promise.resolve({ ok: false, err: 'sesi-pin-belum-ada', code: 401, needOwner: true, perluPin: true });
     }
     // 'anon' eksplisit (nota publik satu token) selalu apikey saja,
-    // walau sesi pemilik ada. 'mitra' memakai sesi bila ada.
+    // walau sesi pemilik ada. 'mitra' memakai sesi bila ada; proxy
+    // ruang dilarang menyuntikkan sesi pemilik untuk kunci mitra.
+    // Kelas pemilik tanpa sesiMemori tetapi sesiDiingat: bearer
+    // apikey saja, proxy ruang menggantinya dengan Authorization
+    // hasil refresh server-side (kontrak bridge).
     var bearer = ((kelas === 'pemilik' || kelas === 'mitra') && sesi && sesi.access_token)
       ? sesi.access_token : KEY;
+    var suntikan = kelas === 'pemilik' && !sesi && sesiDiingat;
     var timeoutMs = (opsiReq && opsiReq.timeout) ||
       (String(jalur).split('?')[0] === '/rest/v1/vault' ? BAWAAN_VAULT : BAWAAN);
+    function gagalSuntikan(r) {
+      /* 401 pada percobaan suntikan = sesi diingat habis/dicabut:
+         bersihkan tanda dan picu perlu PIN, jangan diam-diam anon. */
+      tandaiDiingat(false);
+      /* Cache negatif singkat: statusDiingat() berikutnya (mis.
+         pastikanSesiPin) tidak langsung percaya remembered lagi
+         dan memicu perlu PIN, bukan berputar di suntikan 401. */
+      cacheStatusDiingat = {
+        at: Date.now(),
+        hasil: { remembered: false, adminRemembered: false, tersedia: true, err: 'sesi-diingat-habis' }
+      };
+      statusSesiServer = 'ditolak';
+      return { ok: false, err: 'sesi-diingat-habis', code: 401, needOwner: true, perluPin: true, mentah: r && r.mentah };
+    }
     return reqMentah(method, jalur, body, kirimBalik, bearer, timeoutMs).then(function (r) {
-      if (r.ok || kelas !== 'pemilik' || !sesi) return r;
+      if (r.ok || kelas !== 'pemilik') return r;
+      if (suntikan) return r.code === 401 ? gagalSuntikan(r) : r;
+      if (!sesi) return r;
       if (r.code !== 401 && r.code !== 403) return r;
+      if (sesiDiingat && r.code === 401) {
+        /* Access token klien basi tetapi sesi diingat masih ada:
+           ulangi sekali lewat suntikan proxy sebelum minta PIN. */
+        return reqMentah(method, jalur, body, kirimBalik, KEY, timeoutMs).then(function (r2) {
+          return (!r2.ok && r2.code === 401) ? gagalSuntikan(r2) : r2;
+        });
+      }
       return segarkanSesiPemilik(true).then(function (hasil) {
         if (!hasil.ok || !hasil.sesi) {
-          return { ok: false, err: hasil.err || 'sesi-pin-habis', code: r.code, needOwner: true };
+          return { ok: false, err: hasil.err || 'sesi-pin-habis', code: r.code, needOwner: true, perluPin: true };
         }
         return reqMentah(method, jalur, body, kirimBalik, hasil.sesi.access_token, timeoutMs);
       });
@@ -311,13 +476,49 @@
   }
 
   /* Panggil Edge Function pin-unlock proyek ini. */
-  function panggilPinUnlock(body, bearer) {
-    return reqMentah('POST', '/functions/v1/pin-unlock', body, false, bearer || KEY);
+  function panggilPinUnlock(body, bearer, timeoutMs) {
+    return reqMentah('POST', '/functions/v1/pin-unlock', body, false, bearer || KEY, timeoutMs);
+  }
+  /* Cache status kunci terakhir terverifikasi (enabled/pinLength/
+     updatedAt). Gerbang memakainya supaya masuk berikutnya tidak
+     menampilkan skeleton "Memeriksa Kunci" layar penuh: langsung
+     pad PIN (atau buka bila nonaktif), verifikasi ulang di latar.
+     Fail-closed penuh hanya bila cache belum pernah ada. */
+  function simpanCacheStatusKunci(status) {
+    try {
+      w.localStorage.setItem(CACHE_STATUS_KUNCI_KEY, JSON.stringify({
+        enabled: !!status.enabled,
+        pinLength: Number(status.pinLength) === 6 ? 6 : 4,
+        updatedAt: status.updatedAt || '',
+        checkedAt: Date.now()
+      }));
+    } catch (e) {}
+  }
+  function cacheStatusKunci() {
+    try {
+      var o = JSON.parse(w.localStorage.getItem(CACHE_STATUS_KUNCI_KEY) || 'null');
+      if (!o || typeof o.enabled !== 'boolean') return null;
+      return {
+        enabled: o.enabled,
+        pinLength: Number(o.pinLength) === 6 ? 6 : 4,
+        updatedAt: typeof o.updatedAt === 'string' ? o.updatedAt : '',
+        checkedAt: typeof o.checkedAt === 'number' ? o.checkedAt : 0
+      };
+    } catch (e) { return null; }
   }
   function statusKunciServer() {
-    return panggilPinUnlock({ action: 'status' }).then(function (r) {
+    /* Timeout 8 detik: gerbang origin baru tidak boleh menggantung
+       20 detik di layar memeriksa; pesan timeout dibuat jelas oleh
+       pemanggil dari err='timeout'. */
+    return panggilPinUnlock({ action: 'status' }, KEY, 8000).then(function (r) {
       if (r.ok && r.data) {
-        return { ok: true, enabled: !!r.data.enabled, pinLength: Number(r.data.pinLength) === 6 ? 6 : 4 };
+        var status = {
+          ok: true, enabled: !!r.data.enabled,
+          pinLength: Number(r.data.pinLength) === 6 ? 6 : 4,
+          updatedAt: r.data.updatedAt || r.data.updated_at || ''
+        };
+        simpanCacheStatusKunci(status);
+        return status;
       }
       if (r.code === 404 || r.code === 501 || r.code === 409) {
         statusSesiServer = 'belum-aktif';
@@ -326,54 +527,75 @@
       return { ok: false, belumAktif: false, err: r.err, code: r.code };
     });
   }
+  /* Terbitkan sesi pemilik dari PIN eksplisit lewat pin-unlock.
+     Dipakai pad PIN server gerbang (config lokal tidak ada di
+     origin ruang) dan pastikanSesiPin(). Di ruang, proxy mengingat
+     sesi ini server-side; statusDiingat paksa di latar supaya
+     tanda/hint klien jujur tanpa menahan pad PIN. */
+  function unlockDenganPin(pin) {
+    if (!pin) return Promise.resolve({ ok: false, status: statusSesiServer, perluPin: true });
+    return panggilPinUnlock({ action: 'unlock', pin: String(pin) }).then(function (r) {
+      if (r.ok && r.data) {
+        var sesi = normalSesiPemilik(r.data.session || r.data);
+        if (sesi) {
+          simpanSesiPemilik(sesi);
+          statusSesiServer = 'aktif';
+          if (adaProxyRuang()) statusDiingat(true).catch(function () {});
+          return { ok: true, status: 'aktif' };
+        }
+        statusSesiServer = 'ditolak';
+        return { ok: false, status: 'ditolak', err: 'Sesi server bukan akun pemilik.' };
+      }
+      if (r.code === 404 || r.code === 501 || r.code === 409) {
+        statusSesiServer = 'belum-aktif';
+        return { ok: false, status: 'belum-aktif', belumAktif: true, err: r.err, code: r.code };
+      }
+      if (r.code === 401 || r.code === 403 || r.code === 429) {
+        statusSesiServer = 'ditolak';
+        return { ok: false, status: 'ditolak', err: r.err, code: r.code };
+      }
+      statusSesiServer = 'jaringan';
+      return { ok: false, status: 'jaringan', err: r.err, code: r.code };
+    });
+  }
   /* Pastikan sesi pemilik ada: blob terenkripsi -> refresh -> PIN
      server. Tidak pernah menampilkan form; hasil {ok,status,...}. */
   function pastikanSesiPin() {
     function dariPin() {
       var pin = pinMemori();
       if (!pin) return Promise.resolve({ ok: false, status: statusSesiServer, perluPin: true });
-      return panggilPinUnlock({ action: 'unlock', pin: pin }).then(function (r) {
-        if (r.ok && r.data) {
-          var sesi = normalSesiPemilik(r.data.session || r.data);
-          if (sesi) {
-            simpanSesiPemilik(sesi);
-            statusSesiServer = 'aktif';
-            return { ok: true, status: 'aktif' };
+      return unlockDenganPin(pin);
+    }
+    function inti() {
+      if (sesiMemori) {
+        return segarkanSesiPemilik(false).then(function (hasil) {
+          if (hasil.ok) { statusSesiServer = 'aktif'; return { ok: true, status: 'aktif' }; }
+          if (hasil.alasan === 'jaringan') {
+            statusSesiServer = 'jaringan';
+            return { ok: false, status: 'jaringan', err: hasil.err };
           }
-          statusSesiServer = 'ditolak';
-          return { ok: false, status: 'ditolak', err: 'Sesi server bukan akun pemilik.' };
-        }
-        if (r.code === 404 || r.code === 501 || r.code === 409) {
-          statusSesiServer = 'belum-aktif';
-          return { ok: false, status: 'belum-aktif', err: r.err };
-        }
-        if (r.code === 401 || r.code === 403 || r.code === 429) {
-          statusSesiServer = 'ditolak';
-          return { ok: false, status: 'ditolak', err: r.err, code: r.code };
-        }
-        statusSesiServer = 'jaringan';
-        return { ok: false, status: 'jaringan', err: r.err, code: r.code };
-      });
+          return dariPin();
+        });
+      }
+      var pin = pinMemori();
+      if (pin && w.SesiPin && w.SesiPin.ada(OWNER_SESSION_KEY)) {
+        return w.SesiPin.baca(OWNER_SESSION_KEY, pin).then(function (sesi) {
+          if (!sesi) return dariPin();
+          sesiMemori = sesi;
+          return inti();
+        });
+      }
+      return dariPin();
     }
-    if (sesiMemori) {
-      return segarkanSesiPemilik(false).then(function (hasil) {
-        if (hasil.ok) { statusSesiServer = 'aktif'; return { ok: true, status: 'aktif' }; }
-        if (hasil.alasan === 'jaringan') {
-          statusSesiServer = 'jaringan';
-          return { ok: false, status: 'jaringan', err: hasil.err };
-        }
-        return dariPin();
-      });
-    }
-    var pin = pinMemori();
-    if (pin && w.SesiPin && w.SesiPin.ada(OWNER_SESSION_KEY)) {
-      return w.SesiPin.baca(OWNER_SESSION_KEY, pin).then(function (sesi) {
-        if (!sesi) return dariPin();
-        sesiMemori = sesi;
-        return pastikanSesiPin();
-      });
-    }
-    return dariPin();
+    /* Sesi diingat ruang dicek dulu sebelum minta PIN: remembered
+       berarti proxy menyuntikkan Authorization, tidak ada PIN
+       yang perlu dimasukkan pemilik. */
+    return statusDiingat().then(function (diingat) {
+      if (diingat && diingat.remembered) {
+        return { ok: true, status: 'aktif', diingat: true };
+      }
+      return inti();
+    });
   }
   function gantiPinServer(pinBaru, pinLama) {
     if (!sesiMemori && !pinLama) return Promise.resolve(false);
@@ -381,15 +603,23 @@
       { action: 'ganti-pin', pin: String(pinLama || ''), pinBaru: String(pinBaru || '') },
       sesiMemori ? sesiMemori.access_token : KEY).then(function (r) {
       if (r.ok && sesiMemori && w.SesiPin) w.SesiPin.simpan(OWNER_SESSION_KEY, sesiMemori, String(pinBaru || ''));
+      /* PIN berganti: sesi diingat ruang wajib dilupakan supaya
+         PIN lama tidak membuka ruang lagi (server proxy juga wajib
+         melupakan saat melihat ganti-pin sukses). */
+      if (r.ok) lupakanDiingat('pemilik');
       return !!r.ok;
     }).catch(function () { return false; });
   }
   function cabutSesiPemilik() {
     var janji = sesiMemori
       ? reqMentah('POST', '/auth/v1/logout', {}, false, sesiMemori.access_token)
-      : Promise.resolve(null);
+      : (sesiDiingat
+        ? req('POST', '/auth/v1/logout', {})   // logout lewat suntikan proxy
+        : Promise.resolve(null));
     return Promise.resolve(janji).then(function () {
       simpanSesiPemilik(null);
+      return lupakanDiingat('semua');
+    }).then(function () {
       pullState = {};
       statusSesiServer = 'belum-dicoba';
       return { ok: true };
@@ -695,14 +925,12 @@
         st('nilai', baca().length);
         return hasil;
       }
-      if ((kerja.tipe === 'nota' || kerja.tipe === 'nota-patch') && !bacaSesiPemilik() &&
-          statusSesiServer !== 'belum-aktif') {
+      if ((kerja.tipe === 'nota' || kerja.tipe === 'nota-patch') && !punyaAksesPemilik()) {
         return Promise.resolve(tahan({ ok: false, pending: a2.length, menungguSesiPin: true }));
       }
       if (kerja.tipe === 'vault' && kerja.kunci) {
         var kunciBasis2 = String(kerja.kunci).indexOf('app:') === 0 ? 'cashflow_data' : kerja.kunci;
-        if (!KUNCI_MITRA[kerja.kunci] && !bacaSesiPemilik() &&
-            statusSesiServer !== 'belum-aktif') {
+        if (!KUNCI_MITRA[kerja.kunci] && !punyaAksesPemilik()) {
           return Promise.resolve(tahan({ ok: false, pending: a2.length, menungguSesiPin: true }));
         }
         if (KUNCI_TERJAGA[kunciBasis2]) {
@@ -827,6 +1055,7 @@
     if (k === ANTARE || k === KUNCI_VAULT || k === OWNER_SESSION_KEY) return true;
     if (k === 'daftar-pantau:v1:session') return true;
     if (k === 'alima_lock_config_v1' || k === 'alima_lock_bio_v1') return true;
+    if (k === CACHE_STATUS_KUNCI_KEY || k === HINT_DIINGAT_KEY) return true;
     if (k === 'alima_push_action_token' || k === 'alima_push_device_id') return true;
     if (k === 'nava_ronce_sesi_v3' || k === 'mascim_sb_pos') return true;
     if (k.indexOf('daftar-pantau:') === 0 || k.indexOf('alima-owner:') === 0) return true;
@@ -840,7 +1069,7 @@
       // Snapshot terpusat hanya sesudah sesi pemilik + pull awal
       // cashflow berhasil: origin baru/kosong tidak boleh menimpa
       // snapshot hari ini di server.
-      if (!bacaSesiPemilik() && statusSesiServer !== 'belum-aktif') return null;
+      if (!punyaAksesPemilik()) return null;
       if (!pullOk('cashflow_data')) return null;
       var rawP = w.localStorage.getItem('projectnava.v3');
       if (!rawP || rawP.length < 80) return null; // perlindungan: jangan snapshot jika data lokal belum siap/kosong
@@ -1147,8 +1376,7 @@
     // Kunci pemilik tanpa sesi pemilik: tolak lokal, jangan antre
     // sebagai anon. (Antrean lama yang sudah terlanjur ada ditahan
     // kuras() sampai sesi pemilik masuk.)
-    if (!KUNCI_MITRA[kunci] && !bacaSesiPemilik() &&
-        statusSesiServer !== 'belum-aktif') {
+    if (!KUNCI_MITRA[kunci] && !punyaAksesPemilik()) {
       st('push_ditolak', kunci + ':sesi-pin-belum-ada');
       return false;
     }
@@ -1168,11 +1396,12 @@
      {ok:true,  found:false, isi:null}  server menjawab, baris kosong
      {ok:false, found:false, isi:null, err, code}  gagal (jaringan/
      server/belum masuk pemilik) — JANGAN dianggap kosong. */
-  function vaultGet(kunci) {
+  function vaultGet(kunci, opsi) {
     if (!URL || !KEY) {
       return Promise.resolve({ ok: false, found: false, isi: null, err: 'tidak-terkonfigurasi' });
     }
-    return req('GET', '/rest/v1/vault?kunci=eq.' + encodeURIComponent(kunci) + '&select=isi&limit=1')
+    return req('GET', '/rest/v1/vault?kunci=eq.' + encodeURIComponent(kunci) + '&select=isi&limit=1',
+      undefined, false, opsi && opsi.timeout ? { timeout: opsi.timeout } : undefined)
       .then(function (r) {
         if (!r || !r.ok) {
           return { ok: false, found: false, isi: null, err: (r && r.err) || 'gagal', code: r && r.code, needOwner: !!(r && r.needOwner) };
@@ -1220,6 +1449,12 @@
       sessionKey: OWNER_SESSION_KEY,
       pastikan: pastikanSesiPin,
       statusKunci: statusKunciServer,
+      statusDiingat: statusDiingat,
+      lupakanDiingat: lupakanDiingat,
+      unlockDenganPin: unlockDenganPin,
+      cacheStatusKunci: cacheStatusKunci,
+      simpanCacheStatusKunci: simpanCacheStatusKunci,
+      diingat: function () { return sesiDiingat; },
       gantiPin: gantiPinServer,
       cabut: cabutSesiPemilik,
       status: function () { return statusSesiServer; },
@@ -1244,6 +1479,7 @@
         cadangan: st('cadangan') || null,
         kesalahan: st('kesalahan') || null,
         sesiServer: statusSesiServer,
+        sesiDiingat: sesiDiingat,
         coba_lagi: st('coba_lagi') || 0,
         ada: !!URL
       };
