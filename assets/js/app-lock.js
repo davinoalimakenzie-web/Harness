@@ -56,7 +56,8 @@
     tgBioInited: false,
     verifyTitle: '',
     verifySub: '',
-    verifyPinSaja: false
+    verifyPinSaja: false,
+    verifyTanpaBatal: false
   };
 
   var _tickets = Object.create(null);
@@ -758,7 +759,8 @@
       } else if (e.key === 'Backspace') {
         e.preventDefault();
         onBackspace();
-      } else if (e.key === 'Escape' && state.overlayMode !== 'unlock') {
+      } else if (e.key === 'Escape' && state.overlayMode !== 'unlock' &&
+          !(state.overlayMode === 'verify-action' && state.verifyTanpaBatal)) {
         e.preventDefault();
         closeModalFlow();
       }
@@ -821,7 +823,8 @@
     ensureOverlay();
     var m = state.overlayMode;
     var isUnlock = (m === 'unlock');
-    dom.cancel.classList.toggle('hidden', isUnlock);
+    dom.cancel.classList.toggle('hidden', isUnlock ||
+      (m === 'verify-action' && state.verifyTanpaBatal));
     dom.lenPick.classList.toggle('hidden', m !== 'setup-len');
     dom.pinZone.classList.toggle('hidden', m === 'setup-len');
 
@@ -1083,6 +1086,7 @@
     state.verifyTitle = '';
     state.verifySub = '';
     state.verifyPinSaja = false;
+    state.verifyTanpaBatal = false;
     lockNow('setup-len');
   }
 
@@ -1099,6 +1103,7 @@
     state.verifyTitle = opts.title ? String(opts.title) : '';
     state.verifySub = opts.subtitle ? String(opts.subtitle) : '';
     state.verifyPinSaja = !!opts.pinSaja;
+    state.verifyTanpaBatal = !!opts.tanpaBatal;
     state.entered = '';
     lockNow('verify-action');
   }

@@ -52,6 +52,7 @@
   var lastRemoteCashflow = null; // salinan remote cashflow terakhir (basis union push)
   var retryPullTimer = null;
   var retryPullKe = 0;
+  var sudahMintaPinOtomatis = false;
 
   function emitSyncStatus() {
     try {
@@ -95,12 +96,27 @@
       el.addEventListener('click', function () {
         // Tanpa sesi pemilik (mis. dibuka sidik jari), retry biasa
         // akan gagal sama selamanya: minta PIN sinkronisasi dulu.
+        // Kegagalan sesudah PIN TIDAK ditelan: sebabnya ditulis di
+        // badge supaya terdiagnosis dari screenshot pemilik.
         if (status.perluPin && w.Gate && typeof w.Gate.mintaPinSinkron === 'function') {
+          tampilLabelBasi('Meminta PIN untuk sinkronisasi…');
           w.Gate.mintaPinSinkron().then(function (hasil) {
-            if (hasil && hasil.ok) sync();
+            if (hasil && hasil.ok) {
+              tampilLabelBasi('PIN diterima — menarik data terbaru…');
+              return sync();
+            }
+            var sebab = (hasil && (hasil.err || hasil.status)) || 'sesi belum dibuat';
+            tampilLabelBasi('⚠ Sinkronisasi gagal: ' + sebab +
+              (hasil && hasil.code ? ' (HTTP ' + hasil.code + ')' : '') +
+              '. Ketuk untuk coba lagi');
+            return null;
+          }).catch(function (e) {
+            tampilLabelBasi('⚠ Sinkronisasi gagal: ' +
+              ((e && e.message) || 'tidak dikenal') + '. Ketuk untuk coba lagi');
           });
           return;
         }
+        tampilLabelBasi('Menarik data terbaru…');
         sync();
       });
       w.document.body.appendChild(el);
@@ -1219,8 +1235,25 @@
           status.lastError === 'sesi-pin-habis'));
         tampilLabelBasi(status.perluPin
           ? '⚠ Belum tersinkron — ketuk lalu masukkan PIN agar data terbaru ditarik'
-          : '⚠ Belum tersinkron — data di layar mungkin basi. Ketuk untuk coba lagi');
+          : '⚠ Belum tersinkron (' + status.lastError +
+            ') — data di layar mungkin basi. Ketuk untuk coba lagi');
         emitSyncStatus();
+        /* Jaring pengaman: bila alur gerbang terlewat meminta PIN
+           (mis. sesi habis di tengah jalan), minta sekali otomatis
+           sesudah pull pertama gagal karena perlu PIN. */
+        if (status.perluPin && !sudahMintaPinOtomatis && bolehSync() &&
+            w.Gate && typeof w.Gate.mintaPinSinkron === 'function') {
+          sudahMintaPinOtomatis = true;
+          w.Gate.mintaPinSinkron().then(function (hasil) {
+            if (hasil && hasil.ok) sync();
+            else if (hasil && (hasil.err || hasil.status)) {
+              tampilLabelBasi('⚠ Sinkronisasi gagal: ' +
+                (hasil.err || hasil.status) +
+                (hasil.code ? ' (HTTP ' + hasil.code + ')' : '') +
+                '. Ketuk badge untuk coba lagi');
+            }
+          });
+        }
         jadwalRetryPull();
         try { pullWorkflow(true); } catch (eWfGagal) {}
         return { ok: false, error: status.lastError };
