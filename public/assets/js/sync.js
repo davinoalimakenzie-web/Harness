@@ -24,7 +24,7 @@
 (function (w) {
   'use strict';
 
-  var VERSI_SINKRON = '20261228c';
+  var VERSI_SINKRON = '20261228d';
   var VAULT_KEY = 'cashflow_data';
   var PUSH_DEBOUNCE_MS = 400;
   var AUTO_PULL_MS = 30000;
@@ -127,6 +127,13 @@
   /* Pull gagal dicoba lagi sendiri (5/15/30 detik, lalu berkala 30
      detik yang sudah ada) supaya ruang tidak menetap basi hanya karena
      satu kegagalan proxy/timeout sesudah PIN. */
+  /* Badge push gagal wajib menyebut sebab + HTTP code, bukan generik:
+     pemilik frustrasi karena badge lama tidak memberi petunjuk apa pun. */
+  function tampilLabelPushGagal(sebab, code) {
+    var teks = String(sebab || 'tidak dikenal');
+    tampilLabelBasi('⚠ Belum tersinkron — push gagal: ' + teks +
+      (code ? ' (HTTP ' + code + ')' : '') + '. Ketuk untuk coba lagi');
+  }
   function jadwalRetryPull() {
     if (retryPullTimer || !bolehSync()) return;
     var jeda = [5000, 15000, 30000][Math.min(retryPullKe, 2)];
@@ -850,7 +857,14 @@
         isPullingWf = false;
         wfPullPromise = null;
         if (!hasil || !hasil.ok) {
-          return { ok: false, error: (hasil && hasil.err) || 'gagal' };
+          var sebabWf = (hasil && hasil.err) || 'gagal';
+          status.lastError = 'workflow: ' + sebabWf;
+          if (pullAwalOk) {
+            tampilLabelBasi('⚠ Absensi/workflow belum tersinkron (' + sebabWf +
+              ((hasil && hasil.code) ? ', HTTP ' + hasil.code : '') +
+              '). Ketuk untuk coba lagi');
+          }
+          return { ok: false, error: sebabWf, code: hasil && hasil.code };
         }
         pullWfAwalOk = true;
         var remoteWf = (hasil.found && hasil.isi && typeof hasil.isi === 'object') ? hasil.isi : { months: {}, remindLastAt: null };
@@ -1147,7 +1161,11 @@
             if (JSON.stringify(remote.mascim) !== JSON.stringify(mergedM)) {
               hasRemoteChanges = true;
             }
-          } catch (eM) {}
+          } catch (eM) {
+            status.lastError = 'mascim-gagal-digabung: ' + ((eM && eM.message) || eM);
+            tampilLabelBasi('⚠ Data Mas Cim gagal dimuat dari server (' +
+              status.lastError + '). Ketuk untuk coba lagi');
+          }
         }
 
         // Gabung Dana Bank jika tersedia
@@ -1165,7 +1183,11 @@
             if (JSON.stringify(remote.bank) !== JSON.stringify(w.NavaBank.exportJSON())) {
               hasRemoteChanges = true;
             }
-          } catch (eB) {}
+          } catch (eB) {
+            status.lastError = 'dana-bank-gagal-digabung: ' + ((eB && eB.message) || eB);
+            tampilLabelBasi('⚠ Dana Bank gagal dimuat dari server (' +
+              status.lastError + '). Ketuk untuk coba lagi');
+          }
         }
 
         // Pastikan nota uji coba lama & jejak arus kas/Dana Bank yang mungkin
@@ -1203,6 +1225,17 @@
            lokal sebelum pull. */
         try { if (w.TxUI && typeof w.TxUI.render === 'function') w.TxUI.render(); } catch (eR4) {}
         try { if (w.NotesUI && typeof w.NotesUI.render === 'function') w.NotesUI.render(); } catch (eR5) {}
+        /* Modul Mas Cim yang sedang terbuka wajib dimuat ulang dari
+           cache hasil merge; render() saja menggambar dashboard basi
+           yang tersimpan di state UI. */
+        try {
+          if (w.MascimUI && typeof w.MascimUI.refresh === 'function') w.MascimUI.refresh();
+          else if (w.MascimUI && typeof w.MascimUI.reload === 'function') w.MascimUI.reload();
+        } catch (eR6) {}
+        try {
+          if (w.WorkflowUI && typeof w.WorkflowUI.reloadFromStorage === 'function') w.WorkflowUI.reloadFromStorage();
+          else if (w.WorkflowUI && typeof w.WorkflowUI.render === 'function') w.WorkflowUI.render();
+        } catch (eR7) {}
 
         status.online = true;
         status.perluPin = false;
@@ -1385,8 +1418,10 @@
 
     var queuedOk = w.Supa.vaultPut(VAULT_KEY, payload);
     if (!queuedOk) {
-      status.lastError = 'push-ditolak-anti-timpa';
-      tampilLabelBasi('⚠ Belum tersinkron — perubahan belum sampai server. Ketuk untuk coba lagi');
+      var sebabTolak = (typeof w.Supa.pushDitolak === 'function' && w.Supa.pushDitolak()) ||
+        'push-ditolak-anti-timpa';
+      status.lastError = sebabTolak;
+      tampilLabelPushGagal(sebabTolak, null);
     }
     if (queuedOk) {
       // Payload antrean adalah basis union berikutnya (superset remote).
@@ -1419,7 +1454,7 @@
         }
       } else {
         status.lastError = (kRes && kRes.err) ? kRes.err : 'Menunggu sinkronisasi';
-        tampilLabelBasi('⚠ Belum tersinkron — perubahan belum sampai server. Ketuk untuk coba lagi');
+        tampilLabelPushGagal(status.lastError, kRes && kRes.code);
       }
       emitSyncStatus();
       if (pendingRepush) {
@@ -1432,6 +1467,7 @@
       status.isSyncing = false;
       pushPromise = null;
       status.lastError = (err && err.message) ? err.message : 'jaringan';
+      tampilLabelPushGagal(status.lastError, err && err.code);
       emitSyncStatus();
       if (pendingRepush) {
         pendingRepush = false;

@@ -122,6 +122,10 @@ function buatLingkungan(opsi) {
   };
   w.TxUI = { render() { renderHitung.tx++; } };
   w.NotesUI = { render() { renderHitung.notes++; } };
+  if (opsi.mascimLocal) w.MascimLocal = opsi.mascimLocal;
+  if (opsi.mascimUI) w.MascimUI = opsi.mascimUI;
+  if (opsi.navaBank) w.NavaBank = opsi.navaBank;
+  if (opsi.workflowUI) w.WorkflowUI = opsi.workflowUI;
   if (opsi.proxy) w.__ALIMA_PROXY__ = opsi.proxy;
   if (opsi.gate) w.Gate = opsi.gate;
   vm.createContext(w);
@@ -407,6 +411,89 @@ function buatLingkungan(opsi) {
     assert.ok(/PIN server tidak cocok/.test(env.elemen.get('syncStaleLabel').textContent));
   });
 
+
+  await cek('semua modul: pull mengisi Mas Cim + Dana Bank + workflow, push sampai cloud', async () => {
+    const orders = Array.from({ length: 6 }, (_, i) => ({
+      id: 'ord-' + i, serviceStatus: i ? 'Done Diambil' : 'Done',
+      createdAt: '2026-12-0' + (i + 2) + 'T00:00:00.000Z',
+      receivedAt: '2026-12-0' + (i + 2) + 'T00:00:00.000Z',
+      updatedAt: '2026-12-0' + (i + 2) + 'T00:00:00.000Z', totalCost: 100000
+    }));
+    const mascimCloud = {
+      version: 1, settings: { seeded: true, noteCounter: 8, bankFundInitial: 3000000 },
+      deletedOrderIds: [], deletedPartIds: [], deletedPaymentIds: [],
+      deletedBankIds: [], deletedCashflowIds: [], orders, deletedOrders: [],
+      parts: orders.map((o, i) => ({ id: 'p-' + i, orderId: o.id, createdAt: o.createdAt })),
+      payments: [],
+      cashflow: orders.map((o, i) => ({ id: 'c-' + i, orderId: o.id, moneyIn: 100000, moneyOut: 0, createdAt: o.createdAt })),
+      bank: []
+    };
+    const bankCloud = { initial: 0, deletedIds: [],
+      entries: Array.from({ length: 76 }, (_, i) => ({ id: 'b-' + i, amount: 1000, createdAt: '2026-12-01T00:00:00.000Z' })) };
+    const cloud = payloadCloud(banyakTx(366, 400), { mascim: mascimCloud, bank: bankCloud });
+    let lokalM = { version: 1, settings: { seeded: true }, deletedOrderIds: [],
+      orders: [], deletedOrders: [], parts: [], payments: [], cashflow: [], bank: [] };
+    let bankLokal = { initial: 0, entries: [], deletedIds: [] };
+    let refreshMascim = 0;
+    const env = buatLingkungan({
+      vault: new Map([
+        ['cashflow_data', cloud],
+        ['workflow_data', { months: { '2026-12': { days: { '2026-12-01': { status: 'masuk' } } } }, remindLastAt: null }]
+      ]),
+      state: { txs: [tx('tx-lokal-139', 139000, '2026-12-28T09:00:00.000Z')],
+        notes: [], accounts: [], settings: { categories: [], noteCategories: [], targetFinancial: null } },
+      mascimLocal: {
+        _db: () => lokalM,
+        reloadCache: (d) => { lokalM = d; },
+        purgeLegacyOrders: () => false,
+        reconcileMissingJasaToNava: () => 0
+      },
+      mascimUI: { refresh() { refreshMascim++; } },
+      navaBank: {
+        exportJSON: () => bankLokal,
+        importJSON: (d) => { bankLokal = d; },
+        syncAutoWajib() {}
+      },
+      workflowUI: { exportAll: () => ({ months: {}, remindLastAt: null }), reloadFromStorage() {}, render() {} }
+    });
+    const r = await env.w.Sync.sync();
+    assert.strictEqual(r.ok, true);
+    assert.strictEqual(r.pushed, true, 'push sampai cloud');
+    assert.strictEqual(lokalM.orders.length, 6, 'Mas Cim terisi dari cloud');
+    assert.strictEqual(lokalM.cashflow.length, 6);
+    assert.ok(refreshMascim >= 1, 'modul Mas Cim dimuat ulang sesudah merge');
+    assert.strictEqual(bankLokal.entries.length, 76, 'Dana Bank terisi');
+    assert.strictEqual(env.w.Store.state.txs.length, 367, '366 cloud + 139.000 lokal');
+    const diCloud = env.vault.get('cashflow_data');
+    assert.strictEqual(diCloud.txs.length, 367);
+    assert.strictEqual(diCloud.mascim.orders.length, 6, 'push tidak mengosongkan Mas Cim cloud');
+    await tidur(50);
+    const wf = JSON.parse(env.localStorage.getItem('calm_workflow_payroll_2026-12') || '{}');
+    assert.strictEqual(wf.days['2026-12-01'].status, 'masuk', 'workflow/absensi terisi');
+    assert.strictEqual(env.elemen.get('syncStaleLabel'), undefined, 'badge hilang');
+  });
+
+  await cek('push gagal: badge menyebut sebab + HTTP, bukan generik', async () => {
+    const cloud = payloadCloud(banyakTx(366, 400));
+    const env = buatLingkungan({
+      vault: new Map([['cashflow_data', cloud]]),
+      fetchKhusus(url, o) {
+        if ((o.method || 'GET') === 'POST' && url.includes('/rest/v1/vault')) {
+          return new Response(JSON.stringify({ message: 'payload too large' }), { status: 413 });
+        }
+        return null;
+      }
+    });
+    const r = await env.w.Sync.pull();
+    assert.strictEqual(r.ok, true);
+    const p = await env.w.Sync.push(true);
+    assert.strictEqual(p.pushed, false);
+    const label = env.elemen.get('syncStaleLabel');
+    assert.ok(label && /push gagal/.test(label.textContent),
+      'badge push sebab: ' + (label && label.textContent));
+    assert.ok(/413/.test(label.textContent), 'badge menyebut HTTP 413');
+    assert.strictEqual(env.vault.get('cashflow_data').txs.length, 366, 'cloud utuh');
+  });
 
   console.log('\n' + lulus + ' skenario lulus');
   process.exit(0);
