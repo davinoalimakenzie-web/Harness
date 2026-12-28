@@ -121,14 +121,15 @@
     janjiMintaPin = w.AppLock.verifyOwner({
       title: 'PIN untuk Sinkronisasi',
       subtitle: 'Sidik jari sudah membuka aplikasi. Masukkan PIN sekali agar data terbaru bisa ditarik dari server.',
-      pinSaja: true
+      pinSaja: true,
+      tanpaBatal: true
     }).then(function (hasil) {
       janjiMintaPin = null;
       if (!hasil || !hasil.ok) return { ok: false, perluPin: true, dibatalkan: true };
       return w.Supa.sesiPin.pastikan();
-    }).catch(function () {
+    }).catch(function (e) {
       janjiMintaPin = null;
-      return { ok: false, perluPin: true };
+      return { ok: false, perluPin: true, err: (e && e.message) || 'gagal-minta-pin' };
     });
     return janjiMintaPin;
   }
@@ -145,7 +146,14 @@
           'sinkronisasi vault ditahan sampai Nava menyamakan PIN server.')
           .then(function () { return hasil; });
       }
-      return hasil;   // jaringan: sync berlabel basi, coba lagi otomatis
+      if (hasil.status === 'jaringan') {
+        return tampilPeringatan('Sinkronisasi Gagal Terhubung',
+          'Sesi server tidak bisa dibuat (' + (hasil.err || 'jaringan') +
+          (hasil.code ? ', HTTP ' + hasil.code : '') +
+          '). Data lokal tetap bisa dibuka; ketuk badge kuning untuk coba lagi.')
+          .then(function () { return hasil; });
+      }
+      return hasil;
     });
   }
 

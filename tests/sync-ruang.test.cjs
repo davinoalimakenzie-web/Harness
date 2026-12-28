@@ -70,8 +70,10 @@ function buatLingkungan(opsi) {
     },
     getElementById: (id) => elemen.get(id) || null,
     createElement: () => ({
-      id: '', style: {}, textContent: '',
-      setAttribute() {}, addEventListener() {}, remove() {}
+      id: '', style: {}, textContent: '', _klik: null,
+      setAttribute() {},
+      addEventListener(jenis, fn) { if (jenis === 'click') this._klik = fn; },
+      remove() {}
     }),
     addEventListener() {}
   };
@@ -121,11 +123,12 @@ function buatLingkungan(opsi) {
   w.TxUI = { render() { renderHitung.tx++; } };
   w.NotesUI = { render() { renderHitung.notes++; } };
   if (opsi.proxy) w.__ALIMA_PROXY__ = opsi.proxy;
+  if (opsi.gate) w.Gate = opsi.gate;
   vm.createContext(w);
   if (opsi.proxy) vm.runInContext(bacaJs('ruang-proxy.js'), w);
   vm.runInContext(bacaJs('supabase.js'), w);
   vm.runInContext(bacaJs('sync.js'), w);
-  w.Supa.sesiPin._simpanSesi({
+  if (!opsi.tanpaSesi) w.Supa.sesiPin._simpanSesi({
     access_token: 'token-uji', refresh_token: 'refresh-uji',
     expires_at: Math.floor(Date.now() / 1000) + 3600,
     user: { id: 'u1', email: 'davinoalimakenzie@gmail.com' }
@@ -340,6 +343,70 @@ function buatLingkungan(opsi) {
     hasil = M([], [tx('a', 1), tx('a', 1), tx('b', 1)]).list;
     assert.strictEqual(hasil.length, 2);
   });
+
+  await cek('perlu PIN: prompt otomatis sekali, PIN benar pull 366 utuh, badge hilang', async () => {
+    const cloud = payloadCloud(banyakTx(366, 400)); // ~210KB seperti vault asli
+    let minta = 0;
+    let envRef = null;
+    const gate = {
+      mode: () => 'pemilik',
+      isReady: () => true,
+      whenReady: () => Promise.resolve({ mode: 'pemilik' }),
+      mintaPinSinkron: async () => {
+        minta++;
+        // PIN benar -> sesi pemilik terbit (setara pin-unlock server)
+        envRef.w.Supa.sesiPin._simpanSesi({
+          access_token: 'uji', refresh_token: 'uji',
+          expires_at: Math.floor(Date.now() / 1000) + 3600,
+          user: { id: 'u1', email: 'davinoalimakenzie@gmail.com' }
+        });
+        return { ok: true, status: 'aktif' };
+      }
+    };
+    const env = buatLingkungan({
+      vault: new Map([['cashflow_data', cloud]]), gate, tanpaSesi: true,
+      state: {
+        txs: [tx('tx-lokal-139', 139000, '2026-12-28T09:00:00.000Z')],
+        notes: [], accounts: [],
+        settings: { categories: [], noteCategories: [], targetFinancial: null }
+      }
+    });
+    envRef = env;
+    const r = await env.w.Sync.pull();
+    assert.strictEqual(r.ok, false, 'pull pertama ditolak lokal perlu PIN');
+    assert.strictEqual(env.w.Sync.getStatus().perluPin, true);
+    await tidur(50); // prompt otomatis + sync susulan
+    assert.strictEqual(minta, 1, 'prompt PIN otomatis tepat sekali');
+    assert.strictEqual(env.w.Store.state.txs.length, 367, '366 cloud + input lokal 139.000 union');
+    assert.ok(env.w.Store.state.txs.find((t) => t.id === 'tx-lokal-139'));
+    assert.strictEqual(env.elemen.get('syncStaleLabel'), undefined, 'badge hilang sesudah pull sukses');
+  });
+
+  await cek('perlu PIN gagal: sebab tampil di badge, tidak ditelan', async () => {
+    const gate = {
+      mode: () => 'pemilik',
+      isReady: () => true,
+      whenReady: () => Promise.resolve({ mode: 'pemilik' }),
+      mintaPinSinkron: async () => ({ ok: false, status: 'ditolak', err: 'PIN server tidak cocok', code: 401 })
+    };
+    const env = buatLingkungan({
+      vault: new Map([['cashflow_data', payloadCloud(banyakTx(366))]]),
+      gate, tanpaSesi: true
+    });
+    const r = await env.w.Sync.pull();
+    assert.strictEqual(r.ok, false);
+    await tidur(50);
+    const label = env.elemen.get('syncStaleLabel');
+    assert.ok(label && /PIN server tidak cocok/.test(label.textContent),
+      'badge menyebut sebab: ' + (label && label.textContent));
+    assert.ok(/401/.test(label.textContent));
+    // ketuk badge -> prompt lagi, sebab tetap tampil
+    assert.strictEqual(typeof label._klik, 'function');
+    label._klik();
+    await tidur(50);
+    assert.ok(/PIN server tidak cocok/.test(env.elemen.get('syncStaleLabel').textContent));
+  });
+
 
   console.log('\n' + lulus + ' skenario lulus');
   process.exit(0);
