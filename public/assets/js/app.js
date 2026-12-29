@@ -21,7 +21,7 @@
     ronce:   ['Kalkulator', 'Ronce, Servis HP & Riasan'],
     fbpp:    ['AutoPostFB', 'Jadwal posting grup Facebook'],
     target:  ['Target Financial', 'Sistem Target Tertutup (Closed-Loop)'],
-    pantau:  ['Daftar Pantau', 'Teknisi terdaftar, trial, langganan & pembayaran'],
+    pantau:  ['Daftar Pantau Bayar', 'Omzet sewa, jatuh tempo & chat teknisi'],
     mascim:  ['Mas cim', 'Service HP']
   };
 
@@ -121,6 +121,7 @@
         refreshMore();
         if (App.renderAutoBackup) App.renderAutoBackup();
         if (w.AppLock && typeof w.AppLock.renderSettings === 'function') w.AppLock.renderSettings();
+        if (w.DaftarPantauUI && typeof w.DaftarPantauUI.refreshBadge === 'function') w.DaftarPantauUI.refreshBadge();
       }
       if (v === 'fbpp' && w.FbPosterUI && w.FbPosterUI.onShow) w.FbPosterUI.onShow();
       if (v === 'pantau' && w.DaftarPantauUI && w.DaftarPantauUI.onShow) w.DaftarPantauUI.onShow();

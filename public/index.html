@@ -15,7 +15,7 @@
 <script src="assets/js/base-url.js?v=20261228f"></script>
 <script src="assets/js/ruang-proxy.js?v=20261228f"></script>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<link rel="stylesheet" href="assets/css/style.css?v=20261229a">
+<link rel="stylesheet" href="assets/css/style.css?v=20261229b">
 <style>
 /* Gerbang fail-closed: overlay tampil sinkron sebelum data dirender. */
 body.gate-locked #app { visibility: hidden; }
@@ -375,9 +375,10 @@ body.gate-locked #app { visibility: hidden; }
         <span class="tool-body"><b>AutoPostFB</b><span>Jadwal posting otomatis &amp; aman ke semua grup</span></span>
         <span class="tool-go">›</span>
       </button>
-      <button class="tool" data-goto="pantau">
-        <span class="tool-ico" style="background:linear-gradient(135deg,#b45309,#f59e0b);color:#fff;">👁</span>
-        <span class="tool-body"><b>Daftar Pantau</b><span>Teknisi terdaftar, trial, langganan &amp; pembayaran</span></span>
+      <button class="tool" data-goto="pantau" id="toolPantauBayar">
+        <span class="tool-ico" style="background:linear-gradient(135deg,#0e8f4b,#1fbf6b);color:#04120c;font-weight:800;">Rp</span>
+        <span class="tool-body"><b>Daftar Pantau Bayar</b><span>Omzet sewa, jatuh tempo &amp; chat teknisi</span></span>
+        <span id="dpMenuBadge" class="dp-menu-badge hidden" aria-label="Perlu tindakan">0</span>
         <span class="tool-go">›</span>
       </button>
 
@@ -425,10 +426,10 @@ body.gate-locked #app { visibility: hidden; }
     </div>
   </section>
 
-  <!-- ============ TOOL: DAFTAR PANTAU ADMIN PUSAT (akses dari Lainnya) ============ -->
-  <section id="view-pantau" class="view">
+  <!-- ============ TOOL: DAFTAR PANTAU BAYAR (akses dari Lainnya) ============ -->
+  <section id="view-pantau" class="view dp-theme-mc">
     <div id="daftarPantauPanel">
-      <div class="card">
+      <div class="card dp-card-shell">
         <p class="hint" style="margin-top:0">Memeriksa sesi admin pusat...</p>
       </div>
     </div>
@@ -1542,7 +1543,7 @@ body.gate-locked #app { visibility: hidden; }
 <script src="assets/js/target-financial-engine.js?v=20261221a"></script>
 <script src="assets/js/target-financial.js?v=20261221a"></script>
 <script src="assets/js/app-lock.js?v=20261228f"></script>
-<script src="assets/js/daftar-pantau.js?v=20261228f"></script>
-<script src="assets/js/app.js?v=20261227d"></script>
+<script src="assets/js/daftar-pantau.js?v=20261229b"></script>
+<script src="assets/js/app.js?v=20261229b"></script>
 </body>
 </html>

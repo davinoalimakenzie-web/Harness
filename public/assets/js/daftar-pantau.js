@@ -44,6 +44,16 @@
   var sesiDiingatAdmin = false;
   var APP_PUSAT = 'https://aplikasi-pusat-teknisi.vercel.app';
 
+  var CHAT_BUCKET = 'pantau-chat-attachments';
+  var CHAT_TABLE = 'pantau_chat_messages';
+  var signedUrlCache = {}; // path -> { url, exp }
+  var rtSocket = null;
+  var rtHeartbeat = null;
+  var rtReconnectTimer = null;
+  var rtRetryMs = 2000;
+  var rtRef = 1;
+  var rtToken = '';
+
   var state = {
     siap: false,
     memuat: false,
@@ -52,11 +62,28 @@
     teknisi: [],
     cari: '',
     filter: 'semua',
+    tab: 'ringkasan', // ringkasan | pesan | tempo
     detailId: null,
     aksesId: null,
     dukunganData: null,
     dukunganMemuat: false,
-    dukunganError: ''
+    dukunganError: '',
+    // State Chat Dua Arah
+    chatTersedia: null, // null (belum dicek) | true | false (migrasi SQL belum aktif)
+    chatError: '',
+    chatCari: '',
+    chatShopId: null,
+    chatMessages: [], // semua pesan ringkas terbaru / thread aktif
+    chatByShop: {},   // shopId -> array pesan terurut ascending
+    chatUnread: {},   // shopId -> jumlah pesan teknisi belum dibaca
+    chatLast: {},     // shopId -> pesan terakhir
+    chatMemuat: false,
+    chatMengirim: false,
+    chatDraftText: '',
+    chatDraftCat: 'umum',
+    chatDraftCard: null,
+    chatDraftImg: null, // { blob, dataUrl, name, mime }
+    error: ''
   };
 
   function $(s) { return w.document.querySelector(s); }
@@ -334,7 +361,7 @@
           if (!profil || !profil.is_admin) {
             sesiDiingatAdmin = false;
             statusSesiAdmin = 'ditolak';
-            throw new Error('Sesi server bukan admin pusat. Daftar Pantau khusus admin pusat.');
+            throw new Error('Sesi server bukan admin pusat. Daftar Pantau Bayar khusus admin pusat.');
           }
           state.admin = profil;
           statusSesiAdmin = 'aktif';
@@ -355,7 +382,7 @@
         if (!profil || !profil.is_admin) {
           simpanSesi(null);
           statusSesiAdmin = 'ditolak';
-          throw new Error('Sesi server bukan admin pusat. Daftar Pantau khusus admin pusat.');
+          throw new Error('Sesi server bukan admin pusat. Daftar Pantau Bayar khusus admin pusat.');
         }
         state.admin = profil;
         statusSesiAdmin = 'aktif';
@@ -418,19 +445,457 @@
     if (sisa >= -7) return 'Lewat ' + Math.abs(sisa) + ' hari, masa tenggang';
     return 'Lewat ' + Math.abs(sisa) + ' hari';
   }
+  function isChatMissingError(err) {
+    if (!err) return false;
+    var s = err.status;
+    var m = (String(err.code || '') + ' ' + String(err.mentah || err.message || '')).toLowerCase();
+    return s === 404 || m.indexOf('pgrst205') >= 0 || m.indexOf('does not exist') >= 0 ||
+      m.indexOf('could not find the table') >= 0 || m.indexOf('relation') >= 0;
+  }
+  function buatUuid() {
+    if (w.crypto && typeof w.crypto.randomUUID === 'function') {
+      return w.crypto.randomUUID();
+    }
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
+      var r = Math.random() * 16 | 0;
+      var v = c === 'x' ? r : (r & 0x3 | 0x8);
+      return v.toString(16);
+    });
+  }
+  function totalUnreadChat() {
+    var total = 0;
+    Object.keys(state.chatUnread || {}).forEach(function (k) {
+      total += Number(state.chatUnread[k] || 0);
+    });
+    return total;
+  }
+  function totalPendingKlaim() {
+    var total = 0;
+    (state.teknisi || []).forEach(function (t) {
+      if (t.klaimPending) total += 1;
+    });
+    return total;
+  }
+  function updateMenuBadge() {
+    var el = $('#dpMenuBadge');
+    if (!el) return;
+    var n = totalPendingKlaim() + totalUnreadChat();
+    if (n > 0) {
+      el.textContent = n > 99 ? '99+' : String(n);
+      el.classList.remove('hidden');
+      el.setAttribute('aria-label', n + ' klaim atau pesan belum ditangani');
+    } else {
+      el.textContent = '0';
+      el.classList.add('hidden');
+    }
+  }
+  function prosesRingkasanChat(rows) {
+    var unread = {};
+    var last = {};
+    var byShop = Object.assign({}, state.chatByShop);
+    (rows || []).forEach(function (m) {
+      if (!m || !m.shop_id) return;
+      if (!last[m.shop_id] || String(m.created_at) > String(last[m.shop_id].created_at)) {
+        last[m.shop_id] = m;
+      }
+      if (m.sender_role === 'teknisi' && !m.read_at) {
+        unread[m.shop_id] = (unread[m.shop_id] || 0) + 1;
+      }
+    });
+    state.chatUnread = unread;
+    state.chatLast = last;
+    state.chatByShop = byShop;
+    updateMenuBadge();
+  }
+  function muatRingkasanChat() {
+    if (!state.admin) return Promise.resolve();
+    return request('/rest/v1/' + CHAT_TABLE +
+      '?select=id,shop_id,sender_role,sender_name,category,body,card_payload,attachment_path,created_at,read_at' +
+      '&order=created_at.desc&limit=400')
+      .then(function (rows) {
+        state.chatTersedia = true;
+        state.chatError = '';
+        prosesRingkasanChat(Array.isArray(rows) ? rows : []);
+        sambungRealtimeChat();
+      })
+      .catch(function (err) {
+        if (isChatMissingError(err)) {
+          state.chatTersedia = false;
+          state.chatError = '';
+        } else {
+          state.chatError = (err && err.message) || 'Gagal memuat pesan chat.';
+        }
+      });
+  }
+  function muatThreadChat(shopId) {
+    if (!shopId || !state.admin) return Promise.resolve();
+    state.chatMemuat = true;
+    render();
+    return request('/rest/v1/' + CHAT_TABLE +
+      '?select=id,shop_id,sender_role,sender_name,category,body,card_payload,attachment_path,created_at,read_at' +
+      '&shop_id=eq.' + encodeURIComponent(shopId) + '&order=created_at.asc&limit=250')
+      .then(function (rows) {
+        state.chatTersedia = true;
+        state.chatError = '';
+        var list = Array.isArray(rows) ? rows : [];
+        state.chatByShop[shopId] = list;
+        if (list.length) {
+          state.chatLast[shopId] = list[list.length - 1];
+        }
+        return tandaiChatDibaca(shopId).then(function () {
+          return muatSignedUrlsFor(list);
+        });
+      })
+      .catch(function (err) {
+        if (isChatMissingError(err)) {
+          state.chatTersedia = false;
+        } else {
+          state.chatError = (err && err.message) || 'Gagal membuka percakapan.';
+        }
+      })
+      .then(function () {
+        state.chatMemuat = false;
+        render();
+        gulirChatKeBawah();
+      });
+  }
+  function tandaiChatDibaca(shopId) {
+    if (!shopId || state.chatTersedia === false) return Promise.resolve();
+    var hasUnread = (state.chatUnread[shopId] || 0) > 0 ||
+      (state.chatByShop[shopId] || []).some(function (m) {
+        return m.sender_role === 'teknisi' && !m.read_at;
+      });
+    if (!hasUnread) return Promise.resolve();
+    state.chatUnread[shopId] = 0;
+    updateMenuBadge();
+    var nowIso = new Date().toISOString();
+    (state.chatByShop[shopId] || []).forEach(function (m) {
+      if (m.sender_role === 'teknisi' && !m.read_at) m.read_at = nowIso;
+    });
+    return rpc('pantau_mark_chat_read', { p_shop: shopId }).catch(function () {});
+  }
+  function muatSignedUrlsFor(messages) {
+    var sesi = bacaSesi();
+    var needed = [];
+    var nowSec = Math.floor(Date.now() / 1000);
+    (messages || []).forEach(function (m) {
+      if (!m || !m.attachment_path) return;
+      var cached = signedUrlCache[m.attachment_path];
+      if (!cached || cached.exp <= nowSec + 60) {
+        if (needed.indexOf(m.attachment_path) < 0) needed.push(m.attachment_path);
+      }
+    });
+    if (!needed.length) return Promise.resolve();
+    var tasks = needed.map(function (objPath) {
+      var encoded = objPath.split('/').map(encodeURIComponent).join('/');
+      var headers = { apikey: PUBLISHABLE_KEY, 'Content-Type': 'application/json' };
+      if (sesi && sesi.access_token) headers.Authorization = 'Bearer ' + sesi.access_token;
+      return w.fetch(URL_PUSAT + '/storage/v1/object/sign/' + CHAT_BUCKET + '/' + encoded, {
+        method: 'POST',
+        headers: headers,
+        body: JSON.stringify({ expiresIn: 3600 })
+      }).then(function (res) {
+        if (!res.ok) return null;
+        return res.json();
+      }).then(function (d) {
+        if (d && d.signedURL) {
+          var full = d.signedURL.indexOf('http') === 0
+            ? d.signedURL
+            : (URL_PUSAT + '/storage/v1' + (d.signedURL.indexOf('/') === 0 ? '' : '/') + d.signedURL);
+          signedUrlCache[objPath] = { url: full, exp: Math.floor(Date.now() / 1000) + 3500 };
+        }
+      }).catch(function () {});
+    });
+    return Promise.all(tasks);
+  }
+  function kompresGambar(file) {
+    var allowed = ['image/jpeg', 'image/png', 'image/webp'];
+    if (!file || allowed.indexOf(file.type) < 0) {
+      return Promise.reject(new Error('Format gambar harus JPG, PNG, atau WEBP.'));
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      return Promise.reject(new Error('Ukuran gambar terlalu besar (maks 10 MB sebelum kompresi).'));
+    }
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onerror = function () { reject(new Error('Gagal membaca file gambar.')); };
+      reader.onload = function () {
+        var img = new Image();
+        img.onerror = function () { reject(new Error('File bukan gambar valid.')); };
+        img.onload = function () {
+          var maxDim = 1280;
+          var tw = img.width || 800;
+          var th = img.height || 800;
+          if (tw > maxDim || th > maxDim) {
+            if (tw >= th) { th = Math.round(th * (maxDim / tw)); tw = maxDim; }
+            else { tw = Math.round(tw * (maxDim / th)); th = maxDim; }
+          }
+          var canvas = w.document.createElement('canvas');
+          canvas.width = tw;
+          canvas.height = th;
+          var ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, tw, th);
+          var outMime = 'image/jpeg';
+          canvas.toBlob(function (blob) {
+            if (!blob) { reject(new Error('Gagal mengompres gambar.')); return; }
+            var dataUrl = canvas.toDataURL(outMime, 0.82);
+            resolve({
+              blob: blob,
+              dataUrl: dataUrl,
+              mime: outMime,
+              name: (file.name || 'bukti.jpg').replace(/\.[^.]+$/, '') + '.jpg'
+            });
+          }, outMime, 0.82);
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+  function unggahGambarChat(shopId, imgInfo) {
+    var sesi = bacaSesi();
+    var path = shopId + '/' + Date.now() + '-' + buatUuid().slice(0, 8) + '.jpg';
+    var headers = {
+      apikey: PUBLISHABLE_KEY,
+      'Content-Type': imgInfo.mime || 'image/jpeg',
+      'x-upsert': 'false'
+    };
+    if (sesi && sesi.access_token) headers.Authorization = 'Bearer ' + sesi.access_token;
+    var encoded = path.split('/').map(encodeURIComponent).join('/');
+    return w.fetch(URL_PUSAT + '/storage/v1/object/' + CHAT_BUCKET + '/' + encoded, {
+      method: 'POST',
+      headers: headers,
+      body: imgInfo.blob
+    }).then(function (res) {
+      if (!res.ok) {
+        return res.text().then(function (tx) {
+          throw new Error('Upload gambar gagal (HTTP ' + res.status + '). ' + (tx ? tx.slice(0, 80) : ''));
+        });
+      }
+      signedUrlCache[path] = {
+        url: imgInfo.dataUrl,
+        exp: Math.floor(Date.now() / 1000) + 1800
+      };
+      return path;
+    });
+  }
+  function upsertsPesanLokal(msg) {
+    if (!msg || !msg.shop_id) return;
+    if (!state.chatByShop[msg.shop_id]) state.chatByShop[msg.shop_id] = [];
+    var arr = state.chatByShop[msg.shop_id];
+    var idx = -1;
+    for (var i = 0; i < arr.length; i++) {
+      if (arr[i].id === msg.id) { idx = i; break; }
+    }
+    if (idx >= 0) {
+      arr[idx] = Object.assign({}, arr[idx], msg);
+    } else {
+      arr.push(msg);
+      arr.sort(function (a, b) {
+        return String(a.created_at || '').localeCompare(String(b.created_at || ''));
+      });
+    }
+    if (!state.chatLast[msg.shop_id] || String(msg.created_at) >= String(state.chatLast[msg.shop_id].created_at)) {
+      state.chatLast[msg.shop_id] = arr[arr.length - 1];
+    }
+  }
+  function putusRealtimeChat() {
+    if (rtReconnectTimer) { clearTimeout(rtReconnectTimer); rtReconnectTimer = null; }
+    if (rtHeartbeat) { clearInterval(rtHeartbeat); rtHeartbeat = null; }
+    if (rtSocket) {
+      try { rtSocket.onclose = null; rtSocket.close(); } catch (e) {}
+      rtSocket = null;
+    }
+    rtToken = '';
+  }
+  function sambungRealtimeChat() {
+    if (typeof w.WebSocket !== 'function' || state.chatTersedia !== true) return;
+    var sesi = bacaSesi();
+    var token = sesi && sesi.access_token;
+    if (!token) return;
+    if (rtSocket && (rtSocket.readyState === 0 || rtSocket.readyState === 1) && rtToken === token) return;
+    putusRealtimeChat();
+    rtToken = token;
+    var wsUrl = URL_PUSAT.replace(/^http/, 'ws') +
+      '/realtime/v1/websocket?apikey=' + encodeURIComponent(PUBLISHABLE_KEY) + '&vsn=1.0.0';
+    var topic = 'realtime:public:' + CHAT_TABLE;
+    try {
+      var ws = new w.WebSocket(wsUrl);
+      rtSocket = ws;
+      ws.onopen = function () {
+        rtRetryMs = 2000;
+        var joinRef = String(rtRef++);
+        ws.send(JSON.stringify({
+          topic: topic,
+          event: 'phx_join',
+          payload: {
+            config: {
+              broadcast: { ack: false, self: false },
+              presence: { key: '' },
+              postgres_changes: [
+                { event: 'INSERT', schema: 'public', table: CHAT_TABLE },
+                { event: 'UPDATE', schema: 'public', table: CHAT_TABLE }
+              ]
+            },
+            access_token: token
+          },
+          ref: joinRef
+        }));
+        rtHeartbeat = setInterval(function () {
+          if (ws.readyState === 1) {
+            ws.send(JSON.stringify({
+              topic: 'phoenix',
+              event: 'heartbeat',
+              payload: {},
+              ref: String(rtRef++)
+            }));
+          }
+        }, 25000);
+      };
+      ws.onmessage = function (ev) {
+        var msg;
+        try { msg = JSON.parse(ev.data); } catch (e) { return; }
+        if (!msg || msg.event !== 'postgres_changes' || !msg.payload) return;
+        var data = msg.payload.data;
+        if (!data || !data.record) return;
+        var rec = data.record;
+        var isNew = data.type === 'INSERT';
+        upsertsPesanLokal(rec);
+        if (rec.attachment_path) {
+          muatSignedUrlsFor([rec]).then(function () {
+            if (state.tab === 'pesan' && state.chatShopId === rec.shop_id) render();
+          });
+        }
+        if (isNew && rec.sender_role === 'teknisi' && !rec.read_at) {
+          if (state.tab === 'pesan' && state.chatShopId === rec.shop_id && w.document.visibilityState === 'visible') {
+            tandaiChatDibaca(rec.shop_id);
+          } else {
+            state.chatUnread[rec.shop_id] = (state.chatUnread[rec.shop_id] || 0) + 1;
+          }
+        }
+        updateMenuBadge();
+        if (state.admin && (state.tab === 'pesan' || state.tab === 'ringkasan')) {
+          render();
+          if (state.tab === 'pesan' && state.chatShopId === rec.shop_id) gulirChatKeBawah();
+        }
+      };
+      ws.onclose = function () {
+        if (rtHeartbeat) { clearInterval(rtHeartbeat); rtHeartbeat = null; }
+        rtSocket = null;
+        if (state.admin && state.chatTersedia === true) {
+          rtReconnectTimer = setTimeout(function () {
+            rtRetryMs = Math.min(rtRetryMs * 1.6, 30000);
+            sambungRealtimeChat();
+          }, rtRetryMs);
+        }
+      };
+      ws.onerror = function () {};
+    } catch (e) {}
+  }
+  function kirimPesanChat(retryMsg) {
+    var shopId = state.chatShopId;
+    if (!shopId || !state.admin) return;
+    if (state.chatTersedia === false) {
+      toast('Tabel chat belum diaktifkan di Supabase pusat. Jalankan docs/daftar-pantau-chat.sql dulu.');
+      return;
+    }
+    var body = retryMsg ? String(retryMsg.body || '') : String(state.chatDraftText || '').trim();
+    var cat = retryMsg ? (retryMsg.category || 'umum') : (state.chatDraftCat || 'umum');
+    var card = retryMsg ? (retryMsg.card_payload || null) : (state.chatDraftCard || null);
+    var imgDraft = retryMsg ? (retryMsg._imgDraft || null) : state.chatDraftImg;
+    var existingAtt = retryMsg ? (retryMsg.attachment_path || null) : null;
+
+    if (!body && !card && !imgDraft && !existingAtt) return;
+    if (state.chatMengirim) return;
+
+    var msgId = retryMsg ? retryMsg.id : buatUuid();
+    var optimistic = {
+      id: msgId,
+      shop_id: shopId,
+      sender_role: 'admin',
+      sender_id: (bacaSesi() && bacaSesi().user && bacaSesi().user.id) || (state.admin && state.admin.id) || '',
+      sender_name: (state.admin && state.admin.nama) || 'Admin Pusat',
+      category: cat,
+      body: body,
+      card_payload: card,
+      attachment_path: existingAtt || null,
+      created_at: (retryMsg && retryMsg.created_at) || new Date().toISOString(),
+      read_at: null,
+      _status: 'sending',
+      _previewUrl: imgDraft ? imgDraft.dataUrl : (retryMsg && retryMsg._previewUrl) || null,
+      _imgDraft: imgDraft || null
+    };
+
+    if (!retryMsg) {
+      state.chatDraftText = '';
+      state.chatDraftCat = 'umum';
+      state.chatDraftCard = null;
+      state.chatDraftImg = null;
+    }
+    state.chatMengirim = true;
+    upsertsPesanLokal(optimistic);
+    render();
+    gulirChatKeBawah();
+
+    var uploadJob = (imgDraft && !existingAtt)
+      ? unggahGambarChat(shopId, imgDraft)
+      : Promise.resolve(existingAtt);
+
+    uploadJob.then(function (attPath) {
+      var payload = {
+        id: msgId,
+        shop_id: shopId,
+        sender_role: 'admin',
+        sender_name: optimistic.sender_name,
+        category: cat,
+        body: body,
+        card_payload: card,
+        attachment_path: attPath || null
+      };
+      return request('/rest/v1/' + CHAT_TABLE, {
+        method: 'POST',
+        body: payload
+      }).then(function () {
+        upsertsPesanLokal(Object.assign({}, optimistic, {
+          attachment_path: attPath || null,
+          _status: 'sent',
+          _imgDraft: null
+        }));
+      });
+    }).catch(function (err) {
+      if (isChatMissingError(err)) {
+        state.chatTersedia = false;
+      }
+      upsertsPesanLokal(Object.assign({}, optimistic, {
+        _status: 'failed',
+        _error: (err && err.message) || 'Gagal mengirim pesan.'
+      }));
+      toast((err && err.message) || 'Gagal mengirim pesan.');
+    }).then(function () {
+      state.chatMengirim = false;
+      render();
+      gulirChatKeBawah();
+    });
+  }
+  function gulirChatKeBawah() {
+    setTimeout(function () {
+      var el = $('#dpChatScroll');
+      if (el) el.scrollTop = el.scrollHeight;
+    }, 30);
+  }
   function muatData() {
     if (state.memuat) return Promise.resolve();
     state.memuat = true;
     render();
     return pastikanAdmin().then(function (admin) {
-      if (!admin) { state.teknisi = []; return null; }
+      if (!admin) { state.teknisi = []; updateMenuBadge(); return null; }
       return Promise.all([
         request('/rest/v1/shops?select=id,owner_id,nama_aplikasi,nama_teknisi,alamat_kota,whatsapp,whatsapp_norm,verifikasi_status,verifikasi_jalur,is_internal,urutan_pelanggan,hapus_diminta_pada,created_at&order=created_at.asc'),
         request('/rest/v1/subscriptions?select=shop_id,status,mulai_pada,jatuh_tempo,harga_bulanan,updated_at'),
         request('/rest/v1/payment_claims?select=id,shop_id,jumlah,status,created_at,confirmed_at&order=created_at.desc'),
         request('/rest/v1/subscription_payments?select=id,shop_id,jumlah,dibayar_pada,catatan&order=dibayar_pada.desc'),
         request('/rest/v1/rpc/server_today', { method: 'POST', body: {} }).catch(function () { return null; }),
-        request('/rest/v1/dukungan_audit?select=id,shop_id,kejadian,created_at&order=created_at.desc&limit=50')
+        request('/rest/v1/dukungan_audit?select=id,shop_id,kejadian,created_at&order=created_at.desc&limit=100')
           .catch(function () { return []; })
       ]).then(function (r) {
         var shops = r[0] || [];
@@ -443,7 +908,8 @@
         });
         var bayarPerToko = {};
         (r[3] || []).forEach(function (p) {
-          if (!bayarPerToko[p.shop_id]) bayarPerToko[p.shop_id] = p;
+          if (!bayarPerToko[p.shop_id]) bayarPerToko[p.shop_id] = [];
+          bayarPerToko[p.shop_id].push(p);
         });
         state.hariServer = tanggalSaja(r[4]) || hariIniWib();
         state.teknisi = shops.filter(function (shop) {
@@ -452,7 +918,8 @@
           var klaim = klaimPerToko[shop.id] || [];
           var pending = klaim.filter(function (k) { return k.status === 'pending'; })[0] || null;
           var terakhirKlaim = klaim[0] || null;
-          var pembayaran = bayarPerToko[shop.id] || null;
+          var riwayatBayar = bayarPerToko[shop.id] || [];
+          var pembayaran = riwayatBayar[0] || null;
           if (!pembayaran && terakhirKlaim && terakhirKlaim.status === 'confirmed') {
             pembayaran = {
               jumlah: terakhirKlaim.jumlah,
@@ -462,10 +929,12 @@
           return Object.assign({}, shop, {
             subscription: subs[shop.id] || null,
             klaimPending: pending,
+            klaimList: klaim,
+            pembayaranList: riwayatBayar,
             pembayaranTerakhir: pembayaran,
             auditDukungan: (r[5] || []).filter(function (a) {
               return a.shop_id === shop.id;
-            }).slice(0, 3)
+            }).slice(0, 10)
           });
         }).sort(function (a, b) {
           var urut = { menunggu: 0, terkunci: 1, trial: 2, aktif: 3 };
@@ -477,11 +946,14 @@
           if (urut[sa] !== urut[sb]) return urut[sa] - urut[sb];
           return String(a.created_at || '').localeCompare(String(b.created_at || ''));
         });
+        updateMenuBadge();
+        return muatRingkasanChat();
       });
     }).catch(function (e) {
       state.admin = null;
       state.teknisi = [];
-      state.error = (e && e.message) || 'Gagal memuat Daftar Pantau.';
+      state.error = (e && e.message) || 'Gagal memuat Daftar Pantau Bayar.';
+      updateMenuBadge();
     }).then(function () {
       state.memuat = false;
       render();
@@ -856,7 +1328,106 @@
     } catch (e) { return formatTanggal(v); }
   }
 
-  /* ---------- Tampilan ---------- */
+  /* ---------- Tampilan Daftar Pantau Bayar (Gaya Mas Cim) ---------- */
+  function inisialNama(t) {
+    var src = String((t && (t.nama_aplikasi || t.nama_teknisi)) || 'K').trim();
+    var parts = src.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+    return src.slice(0, 2).toUpperCase();
+  }
+  function kelasAvatar(t) {
+    var k = statusTeknisi(t).kode;
+    if (k === 'trial') return 'av-sky';
+    if (k === 'menunggu') return 'av-org';
+    if (k === 'terkunci') return 'av-red';
+    return '';
+  }
+  function formatJamPendek(iso) {
+    if (!iso) return '';
+    try {
+      return new Intl.DateTimeFormat('id-ID', {
+        timeZone: 'Asia/Jakarta', hour: '2-digit', minute: '2-digit'
+      }).format(new Date(iso));
+    } catch (e) { return ''; }
+  }
+  function labelHariChat(iso) {
+    var tgl = tanggalSaja(iso);
+    var kini = state.hariServer || hariIniWib();
+    var diff = hariAntara(tgl, kini);
+    if (diff === 0) return 'Hari ini';
+    if (diff === 1) return 'Kemarin';
+    return formatTanggal(tgl);
+  }
+  function linkPengingatWa(t) {
+    var wa = normalWa(t.whatsapp_norm || t.whatsapp) || String(t.whatsapp_norm || t.whatsapp || '').replace(/\D/g, '');
+    if (!wa) return '';
+    var sub = t.subscription || {};
+    var nama = t.nama_teknisi || 'Kak';
+    var konter = t.nama_aplikasi || 'konter Anda';
+    var nominal = rp(sub.harga_bulanan || 49000);
+    var tempo = sub.jatuh_tempo ? formatTanggal(sub.jatuh_tempo) : '-';
+    var sisa = sisaTeks(t);
+    var msg;
+    if (t.klaimPending) {
+      msg = 'Halo ' + nama + ' (' + konter + '), kami sudah menerima laporan pembayaran ' +
+        rp(t.klaimPending.jumlah) + '. Sedang kami cek dan konfirmasi ya.';
+    } else {
+      msg = 'Halo ' + nama + ' (' + konter + '), sekadar mengingatkan langganan aplikasi servis Anda (' +
+        nominal + '/bulan) — ' + sisa + ' (jatuh tempo ' + tempo +
+        '). Jika sudah transfer silakan konfirmasi atau kirim bukti di chat ya. Terima kasih.';
+    }
+    return 'https://wa.me/' + encodeURIComponent(wa) + '?text=' + encodeURIComponent(msg);
+  }
+  function hitungOmzetDanTempo() {
+    var hariIni = state.hariServer || hariIniWib();
+    var bulanIni = hariIni.slice(0, 7);
+    var omzetBulan = 0;
+    var countBulan = 0;
+    var omzetTotal = 0;
+    var klaimPendingRp = 0;
+    var overdue = [];
+    var soon = [];
+
+    state.teknisi.forEach(function (t) {
+      var bayarList = t.pembayaranList || [];
+      if (bayarList.length) {
+        bayarList.forEach(function (p) {
+          var amt = Number(p.jumlah) || 0;
+          omzetTotal += amt;
+          if (tanggalSaja(p.dibayar_pada).slice(0, 7) === bulanIni) {
+            omzetBulan += amt;
+            countBulan += 1;
+          }
+        });
+      } else if (t.pembayaranTerakhir) {
+        var amtFallback = Number(t.pembayaranTerakhir.jumlah) || 0;
+        omzetTotal += amtFallback;
+        if (tanggalSaja(t.pembayaranTerakhir.dibayar_pada).slice(0, 7) === bulanIni) {
+          omzetBulan += amtFallback;
+          countBulan += 1;
+        }
+      }
+      if (t.klaimPending) {
+        klaimPendingRp += Number(t.klaimPending.jumlah) || 0;
+      }
+      var sub = t.subscription || {};
+      if (sub.jatuh_tempo) {
+        var sisa = hariAntara(hariIni, tanggalSaja(sub.jatuh_tempo));
+        if (sisa != null && sisa < 0) overdue.push({ t: t, sisa: sisa });
+        else if (sisa != null && sisa <= 7) soon.push({ t: t, sisa: sisa });
+      }
+    });
+    overdue.sort(function (a, b) { return a.sisa - b.sisa; });
+    soon.sort(function (a, b) { return a.sisa - b.sisa; });
+    return {
+      omzetBulan: omzetBulan,
+      countBulan: countBulan,
+      omzetTotal: omzetTotal,
+      klaimPendingRp: klaimPendingRp,
+      overdue: overdue,
+      soon: soon
+    };
+  }
   function ringkasan() {
     var n = { total: state.teknisi.length, menunggu: 0, trial: 0, aktif: 0, terkunci: 0, pending: 0 };
     state.teknisi.forEach(function (t) {
@@ -879,41 +1450,75 @@
   }
   function badgeStatus(t) {
     var s = statusTeknisi(t);
-    return '<span class="dp-badge dp-' + s.kelas + '">' + esc(s.label) + '</span>';
+    return '<span class="dp-status-txt dp-' + s.kelas + '">' + esc(s.label) + '</span>';
+  }
+  function navTabsHtml(ot) {
+    var unread = totalUnreadChat();
+    var tempoCount = ot.overdue.length + ot.soon.length;
+    return '<div class="dp-tabs" role="tablist" aria-label="Menu Daftar Pantau Bayar">' +
+      '<button type="button" class="dp-tab-btn' + (state.tab === 'ringkasan' ? ' active' : '') +
+      '" data-dp-tab="ringkasan">Ringkasan</button>' +
+      '<button type="button" class="dp-tab-btn' + (state.tab === 'pesan' ? ' active' : '') +
+      '" data-dp-tab="pesan">Pesan' +
+      (unread > 0 ? '<span class="dp-tab-count">' + (unread > 99 ? '99+' : unread) + '</span>' : '') +
+      '</button>' +
+      '<button type="button" class="dp-tab-btn' + (state.tab === 'tempo' ? ' active' : '') +
+      '" data-dp-tab="tempo">Tempo' +
+      (tempoCount > 0 ? '<span class="dp-tab-count is-warn">' + tempoCount + '</span>' : '') +
+      '</button>' +
+      '</div>';
   }
   function kartuTeknisi(t) {
     var sub = t.subscription || {};
-    return '<button type="button" class="dp-card" data-dp-detail="' + esc(t.id) + '">' +
-      '<span class="dp-card-top"><span class="dp-nama">' + esc(t.nama_teknisi || '-') + '</span>' +
-      badgeStatus(t) + '</span>' +
+    var unread = Number(state.chatUnread[t.id] || 0);
+    var waUrl = linkPengingatWa(t);
+    var cls = 'dp-card' + (t.klaimPending ? ' has-pending' : '') + (unread > 0 ? ' has-unread' : '');
+    return '<div class="' + cls + '">' +
+      '<button type="button" class="dp-card-main" data-dp-detail="' + esc(t.id) + '">' +
+      '<span class="dp-card-top">' +
+      '<span class="dp-nama-wrap">' +
+      '<span class="dp-avatar ' + kelasAvatar(t) + '">' + esc(inisialNama(t)) + '</span>' +
+      '<span class="dp-nama-col">' +
+      '<span class="dp-nama">' + esc(t.nama_teknisi || '-') + '</span>' +
       '<span class="dp-konter">' + esc(t.nama_aplikasi || 'Konter') + '</span>' +
+      '</span></span>' +
+      badgeStatus(t) + '</span>' +
+      '<span class="dp-meta dp-tabular">' + esc(sisaTeks(t)) +
+      (sub.jatuh_tempo ? ' · Tempo ' + esc(formatTanggal(sub.jatuh_tempo)) : '') +
+      ' · ' + esc(rp(sub.harga_bulanan || 49000)) + '/bln</span>' +
       '<span class="dp-meta">WA ' + esc(t.whatsapp_norm || t.whatsapp || '-') +
-      (t.urutan_pelanggan ? ' · pelanggan ke-' + esc(t.urutan_pelanggan) : '') + '</span>' +
-      '<span class="dp-meta">' + esc(sisaTeks(t)) +
-      (sub.jatuh_tempo
-        ? ' · jatuh tempo ' + esc(formatTanggal(sub.jatuh_tempo)) : '') +
-      ' · ' + esc(rp(sub.harga_bulanan || 49000)) + '/bulan</span>' +
+      (t.urutan_pelanggan ? ' · Pelanggan ke-' + esc(t.urutan_pelanggan) : '') + '</span>' +
       (t.klaimPending
-        ? '<span class="dp-alert">Klaim bayar pending ' + esc(rp(t.klaimPending.jumlah)) + '</span>' : '') +
+        ? '<span class="dp-alert dp-tabular">Klaim bayar pending ' + esc(rp(t.klaimPending.jumlah)) + '</span>' : '') +
       (t.hapus_diminta_pada
         ? '<span class="dp-alert dp-alert-danger">Mengajukan hapus akun</span>' : '') +
-      '</button>';
+      '</button>' +
+      '<div class="dp-card-actions">' +
+      '<button type="button" class="dp-card-btn is-chat" data-dp-open-chat="' + esc(t.id) + '">💬 Chat' +
+      (unread > 0 ? '<span class="dp-mini-unread">' + unread + '</span>' : '') + '</button>' +
+      (waUrl
+        ? '<a class="dp-card-btn is-wa" target="_blank" rel="noopener noreferrer" href="' + esc(waUrl) + '">WA Ingatkan</a>'
+        : '<span class="dp-card-btn" style="opacity:.45">WA -</span>') +
+      '<button type="button" class="dp-card-btn" data-dp-detail="' + esc(t.id) + '">Detail ›</button>' +
+      '</div></div>';
   }
   function detailTeknisi(t) {
     var sub = t.subscription || {};
     var bayar = t.pembayaranTerakhir;
     var status = statusTeknisi(t);
+    var waUrl = linkPengingatWa(t);
+    var unread = Number(state.chatUnread[t.id] || 0);
     var aksi = '';
     if (status.kode === 'menunggu') {
       aksi += '<label class="dp-label" for="dpOtpKode">Kode OTP dari WA teknisi</label>' +
-        '<input id="dpOtpKode" class="dp-input" type="text" inputmode="numeric" maxlength="6" ' +
+        '<input id="dpOtpKode" class="dp-input dp-tabular" type="text" inputmode="numeric" maxlength="6" ' +
         'autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" ' +
-        'placeholder="6 digit" style="text-transform:none;text-align:center;letter-spacing:4px;font-size:18px">' +
+        'placeholder="6 digit" style="text-align:center;letter-spacing:4px;font-size:18px">' +
         '<button type="button" class="btn primary block" data-dp-verifikasi-otp="' + esc(t.id) +
         '">Verifikasi Kode OTP</button>' +
         '<button type="button" class="btn ghost block" data-dp-verifikasi="' + esc(t.id) +
-        '">Verifikasi Manual (tanpa kode, cadangan)</button>' +
-        '<button type="button" class="btn ghost block" data-dp-tolak="' + esc(t.id) +
+        '">Verifikasi Manual (cadangan)</button>' +
+        '<button type="button" class="btn ghost block dp-danger-btn" data-dp-tolak="' + esc(t.id) +
         '">Tolak &amp; Hapus Pendaftaran</button>';
     }
     if (t.klaimPending) {
@@ -922,52 +1527,332 @@
         ' &amp; Tambah 30 Hari</button>';
     }
     if (t.whatsapp_norm || t.whatsapp) {
-      aksi += '<button type="button" class="btn primary block" data-dp-akses="' + esc(t.id) +
-        '">🛟 Akses Akun Teknisi</button>';
+      aksi += '<button type="button" class="btn dp-btn-org block" data-dp-akses="' + esc(t.id) +
+        '">🛟 Akses Akun Teknisi (Mode Dukungan)</button>';
     }
     if (status.kode !== 'menunggu') {
       aksi += '<button type="button" class="btn ghost block" data-dp-reset-pin="' + esc(t.id) +
-        '" data-wa="' + esc(t.whatsapp_norm || t.whatsapp || '') + '">Reset PIN (setelah verifikasi WA manual)</button>' +
+        '" data-wa="' + esc(t.whatsapp_norm || t.whatsapp || '') + '">Reset PIN (verifikasi WA manual)</button>' +
         '<button type="button" class="btn ghost block dp-danger-btn" data-dp-hapus="' + esc(t.id) +
         '">Hapus Akun &amp; Data Teknisi</button>';
     }
+
+    var historyRows = [];
+    (t.klaimList || []).forEach(function (k) {
+      var stCls = k.status === 'confirmed' ? 'is-ok' : (k.status === 'pending' ? 'is-pend' : 'is-rej');
+      var stLbl = k.status === 'confirmed' ? 'Terkonfirmasi' : (k.status === 'pending' ? 'Menunggu cek' : String(k.status || 'Lainnya'));
+      historyRows.push({
+        tgl: k.confirmed_at || k.created_at,
+        judul: 'Klaim Pembayaran · ' + stLbl,
+        sub: formatWaktuWib(k.created_at),
+        amt: rp(k.jumlah),
+        cls: stCls
+      });
+    });
+    (t.pembayaranList || []).forEach(function (p) {
+      historyRows.push({
+        tgl: p.dibayar_pada,
+        judul: 'Pembayaran Sewa Tercatat',
+        sub: p.catatan ? String(p.catatan) : formatTanggal(p.dibayar_pada),
+        amt: rp(p.jumlah),
+        cls: 'is-ok'
+      });
+    });
+    historyRows.sort(function (a, b) {
+      return String(b.tgl || '').localeCompare(String(a.tgl || ''));
+    });
+
+    var riwayatHtml = historyRows.length
+      ? '<div class="dp-history-list">' + historyRows.slice(0, 15).map(function (r) {
+          return '<div class="dp-history-row"><div><b>' + esc(r.judul) + '</b><span>' +
+            esc(r.sub) + '</span></div><div class="dp-history-amt ' + r.cls + '">' + esc(r.amt) + '</div></div>';
+        }).join('') + '</div>'
+      : '<p class="hint" style="margin:0">Belum ada riwayat pembayaran atau klaim untuk konter ini.</p>';
+
+    var auditHtml = (t.auditDukungan && t.auditDukungan.length)
+      ? '<div class="dp-history-list">' + t.auditDukungan.map(function (a) {
+          var isMasuk = a.kejadian === 'masuk';
+          return '<div class="dp-history-row"><div><b>' + (isMasuk ? 'Masuk Mode Dukungan' : 'Keluar Mode Dukungan') +
+            '</b><span>' + esc(formatWaktuWib(a.created_at)) + '</span></div>' +
+            '<div class="dp-history-amt ' + (isMasuk ? 'is-pend' : 'is-ok') + '">' +
+            (isMasuk ? 'Masuk' : 'Selesai') + '</div></div>';
+        }).join('') + '</div>'
+      : '<p class="hint" style="margin:0">Belum ada riwayat audit Mode Dukungan.</p>';
+
     return '<div class="card dp-detail">' +
       '<button type="button" class="dp-back" data-dp-kembali>‹ Kembali ke daftar</button>' +
-      '<div class="dp-card-top"><h3>' + esc(t.nama_teknisi || '-') + '</h3>' + badgeStatus(t) + '</div>' +
-      '<p class="dp-konter">' + esc(t.nama_aplikasi || 'Konter') + '</p>' +
+      '<div class="dp-card-top">' +
+      '<span class="dp-nama-wrap">' +
+      '<span class="dp-avatar ' + kelasAvatar(t) + '">' + esc(inisialNama(t)) + '</span>' +
+      '<span class="dp-nama-col">' +
+      '<h3>' + esc(t.nama_teknisi || '-') + '</h3>' +
+      '<span class="dp-konter">' + esc(t.nama_aplikasi || 'Konter') + '</span>' +
+      '</span></span>' +
+      badgeStatus(t) + '</div>' +
+      '<div class="dp-detail-actions" style="margin-top:14px">' +
+      '<button type="button" class="btn primary" data-dp-open-chat="' + esc(t.id) + '">💬 Buka Chat' +
+      (unread > 0 ? ' (' + unread + ')' : '') + '</button>' +
+      (waUrl
+        ? '<a class="btn dp-btn-wa dp-wa" target="_blank" rel="noopener noreferrer" href="' +
+          esc(waUrl) + '">WA Pengingat 1-Klik</a>'
+        : '<button type="button" class="btn ghost" disabled>WA tidak ada</button>') +
+      '</div>' +
       '<dl class="dp-dl">' +
-      '<div><dt>Nomor WA</dt><dd>' + esc(t.whatsapp_norm || t.whatsapp || '-') + '</dd></div>' +
+      '<div><dt>Nomor WA</dt><dd class="dp-tabular">' + esc(t.whatsapp_norm || t.whatsapp || '-') + '</dd></div>' +
       '<div><dt>Verifikasi</dt><dd>' + esc(t.verifikasi_status === 'terverifikasi'
         ? 'Terverifikasi' + (t.verifikasi_jalur ? ' via ' + t.verifikasi_jalur : '')
-        : 'Menunggu verifikasi OTP (trial sudah jalan)') + '</dd></div>' +
+        : 'Menunggu OTP (trial jalan)') + '</dd></div>' +
       '<div><dt>Kota</dt><dd>' + esc(t.alamat_kota || '-') + '</dd></div>' +
       '<div><dt>Urutan promo</dt><dd>' + (t.urutan_pelanggan ? 'Pelanggan ke-' + esc(t.urutan_pelanggan) : 'Belum terverifikasi') + '</dd></div>' +
-      '<div><dt>Harga bulanan</dt><dd>' + esc(rp(sub.harga_bulanan || 49000)) + '</dd></div>' +
+      '<div><dt>Harga bulanan</dt><dd class="dp-tabular">' + esc(rp(sub.harga_bulanan || 49000)) + '</dd></div>' +
       '<div><dt>Mulai</dt><dd>' + esc(formatTanggal(sub.mulai_pada)) + '</dd></div>' +
       '<div><dt>Jatuh tempo</dt><dd>' + esc(formatTanggal(sub.jatuh_tempo)) + ' · ' + esc(sisaTeks(t)) + '</dd></div>' +
-      '<div><dt>Pembayaran terakhir</dt><dd>' + (bayar
+      '<div><dt>Bayar terakhir</dt><dd class="dp-tabular">' + (bayar
         ? esc(rp(bayar.jumlah)) + ' · ' + esc(formatTanggal(bayar.dibayar_pada))
         : 'Belum ada') + '</dd></div>' +
-      '<div><dt>Klaim pending</dt><dd>' + (t.klaimPending
+      '<div><dt>Klaim pending</dt><dd class="dp-tabular">' + (t.klaimPending
         ? esc(rp(t.klaimPending.jumlah)) + ' · ' + esc(formatTanggal(t.klaimPending.created_at))
         : 'Tidak ada') + '</dd></div>' +
-      '<div><dt>Daftar</dt><dd>' + esc(formatTanggal(t.created_at)) + '</dd></div>' +
+      '<div><dt>Terdaftar sejak</dt><dd>' + esc(formatTanggal(t.created_at)) + '</dd></div>' +
       '</dl>' +
       (t.hapus_diminta_pada
-        ? '<p class="dp-alert dp-alert-danger">Teknisi mengajukan hapus akun pada ' +
+        ? '<p class="dp-alert dp-alert-danger" style="margin-bottom:10px">Teknisi mengajukan hapus akun pada ' +
           esc(formatTanggal(t.hapus_diminta_pada)) + '.</p>' : '') +
-      ((t.whatsapp_norm || t.whatsapp)
-        ? '<a class="btn ghost block dp-wa" target="_blank" rel="noopener noreferrer" href="https://wa.me/' +
-          esc(t.whatsapp_norm || t.whatsapp) + '">Chat WA Teknisi</a>' : '') +
-      aksi +
-      (t.auditDukungan && t.auditDukungan.length
-        ? '<p class="hint">Audit Mode Dukungan terakhir: ' +
-          t.auditDukungan.map(function (a) {
-            return esc(a.kejadian === 'masuk' ? 'masuk' : 'keluar') + ' ' +
-              esc(formatWaktuWib(a.created_at));
-          }).join(' · ') + '</p>' : '') +
-      '<p class="hint">Aksi admin dijalankan server dengan sesi admin pusat. Trial 14 hari langsung jalan sejak teknisi daftar; verifikasi OTP/manual menetapkan urutan promo + harga tanpa me-reset trial. Konfirmasi bayar mencatat pemasukan Jasa Sewa Aplikasi di Cashflow Alima ini tanpa dobel. Akses Akun Teknisi hanya bila teknisi memberi PIN-nya sendiri untuk dibantu; sesudah selesai sarankan teknisi mengganti PIN.</p>' +
+      '<div class="dp-action-stack">' + aksi + '</div>' +
+      '<h4 class="dp-section-ttl">Riwayat Pembayaran &amp; Klaim</h4>' +
+      riwayatHtml +
+      '<h4 class="dp-section-ttl">Audit Mode Dukungan</h4>' +
+      auditHtml +
+      '<p class="hint" style="margin-top:14px">Aksi admin dijalankan server dengan sesi admin pusat. Konfirmasi bayar otomatis mencatat pemasukan Jasa Sewa Aplikasi di Cashflow Alima tanpa dobel.</p>' +
       '</div>';
+  }
+  function renderTabTempo(ot) {
+    var html = '';
+    if (!ot.overdue.length && !ot.soon.length) {
+      return '<div class="card"><p class="hint" style="margin:0">Semua konter aman. Tidak ada yang lewat atau jatuh tempo dalam 7 hari ke depan.</p></div>';
+    }
+    var buatKartu = function (item, isOver) {
+      var t = item.t;
+      var sub = t.subscription || {};
+      var waUrl = linkPengingatWa(t);
+      var lblHari = isOver
+        ? 'Lewat ' + Math.abs(item.sisa) + ' hr'
+        : (item.sisa === 0 ? 'Hari ini' : item.sisa + ' hr lagi');
+      return '<div class="dp-due-card ' + (isOver ? 'is-overdue' : 'is-soon') + '">' +
+        '<div class="dp-due-top">' +
+        '<div class="dp-nama-wrap">' +
+        '<span class="dp-avatar ' + kelasAvatar(t) + '">' + esc(inisialNama(t)) + '</span>' +
+        '<div class="dp-nama-col">' +
+        '<span class="dp-nama">' + esc(t.nama_aplikasi || 'Konter') + '</span>' +
+        '<span class="dp-meta">' + esc(t.nama_teknisi || '-') + ' · ' + esc(rp(sub.harga_bulanan || 49000)) + ' · ' + esc(formatTanggal(sub.jatuh_tempo)) + '</span>' +
+        '</div></div>' +
+        '<span class="dp-due-days ' + (isOver ? 'is-overdue' : 'is-soon') + '">' + esc(lblHari) + '</span>' +
+        '</div>' +
+        (t.klaimPending
+          ? '<span class="dp-alert dp-tabular">Sudah kirim klaim ' + esc(rp(t.klaimPending.jumlah)) + ' (perlu konfirmasi)</span>' : '') +
+        '<div class="dp-due-actions">' +
+        (waUrl
+          ? '<a class="btn dp-btn-wa dp-wa" target="_blank" rel="noopener noreferrer" href="' + esc(waUrl) + '">WA Pengingat</a>'
+          : '<button type="button" class="btn ghost" disabled>WA -</button>') +
+        '<button type="button" class="btn dp-btn-sky" data-dp-open-chat="' + esc(t.id) + '">💬 Chat</button>' +
+        '</div></div>';
+    };
+    if (ot.overdue.length) {
+      html += '<h4 class="dp-due-group-ttl">Lewat Jatuh Tempo / Terkunci (' + ot.overdue.length + ')</h4>';
+      html += ot.overdue.map(function (i) { return buatKartu(i, true); }).join('');
+    }
+    if (ot.soon.length) {
+      html += '<h4 class="dp-due-group-ttl">Jatuh Tempo 7 Hari ke Depan (' + ot.soon.length + ')</h4>';
+      html += ot.soon.map(function (i) { return buatKartu(i, false); }).join('');
+    }
+    return html;
+  }
+  function previewPesanTerakhir(msg) {
+    if (!msg) return 'Belum ada percakapan';
+    var prefix = msg.sender_role === 'admin' ? 'Anda: ' : '';
+    if (msg.body) return prefix + String(msg.body).replace(/\s+/g, ' ');
+    if (msg.attachment_path) return prefix + '📷 Bukti gambar';
+    if (msg.card_payload) return prefix + '🧾 Kartu tagihan';
+    return prefix + 'Pesan';
+  }
+  function renderCardBubble(card, shopId) {
+    if (!card || typeof card !== 'object') return '';
+    return '<div class="dp-chat-card">' +
+      '<div class="dp-chat-card-kicker">' + esc(card.kicker || 'Info Langganan') + '</div>' +
+      '<div class="dp-chat-card-title">' + esc(card.title || 'Tagihan Sewa Aplikasi') + '</div>' +
+      (card.sub ? '<div class="dp-chat-card-sub">' + esc(card.sub) + '</div>' : '') +
+      (card.amount != null ? '<div class="dp-chat-card-amt">' + esc(rp(card.amount)) + '</div>' : '') +
+      '<button type="button" class="dp-chat-card-btn" data-dp-detail="' + esc(shopId) + '">Lihat / Konfirmasi</button>' +
+      '</div>';
+  }
+  function renderTabChat() {
+    if (state.chatTersedia === false) {
+      return '<div class="card">' +
+        '<h3 style="margin:0 0 8px">Aktifkan Chat Dua Arah</h3>' +
+        '<p class="hint" style="margin-top:0">Tabel chat belum ditemukan di proyek Supabase pusat. ' +
+        'Jalankan file migrasi SQL <b>docs/daftar-pantau-chat.sql</b> di SQL Editor Supabase pusat agar chat dua arah, status dibaca (✓✓), dan upload bukti transfer langsung aktif.</p>' +
+        '<button type="button" class="btn primary block" data-dp-chat-retry>Periksa Ulang Koneksi Chat</button>' +
+        '</div>';
+    }
+    var q = state.chatCari.trim().toLowerCase();
+    var daftar = state.teknisi.slice().sort(function (a, b) {
+      var ua = Number(state.chatUnread[a.id] || 0);
+      var ub = Number(state.chatUnread[b.id] || 0);
+      if ((ua > 0) !== (ub > 0)) return ua > 0 ? -1 : 1;
+      var la = state.chatLast[a.id] ? String(state.chatLast[a.id].created_at || '') : '';
+      var lb = state.chatLast[b.id] ? String(state.chatLast[b.id].created_at || '') : '';
+      if (la !== lb) return lb.localeCompare(la);
+      return String(a.nama_aplikasi || '').localeCompare(String(b.nama_aplikasi || ''));
+    }).filter(function (t) {
+      if (!q) return true;
+      return [t.nama_teknisi, t.nama_aplikasi, t.whatsapp_norm || t.whatsapp].join(' ').toLowerCase().indexOf(q) >= 0;
+    });
+
+    var activeT = state.teknisi.filter(function (t) { return t.id === state.chatShopId; })[0] || null;
+    var listHtml = daftar.length
+      ? daftar.map(function (t) {
+          var last = state.chatLast[t.id];
+          var unread = Number(state.chatUnread[t.id] || 0);
+          return '<button type="button" class="dp-thread-item' + (state.chatShopId === t.id ? ' active' : '') +
+            '" data-dp-pick-thread="' + esc(t.id) + '">' +
+            '<span class="dp-avatar ' + kelasAvatar(t) + '">' + esc(inisialNama(t)) + '</span>' +
+            '<span class="dp-thread-body">' +
+            '<span class="dp-thread-top">' +
+            '<span class="dp-thread-name">' + esc(t.nama_aplikasi || t.nama_teknisi || 'Konter') + '</span>' +
+            '<span class="dp-thread-time">' + esc(last ? formatJamPendek(last.created_at) : '') + '</span>' +
+            '</span>' +
+            '<span class="dp-thread-bottom">' +
+            '<span class="dp-thread-preview">' + esc(previewPesanTerakhir(last)) + '</span>' +
+            (unread > 0 ? '<span class="dp-thread-unread">' + (unread > 99 ? '99+' : unread) + '</span>' : '') +
+            '</span></span></button>';
+        }).join('')
+      : '<p class="hint" style="padding:14px">Belum ada konter yang cocok dengan pencarian.</p>';
+
+    var mainHtml = '';
+    if (!activeT) {
+      mainHtml = '<div class="dp-chat-scroll" style="align-items:center;justify-content:center;text-align:center">' +
+        '<p class="hint" style="max-width:260px">Pilih salah satu konter teknisi untuk mulai chat maintenance, komplain, atau konfirmasi pembayaran.</p></div>';
+    } else {
+      var msgs = state.chatByShop[activeT.id] || [];
+      var lastDate = '';
+      var bodyMsgs = '';
+      if (state.chatMemuat && !msgs.length) {
+        bodyMsgs = '<p class="hint" style="text-align:center">Memuat riwayat pesan...</p>';
+      } else if (!msgs.length) {
+        bodyMsgs = '<div class="dp-chat-date">Mulai Percakapan</div>' +
+          '<p class="hint" style="text-align:center;max-width:260px;margin:8px auto">Belum ada pesan dengan ' +
+          esc(activeT.nama_aplikasi || activeT.nama_teknisi || 'teknisi ini') + '. Pilih template cepat atau ketik pesan di bawah.</p>';
+      } else {
+        msgs.forEach(function (m) {
+          var dLbl = labelHariChat(m.created_at);
+          if (dLbl !== lastDate) {
+            lastDate = dLbl;
+            bodyMsgs += '<div class="dp-chat-date">' + esc(dLbl) + '</div>';
+          }
+          var isOut = m.sender_role === 'admin';
+          var isFail = m._status === 'failed';
+          var imgUrl = m._previewUrl ||
+            (m.attachment_path && signedUrlCache[m.attachment_path] ? signedUrlCache[m.attachment_path].url : '');
+          var safeImg = (imgUrl && /^(https:|blob:|data:image\/)/i.test(imgUrl)) ? imgUrl : '';
+          var catMap = { maintenance: 'Maintenance', komplain: 'Komplain', pembayaran: 'Pembayaran' };
+          var catLbl = catMap[m.category] || '';
+          var tickHtml = '';
+          if (isOut) {
+            if (m._status === 'sending') tickHtml = '<span class="dp-tick">🕒</span>';
+            else if (isFail) tickHtml = '<button type="button" class="dp-retry-btn" data-dp-retry-msg="' + esc(m.id) + '">Gagal · Ulangi</button>';
+            else if (m.read_at) tickHtml = '<span class="dp-tick is-read" title="Dibaca">✓✓</span>';
+            else tickHtml = '<span class="dp-tick" title="Terkirim">✓</span>';
+          }
+          bodyMsgs += '<div class="dp-msg-row ' + (isOut ? 'is-out' : 'is-in') + '">' +
+            '<div class="dp-bubble' + (isFail ? ' is-failed' : '') + '">' +
+            (!isOut ? '<div class="dp-msg-sender">' + esc(m.sender_name || activeT.nama_teknisi || 'Teknisi') + '</div>' : '') +
+            (catLbl ? '<div class="dp-msg-cat">' + esc(catLbl) + '</div>' : '') +
+            (m.card_payload ? renderCardBubble(m.card_payload, activeT.id) : '') +
+            (m.attachment_path || safeImg
+              ? (safeImg
+                ? '<button type="button" class="dp-msg-img-btn" data-dp-lightbox="' + esc(safeImg) + '">' +
+                  '<img class="dp-msg-img" src="' + esc(safeImg) + '" alt="Lampiran bukti" referrerpolicy="no-referrer"></button>'
+                : '<div class="dp-msg-img-ph">📷 Memuat lampiran gambar...</div>')
+              : '') +
+            (m.body ? '<div class="dp-msg-text">' + esc(m.body) + '</div>' : '') +
+            '<div class="dp-msg-foot"><span>' + esc(formatJamPendek(m.created_at)) + '</span>' + tickHtml + '</div>' +
+            '</div></div>';
+        });
+      }
+
+      var draftAttachHtml = '';
+      if (state.chatDraftCard || state.chatDraftImg) {
+        draftAttachHtml = '<div class="dp-draft-attach">';
+        if (state.chatDraftCard) {
+          draftAttachHtml += '<div class="dp-draft-chip"><span>🧾 ' +
+            esc(state.chatDraftCard.title) + ' (' + esc(rp(state.chatDraftCard.amount)) + ')</span>' +
+            '<button type="button" class="dp-draft-x" data-dp-clear-card aria-label="Hapus kartu">×</button></div>';
+        }
+        if (state.chatDraftImg) {
+          draftAttachHtml += '<div class="dp-draft-chip"><img src="' + esc(state.chatDraftImg.dataUrl) + '" alt="Pratinjau">' +
+            '<span>' + esc(state.chatDraftImg.name || 'gambar.jpg') + '</span>' +
+            '<button type="button" class="dp-draft-x" data-dp-clear-img aria-label="Hapus gambar">×</button></div>';
+        }
+        draftAttachHtml += '</div>';
+      }
+
+      mainHtml =
+        '<div class="dp-chat-head">' +
+        '<button type="button" class="dp-chat-back" data-dp-chat-back aria-label="Kembali ke daftar pesan">‹</button>' +
+        '<span class="dp-avatar ' + kelasAvatar(activeT) + '">' + esc(inisialNama(activeT)) + '</span>' +
+        '<div class="dp-chat-head-info">' +
+        '<strong>' + esc(activeT.nama_aplikasi || 'Konter') + '</strong>' +
+        '<span>' + esc(activeT.nama_teknisi || '-') + ' · ' + esc(statusTeknisi(activeT).label) + '</span>' +
+        '</div>' +
+        '<button type="button" class="dp-chat-head-act" data-dp-detail="' + esc(activeT.id) + '">Detail</button>' +
+        '</div>' +
+        '<div class="dp-chat-scroll" id="dpChatScroll">' + bodyMsgs + '</div>' +
+        '<div class="dp-tpl-bar" aria-label="Template pesan cepat">' +
+        '<button type="button" class="dp-tpl-btn" data-dp-tpl="konfirmasi">Konfirmasi Bayar</button>' +
+        '<button type="button" class="dp-tpl-btn" data-dp-tpl="maintenance">Maintenance</button>' +
+        '<button type="button" class="dp-tpl-btn" data-dp-tpl="komplain">Tindak Komplain</button>' +
+        '<button type="button" class="dp-tpl-btn" data-dp-tpl="selesai">Selesai</button>' +
+        '<button type="button" class="dp-tpl-btn" data-dp-tpl="tempo">Pengingat Tempo</button>' +
+        '</div>' +
+        draftAttachHtml +
+        '<div class="dp-chat-composer">' +
+        '<input type="file" id="dpChatFile" accept="image/jpeg,image/png,image/webp" class="hidden">' +
+        '<button type="button" class="dp-comp-ico" data-dp-attach-card title="Lampirkan kartu tagihan/klaim" aria-label="Lampirkan kartu tagihan">🧾</button>' +
+        '<button type="button" class="dp-comp-ico" data-dp-attach-img title="Lampirkan gambar bukti transfer" aria-label="Lampirkan gambar">📎</button>' +
+        '<textarea id="dpChatInput" class="dp-comp-input" rows="1" placeholder="Ketik pesan...">' + esc(state.chatDraftText) + '</textarea>' +
+        '<button type="button" class="dp-comp-send" id="dpChatSend"' + (state.chatMengirim ? ' disabled' : '') + ' aria-label="Kirim pesan">➤</button>' +
+        '</div>';
+    }
+
+    return '<div class="dp-chat-shell' + (activeT ? ' has-active' : '') + '">' +
+      '<div class="dp-chat-sidebar">' +
+      '<div class="dp-chat-sidebar-head">' +
+      '<input id="dpChatCari" class="dp-input" type="search" placeholder="Cari percakapan..." value="' + esc(state.chatCari) + '">' +
+      '</div>' +
+      '<div class="dp-thread-list">' + listHtml + '</div>' +
+      '</div>' +
+      '<div class="dp-chat-main">' + mainHtml + '</div>' +
+      '</div>';
+  }
+  function tampilkanLightbox(url) {
+    if (!url || !/^(https:|blob:|data:image\/)/i.test(url)) return;
+    var lama = w.document.getElementById('dpLightbox');
+    if (lama) lama.remove();
+    var box = w.document.createElement('div');
+    box.id = 'dpLightbox';
+    box.className = 'dp-lightbox';
+    var img = w.document.createElement('img');
+    img.src = url;
+    img.alt = 'Lampiran bukti';
+    img.referrerPolicy = 'no-referrer';
+    var btn = w.document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = 'Tutup';
+    btn.addEventListener('click', function () { box.remove(); });
+    box.addEventListener('click', function (ev) { if (ev.target === box) box.remove(); });
+    box.appendChild(img);
+    box.appendChild(btn);
+    w.document.body.appendChild(box);
   }
   function tampilanAkses(t) {
     var gagal = bacaGagalDukungan(t.id);
@@ -988,13 +1873,14 @@
       '<div class="dp-pinrow">' +
       '<input id="dpPinTeknisi" class="dp-input dp-pin-input" type="password" inputmode="numeric" ' +
       'maxlength="8" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" ' +
-      'placeholder="PIN dari teknisi" style="text-transform:none">' +
+      'placeholder="PIN dari teknisi">' +
       '<button type="button" class="dp-eye" id="dpPinMata" aria-label="Tampilkan/Sembunyikan PIN">👁</button>' +
       '</div>' +
+      '<div class="dp-action-stack">' +
       '<button type="button" class="btn primary block" id="dpMasukDukungan"' +
       (terkunci ? ' disabled' : '') + '>Masuk Mode Dukungan</button>' +
       '<button type="button" class="btn ghost block" data-dp-akses-batal>Batal</button>' +
-      '</div>';
+      '</div></div>';
   }
   function tampilanDukungan() {
     var d = dukunganMemori;
@@ -1069,23 +1955,23 @@
     if (!panel) return;
     var judul, isi, tombol = '';
     if (statusSesiAdmin === 'perlu-pin') {
-      judul = 'Buka dengan PIN';
-      isi = 'Daftar Pantau memakai PIN Cashflow Alima yang sama, tanpa akun dan password tambahan. ' +
+      judul = 'Buka Daftar Pantau Bayar';
+      isi = 'Daftar Pantau Bayar memakai PIN Cashflow Alima yang sama, tanpa akun dan password tambahan. ' +
         'Ketuk tombol di bawah lalu masukkan PIN sekali untuk membuka sesi admin terenkripsi.';
       tombol = '<button type="button" class="btn primary block" id="dpPinBtn">Masukkan PIN</button>';
     } else if (statusSesiAdmin === 'belum-aktif') {
       judul = 'Sesi Admin Belum Diaktifkan Server';
       isi = 'Server belum mengaktifkan penerbitan sesi admin dari PIN (pin-unlock). ' +
         'Tidak ada yang perlu diisi di sini — Nava yang mengaktifkannya di server, ' +
-        'sesudah itu Daftar Pantau langsung tampil sesudah PIN dibuka.';
+        'sesudah itu Daftar Pantau Bayar langsung tampil sesudah PIN dibuka.';
       tombol = '<button type="button" class="btn primary block" id="dpRetryBtn">Coba Lagi</button>';
     } else if (statusSesiAdmin === 'ditolak') {
       judul = 'PIN Server Ditolak';
       isi = (pesan || state.error || 'Server menolak PIN untuk sesi admin.') +
-        ' Sinkronisasi Daftar Pantau ditahan; Nava perlu menyamakan PIN server.';
+        ' Sinkronisasi Daftar Pantau Bayar ditahan; Nava perlu menyamakan PIN server.';
       tombol = '<button type="button" class="btn primary block" id="dpRetryBtn">Coba Lagi</button>';
     } else {
-      judul = 'Daftar Pantau';
+      judul = 'Daftar Pantau Bayar';
       isi = pesan || state.error ||
         'Tidak bisa menghubungi server pusat. Cek koneksi internet, lalu coba lagi.';
       tombol = '<button type="button" class="btn primary block" id="dpRetryBtn">Coba Lagi</button>';
@@ -1102,7 +1988,7 @@
       var cfgAktif = typeof w.AppLock.cfgLokalAktif === 'function' && w.AppLock.cfgLokalAktif();
       if (cfgAktif && typeof w.AppLock.verifyOwner === 'function') {
         w.AppLock.verifyOwner({
-          title: 'PIN Daftar Pantau',
+          title: 'PIN Daftar Pantau Bayar',
           subtitle: 'PIN yang sama dengan kunci Cashflow Alima',
           pinSaja: true
         }).then(function (hasil) {
@@ -1123,7 +2009,7 @@
             return { ok: false, jaringan: true, err: 'jaringan' };
           });
         }, {
-          title: 'PIN Daftar Pantau',
+          title: 'PIN Daftar Pantau Bayar',
           subtitle: 'PIN yang sama dengan kunci Cashflow Alima',
           pinLength: cache && cache.pinLength, tanpaBatal: true
         }).then(function (hasil) {
@@ -1149,8 +2035,8 @@
       return;
     }
     if (!state.admin) { renderGate(state.error || ''); return; }
-    if (state.memuat) {
-      panel.innerHTML = '<div class="card"><p class="hint" style="margin-top:0">Memuat daftar teknisi dari server pusat...</p></div>';
+    if (state.memuat && !state.teknisi.length) {
+      panel.innerHTML = '<div class="card"><p class="hint" style="margin-top:0">Memuat data teknisi dari server pusat...</p></div>';
       return;
     }
     var akses = state.teknisi.filter(function (t) { return t.id === state.aksesId; })[0];
@@ -1167,6 +2053,24 @@
       pasangAksi(panel);
       return;
     }
+
+    var ot = hitungOmzetDanTempo();
+    var bodyHtml = navTabsHtml(ot);
+
+    if (state.tab === 'pesan') {
+      bodyHtml += renderTabChat();
+      panel.innerHTML = bodyHtml;
+      pasangAksi(panel);
+      return;
+    }
+
+    if (state.tab === 'tempo') {
+      bodyHtml += renderTabTempo(ot);
+      panel.innerHTML = bodyHtml;
+      pasangAksi(panel);
+      return;
+    }
+
     var n = ringkasan();
     var daftar = tersaring();
     var filter = [
@@ -1175,33 +2079,44 @@
       ['trial', 'Trial ' + n.trial],
       ['aktif', 'Aktif ' + n.aktif],
       ['terkunci', 'Terkunci ' + n.terkunci],
-      ['pending', 'Klaim bayar ' + n.pending]
+      ['pending', 'Klaim Bayar ' + n.pending]
     ];
-    panel.innerHTML =
-      '<div class="dp-head">' +
-      '<div><strong>' + n.total + ' teknisi terdaftar</strong>' +
-      '<span>Tanggal server ' + esc(formatTanggal(state.hariServer || hariIniWib())) + '</span></div>' +
-      '<button type="button" class="btn ghost" data-dp-refresh>↻ Muat ulang</button></div>' +
+    bodyHtml +=
+      '<div class="dp-hero">' +
+      '<div class="dp-hero-top">' +
+      '<div><div class="dp-hero-lbl">Omzet sewa bulan ini</div>' +
+      '<div class="dp-hero-val">' + esc(rp(ot.omzetBulan)) + '</div>' +
+      '<div class="dp-hero-sub">' + ot.countBulan + ' pembayaran bulan ini · ' +
+      n.total + ' konter terdaftar</div></div>' +
+      '<button type="button" class="dp-hero-refresh" data-dp-refresh aria-label="Muat ulang data">↻</button>' +
+      '</div>' +
+      '<div class="dp-hero-stats">' +
+      '<div class="dp-hero-stat"><span>Total omzet</span><b>' + esc(rp(ot.omzetTotal)) + '</b></div>' +
+      '<div class="dp-hero-stat"><span>Klaim pending</span><b class="is-org">' + esc(rp(ot.klaimPendingRp)) + '</b></div>' +
+      '<div class="dp-hero-stat"><span>Tempo ≤7 hr</span><b class="is-sky">' + (ot.overdue.length + ot.soon.length) + ' konter</b></div>' +
+      '</div></div>' +
       '<div class="dp-summary">' +
-      '<span><b>' + n.menunggu + '</b> menunggu</span>' +
-      '<span><b>' + n.trial + '</b> trial</span>' +
-      '<span><b>' + n.aktif + '</b> aktif</span>' +
-      '<span><b>' + n.pending + '</b> klaim bayar</span></div>' +
-      '<input id="dpCari" class="dp-input" type="search" placeholder="Cari nama teknisi, konter, atau WA" value="' +
-      esc(state.cari) + '">' +
-      '<div class="chips dp-filters">' + filter.map(function (f) {
+      '<button type="button" class="dp-kpi-btn k-org' + (state.filter === 'menunggu' ? ' active' : '') + '" data-dp-filter="menunggu"><b>' + n.menunggu + '</b>Menunggu</button>' +
+      '<button type="button" class="dp-kpi-btn k-sky' + (state.filter === 'trial' ? ' active' : '') + '" data-dp-filter="trial"><b>' + n.trial + '</b>Trial</button>' +
+      '<button type="button" class="dp-kpi-btn k-grn' + (state.filter === 'aktif' ? ' active' : '') + '" data-dp-filter="aktif"><b>' + n.aktif + '</b>Aktif</button>' +
+      '<button type="button" class="dp-kpi-btn k-red' + (state.filter === 'pending' ? ' active' : '') + '" data-dp-filter="pending"><b>' + n.pending + '</b>Klaim</button>' +
+      '</div>' +
+      '<input id="dpCari" class="dp-input" type="search" placeholder="Cari nama teknisi, konter, atau WA..." value="' + esc(state.cari) + '">' +
+      '<div class="dp-filters">' + filter.map(function (f) {
         return '<button type="button" class="chip' + (state.filter === f[0] ? ' on' : '') +
           '" data-dp-filter="' + f[0] + '">' + esc(f[1]) + '</button>';
       }).join('') + '</div>' +
       (daftar.length
         ? '<div class="dp-list">' + daftar.map(kartuTeknisi).join('') + '</div>'
-        : '<div class="card"><p class="hint" style="margin-top:0">' +
+        : '<div class="card"><p class="hint" style="margin:0">' +
           (state.teknisi.length
             ? 'Tidak ada teknisi yang cocok dengan pencarian/filter ini.'
             : 'Belum ada teknisi terdaftar di server pusat.') + '</p></div>') +
       '<button type="button" class="btn ghost block" data-dp-logout>Cabut Sesi Admin di HP Ini</button>';
+
+    panel.innerHTML = bodyHtml;
     var cari = $('#dpCari');
-    cari.addEventListener('input', function () {
+    if (cari) cari.addEventListener('input', function () {
       state.cari = cari.value;
       var posisi = cari.selectionStart;
       render();
@@ -1211,6 +2126,168 @@
     pasangAksi(panel);
   }
   function pasangAksi(panel) {
+    Array.prototype.forEach.call(panel.querySelectorAll('[data-dp-tab]'), function (btn) {
+      btn.addEventListener('click', function () {
+        state.tab = btn.dataset.dpTab;
+        state.detailId = null;
+        state.aksesId = null;
+        render();
+        if (state.tab === 'pesan' && state.chatShopId) {
+          muatThreadChat(state.chatShopId);
+        } else if (state.tab === 'pesan' && state.chatTersedia === null) {
+          muatRingkasanChat().then(render);
+        }
+      });
+    });
+    Array.prototype.forEach.call(panel.querySelectorAll('[data-dp-open-chat]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var id = btn.dataset.dpOpenChat;
+        state.detailId = null;
+        state.aksesId = null;
+        state.tab = 'pesan';
+        state.chatShopId = id;
+        render();
+        muatThreadChat(id);
+      });
+    });
+    Array.prototype.forEach.call(panel.querySelectorAll('[data-dp-pick-thread]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var id = btn.dataset.dpPickThread;
+        state.chatShopId = id;
+        state.chatDraftCard = null;
+        state.chatDraftImg = null;
+        render();
+        muatThreadChat(id);
+      });
+    });
+    var chatBack = panel.querySelector('[data-dp-chat-back]');
+    if (chatBack) chatBack.addEventListener('click', function () {
+      state.chatShopId = null;
+      render();
+    });
+    var chatCari = panel.querySelector('#dpChatCari');
+    if (chatCari) chatCari.addEventListener('input', function () {
+      state.chatCari = chatCari.value;
+      var pos = chatCari.selectionStart;
+      render();
+      var baru = panel.querySelector('#dpChatCari');
+      if (baru) { baru.focus(); try { baru.setSelectionRange(pos, pos); } catch (e) {} }
+    });
+    var chatRetry = panel.querySelector('[data-dp-chat-retry]');
+    if (chatRetry) chatRetry.addEventListener('click', function () {
+      state.chatTersedia = null;
+      muatRingkasanChat().then(function () {
+        if (state.chatTersedia) toast('Chat dua arah sudah terhubung.');
+        else toast('Tabel chat masih belum ditemukan di Supabase pusat.');
+        render();
+      });
+    });
+    var chatInput = panel.querySelector('#dpChatInput');
+    if (chatInput) {
+      chatInput.addEventListener('input', function () {
+        state.chatDraftText = chatInput.value;
+      });
+      chatInput.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          kirimPesanChat();
+        }
+      });
+    }
+    var chatSend = panel.querySelector('#dpChatSend');
+    if (chatSend) chatSend.addEventListener('click', function () { kirimPesanChat(); });
+
+    Array.prototype.forEach.call(panel.querySelectorAll('[data-dp-tpl]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var t = state.teknisi.filter(function (x) { return x.id === state.chatShopId; })[0];
+        if (!t) return;
+        var sub = t.subscription || {};
+        var nm = t.nama_teknisi || 'Kak';
+        var knt = t.nama_aplikasi || 'konter Anda';
+        var kind = btn.dataset.dpTpl;
+        if (kind === 'konfirmasi') {
+          state.chatDraftCat = 'pembayaran';
+          state.chatDraftText = 'Terima kasih ' + nm + ', pembayaran sewa untuk ' + knt + ' sudah kami terima dan kuota aktif sudah diperpanjang.';
+        } else if (kind === 'maintenance') {
+          state.chatDraftCat = 'maintenance';
+          state.chatDraftText = 'Halo ' + nm + ', ada pemeliharaan/update aplikasi sebentar ya. Jika ada kendala setelah refresh silakan balas di sini.';
+        } else if (kind === 'komplain') {
+          state.chatDraftCat = 'komplain';
+          state.chatDraftText = 'Halo ' + nm + ', laporan kendala Anda sedang kami cek. Boleh kirim screenshot tampilan error atau ceritakan langkah terakhirnya?';
+        } else if (kind === 'selesai') {
+          state.chatDraftCat = 'maintenance';
+          state.chatDraftText = 'Halo ' + nm + ', perbaikan sudah selesai ya. Silakan tutup dan buka ulang aplikasi ' + knt + ', kabari kalau masih ada kendala.';
+        } else if (kind === 'tempo') {
+          state.chatDraftCat = 'pembayaran';
+          state.chatDraftText = 'Halo ' + nm + ', mengingatkan langganan ' + knt + ' (' + rp(sub.harga_bulanan || 49000) + '/bln) jatuh tempo ' + formatTanggal(sub.jatuh_tempo) + '. Jika sudah transfer silakan kirim bukti di sini ya.';
+        }
+        render();
+        var inp = panel.querySelector('#dpChatInput');
+        if (inp) { inp.focus(); }
+      });
+    });
+    var btnAttachCard = panel.querySelector('[data-dp-attach-card]');
+    if (btnAttachCard) btnAttachCard.addEventListener('click', function () {
+      var t = state.teknisi.filter(function (x) { return x.id === state.chatShopId; })[0];
+      if (!t) return;
+      var sub = t.subscription || {};
+      if (t.klaimPending) {
+        state.chatDraftCard = {
+          kicker: 'Klaim Bayar Pending',
+          title: t.nama_aplikasi || 'Langganan Aplikasi',
+          sub: 'Diajukan ' + formatTanggal(t.klaimPending.created_at),
+          amount: Number(t.klaimPending.jumlah) || 0,
+          claim_id: t.klaimPending.id
+        };
+      } else {
+        state.chatDraftCard = {
+          kicker: 'Info Langganan',
+          title: t.nama_aplikasi || 'Langganan Aplikasi',
+          sub: statusTeknisi(t).label + ' · Tempo ' + formatTanggal(sub.jatuh_tempo),
+          amount: Number(sub.harga_bulanan || 49000)
+        };
+      }
+      state.chatDraftCat = 'pembayaran';
+      render();
+    });
+    var btnClearCard = panel.querySelector('[data-dp-clear-card]');
+    if (btnClearCard) btnClearCard.addEventListener('click', function () {
+      state.chatDraftCard = null;
+      render();
+    });
+    var btnAttachImg = panel.querySelector('[data-dp-attach-img]');
+    var fileInput = panel.querySelector('#dpChatFile');
+    if (btnAttachImg && fileInput) {
+      btnAttachImg.addEventListener('click', function () { fileInput.click(); });
+      fileInput.addEventListener('change', function () {
+        var f = fileInput.files && fileInput.files[0];
+        fileInput.value = '';
+        if (!f) return;
+        kompresGambar(f).then(function (info) {
+          state.chatDraftImg = info;
+          render();
+        }).catch(function (err) {
+          toast((err && err.message) || 'Gambar tidak valid.');
+        });
+      });
+    }
+    var btnClearImg = panel.querySelector('[data-dp-clear-img]');
+    if (btnClearImg) btnClearImg.addEventListener('click', function () {
+      state.chatDraftImg = null;
+      render();
+    });
+    Array.prototype.forEach.call(panel.querySelectorAll('[data-dp-lightbox]'), function (btn) {
+      btn.addEventListener('click', function () {
+        tampilkanLightbox(btn.dataset.dpLightbox);
+      });
+    });
+    Array.prototype.forEach.call(panel.querySelectorAll('[data-dp-retry-msg]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var list = state.chatByShop[state.chatShopId] || [];
+        var found = list.filter(function (m) { return m.id === btn.dataset.dpRetryMsg; })[0];
+        if (found) kirimPesanChat(found);
+      });
+    });
     Array.prototype.forEach.call(panel.querySelectorAll('[data-dp-detail]'), function (btn) {
       btn.addEventListener('click', function () {
         state.detailId = btn.dataset.dpDetail;
@@ -1221,6 +2298,7 @@
     Array.prototype.forEach.call(panel.querySelectorAll('[data-dp-filter]'), function (btn) {
       btn.addEventListener('click', function () {
         state.filter = btn.dataset.dpFilter;
+        state.tab = 'ringkasan';
         render();
       });
     });
@@ -1233,7 +2311,8 @@
     if (refresh) refresh.addEventListener('click', function () { muatData(); });
     var logout = panel.querySelector('[data-dp-logout]');
     if (logout) logout.addEventListener('click', function () {
-      if (!w.confirm('Cabut sesi admin di HP ini? Daftar Pantau berikutnya dibuka lagi dengan PIN yang sama.')) return;
+      if (!w.confirm('Cabut sesi admin di HP ini? Daftar Pantau Bayar berikutnya dibuka lagi dengan PIN yang sama.')) return;
+      putusRealtimeChat();
       request('/auth/v1/logout', { method: 'POST' }).catch(function () {}).then(function () {
         simpanSesi(null);
         sesiDiingatAdmin = false;
@@ -1244,7 +2323,12 @@
         state.admin = null;
         state.teknisi = [];
         state.detailId = null;
+        state.chatShopId = null;
+        state.chatUnread = {};
+        state.chatLast = {};
+        state.chatByShop = {};
         state.error = '';
+        updateMenuBadge();
         render();
       });
     });
@@ -1386,6 +2470,12 @@
     });
   }
 
+  function refreshBadge() {
+    updateMenuBadge();
+    if (!state.admin) return;
+    if (state.chatTersedia === false) return;
+    muatRingkasanChat().then(updateMenuBadge);
+  }
   function onShow() {
     if (!state.siap) { state.siap = true; }
     muatDukungan().then(function (d) {
@@ -1393,10 +2483,25 @@
       return muatData();
     });
   }
+  function init() {
+    if (w.addEventListener) {
+      w.addEventListener('focus', function () {
+        if (state.admin && state.chatTersedia === true) {
+          muatRingkasanChat().then(function () {
+            if (state.tab === 'pesan' && state.chatShopId) muatThreadChat(state.chatShopId);
+          });
+        }
+      });
+      w.addEventListener('online', function () {
+        if (state.admin && state.chatTersedia === true) sambungRealtimeChat();
+      });
+    }
+  }
 
   w.DaftarPantauUI = {
-    init: function () {},
+    init: init,
     onShow: onShow,
+    refreshBadge: refreshBadge,
     gantiPinServer: gantiPinServer,
     _statusTeknisi: statusTeknisi,
     _test: {
@@ -1409,7 +2514,12 @@
       statusSesiAdmin: function () { return statusSesiAdmin; },
       sesiDiingatAdmin: function () { return sesiDiingatAdmin; },
       profilDiingat: profilDiingat,
-      SESSION_KEY: SESSION_KEY, DUKUNGAN_KEY: DUKUNGAN_KEY
+      SESSION_KEY: SESSION_KEY, DUKUNGAN_KEY: DUKUNGAN_KEY,
+      hitungOmzetDanTempo: hitungOmzetDanTempo,
+      linkPengingatWa: linkPengingatWa,
+      previewPesanTerakhir: previewPesanTerakhir,
+      updateMenuBadge: updateMenuBadge,
+      isChatMissingError: isChatMissingError
     },
     _hariAntara: hariAntara,
     _state: state
