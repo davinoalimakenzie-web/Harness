@@ -46,6 +46,8 @@
 
   var CHAT_BUCKET = 'pantau-chat-attachments';
   var CHAT_TABLE = 'pantau_chat_messages';
+  var SQL_MIGRATION_PATH = 'assets/sql/daftar-pantau-pusat.sql?v=20261229c';
+  var SQL_EDITOR_URL = 'https://supabase.com/dashboard/project/umqkeugyafavgjcotlrd/sql/new';
   var signedUrlCache = {}; // path -> { url, exp }
   var rtSocket = null;
   var rtHeartbeat = null;
@@ -62,7 +64,7 @@
     teknisi: [],
     cari: '',
     filter: 'semua',
-    tab: 'ringkasan', // ringkasan | pesan | tempo
+    tab: 'ringkasan', // ringkasan | pesan | tempo | maintenance
     detailId: null,
     aksesId: null,
     dukunganData: null,
@@ -83,6 +85,21 @@
     chatDraftCat: 'umum',
     chatDraftCard: null,
     chatDraftImg: null, // { blob, dataUrl, name, mime }
+    // State Aktivasi SQL Gabungan
+    sqlText: '',
+    sqlMemuat: false,
+    sqlPreview: false,
+    // State Referral (+30 hari kelipatan otomatis saat topup pertama)
+    referralTersedia: null,
+    referralCodes: {}, // shopId -> code
+    referrals: [],     // [{ referred_shop_id, referrer_shop_id, source, bonus_days, rewarded_at, created_at }]
+    // State Tab Maintenance
+    maintTersedia: null,
+    maintNotes: {},    // shopId -> { issue_status, admin_note, updated_at }
+    maintLogs: [],     // [{ id, shop_id, action, summary, created_at }]
+    maintCari: '',
+    maintFilter: 'semua', // semua | bermasalah | menunggu | referral
+    maintShopId: null,
     error: ''
   };
 
@@ -451,6 +468,161 @@
     var m = (String(err.code || '') + ' ' + String(err.mentah || err.message || '')).toLowerCase();
     return s === 404 || m.indexOf('pgrst205') >= 0 || m.indexOf('does not exist') >= 0 ||
       m.indexOf('could not find the table') >= 0 || m.indexOf('relation') >= 0;
+  }
+  function kodeReferralLokal(shop) {
+    if (!shop) return '-';
+    if (shop.id && state.referralCodes && state.referralCodes[shop.id]) {
+      return state.referralCodes[shop.id];
+    }
+    var raw = String(shop.id || shop.nama_aplikasi || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+    if (!raw) return '-';
+    return 'RF-' + raw.slice(0, 6).padEnd(6, '0');
+  }
+  function salinTeks(teks, pesanOk) {
+    var s = String(teks || '');
+    if (!s) { toast('Tidak ada teks untuk disalin.'); return Promise.resolve(false); }
+    var fallback = function () {
+      try {
+        var ta = w.document.createElement('textarea');
+        ta.value = s;
+        ta.setAttribute('readonly', 'readonly');
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        ta.style.top = '0';
+        w.document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        var ok = false;
+        try { ok = w.document.execCommand('copy'); } catch (e) {}
+        ta.remove();
+        if (ok) { toast(pesanOk || 'Berhasil disalin.'); return true; }
+      } catch (e) {}
+      toast('Gagal menyalin otomatis. Gunakan tombol Lihat Isi SQL untuk salin manual.');
+      return false;
+    };
+    if (w.navigator && w.navigator.clipboard && typeof w.navigator.clipboard.writeText === 'function') {
+      return w.navigator.clipboard.writeText(s).then(function () {
+        toast(pesanOk || 'Berhasil disalin.');
+        return true;
+      }).catch(fallback);
+    }
+    return Promise.resolve(fallback());
+  }
+  function muatSqlGabungan() {
+    if (state.sqlText) return Promise.resolve(state.sqlText);
+    state.sqlMemuat = true;
+    return w.fetch(SQL_MIGRATION_PATH, { cache: 'no-store' })
+      .then(function (res) {
+        if (!res.ok) throw new Error('Gagal membaca file SQL migrasi.');
+        return res.text();
+      })
+      .then(function (txt) {
+        state.sqlText = txt;
+        state.sqlMemuat = false;
+        return txt;
+      })
+      .catch(function (err) {
+        state.sqlMemuat = false;
+        toast((err && err.message) || 'File SQL migrasi tidak tersedia.');
+        return '';
+      });
+  }
+  function validasiPinBaru(pin) {
+    var p = String(pin || '').trim();
+    if (!/^\d{6}$/.test(p)) return 'PIN teknisi harus tepat 6 digit angka.';
+    if (/^(\d)\1{5}$/.test(p)) return 'PIN tidak boleh semua digit sama.';
+    if (p === '123456' || p === '654321' || p === '012345') return 'PIN terlalu mudah ditebak.';
+    return '';
+  }
+  function tampilkanModalPin(t, pin, modeLabel) {
+    var lama = w.document.getElementById('dpPinModal');
+    if (lama) lama.remove();
+    var wa = normalWa(t.whatsapp_norm || t.whatsapp) || String(t.whatsapp_norm || t.whatsapp || '').replace(/\D/g, '');
+    var msgWa = 'Halo ' + (t.nama_teknisi || 'Kak') + ' (' + (t.nama_aplikasi || 'Konter') + '), PIN akses aplikasi Anda telah direset oleh admin. PIN baru: ' + pin + '. Demi keamanan, segera ganti PIN Anda setelah berhasil masuk.';
+    var waUrl = wa ? ('https://wa.me/' + encodeURIComponent(wa) + '?text=' + encodeURIComponent(msgWa)) : '';
+    var d = w.document.createElement('div');
+    d.id = 'dpPinModal';
+    d.className = 'dp-popup-wrap';
+    d.innerHTML =
+      '<div class="dp-popup" style="border-color:#1fbf6b" role="dialog" aria-modal="true" aria-labelledby="dpPinModalTtl">' +
+      '<h3 id="dpPinModalTtl" style="margin:0 0 6px">' + esc(modeLabel || 'PIN Teknisi Berhasil Direset') + '</h3>' +
+      '<p style="margin:0 0 8px;font-size:13.5px;color:#b9cdc4">Sampaikan PIN ini hanya ke nomor WA terdaftar milik <b>' + esc(t.nama_aplikasi || t.nama_teknisi || 'teknisi') + '</b>. PIN tidak disimpan oleh sistem.</p>' +
+      '<div class="dp-pin-result-box"><div class="dp-pin-result-val">' + esc(pin) + '</div></div>' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">' +
+      '<button type="button" class="btn primary" id="dpPinModalCopy">Salin PIN</button>' +
+      (waUrl ? '<a class="btn dp-btn-wa dp-wa" id="dpPinModalWa" target="_blank" rel="noopener noreferrer" href="' + esc(waUrl) + '">Kirim ke WA</a>'
+        : '<button type="button" class="btn ghost" disabled>WA tidak ada</button>') +
+      '</div>' +
+      '<button type="button" class="btn ghost block" id="dpPinModalClose">Tutup</button>' +
+      '</div>';
+    w.document.body.appendChild(d);
+    var btnCopy = d.querySelector('#dpPinModalCopy');
+    if (btnCopy) btnCopy.addEventListener('click', function () {
+      salinTeks(pin, 'PIN baru disalin.');
+    });
+    var btnClose = d.querySelector('#dpPinModalClose');
+    if (btnClose) btnClose.addEventListener('click', function () { d.remove(); });
+    d.addEventListener('click', function (ev) { if (ev.target === d) d.remove(); });
+  }
+  function infoReferral(shopId) {
+    var code = kodeReferralLokal(state.teknisi.filter(function (x) { return x.id === shopId; })[0] || { id: shopId });
+    var refs = state.referrals || [];
+    var referrerRow = refs.filter(function (r) { return r.referred_shop_id === shopId; })[0] || null;
+    var referrerShop = referrerRow
+      ? (state.teknisi.filter(function (x) { return x.id === referrerRow.referrer_shop_id; })[0] || null)
+      : null;
+    var invited = refs.filter(function (r) { return r.referrer_shop_id === shopId; }).map(function (r) {
+      var target = state.teknisi.filter(function (x) { return x.id === r.referred_shop_id; })[0] || null;
+      return Object.assign({}, r, { target: target });
+    });
+    var rewardedCount = invited.filter(function (r) { return !!r.rewarded_at; }).length;
+    var pendingCount = invited.length - rewardedCount;
+    return {
+      code: code,
+      referrerRow: referrerRow,
+      referrerShop: referrerShop,
+      invited: invited,
+      rewardedCount: rewardedCount,
+      pendingCount: pendingCount,
+      bonusDaysTotal: invited.reduce(function (sum, r) {
+        return sum + (r.rewarded_at ? (Number(r.bonus_days) || 30) : 0);
+      }, 0)
+    };
+  }
+  function hitungIssueMaintenance() {
+    var total = 0;
+    (state.teknisi || []).forEach(function (t) {
+      var st = statusTeknisi(t).kode;
+      var note = state.maintNotes[t.id];
+      var iss = note ? note.issue_status : 'normal';
+      if (st === 'terkunci' || iss === 'kendala' || iss === 'pantau') total += 1;
+    });
+    return total;
+  }
+  function renderSqlActivationBox(judul, keterangan) {
+    var previewHtml = state.sqlPreview
+      ? '<pre class="dp-sql-preview" id="dpSqlPreview">' +
+        esc(state.sqlText || (state.sqlMemuat ? 'Memuat isi SQL...' : 'Klik tombol Salin SQL Gabungan untuk memuat.')) +
+        '</pre>'
+      : '';
+    return '<div class="dp-sql-box">' +
+      '<h3>' + esc(judul) + '</h3>' +
+      '<p class="hint" style="margin:0">' + esc(keterangan) + '</p>' +
+      '<ol class="dp-sql-steps">' +
+      '<li>Ketuk <b>Salin SQL Gabungan</b> di bawah (berisi Chat + Referral + Maintenance sekaligus).</li>' +
+      '<li>Buka <b>SQL Editor Supabase Pusat</b>, tempel seluruh kode SQL, lalu klik <b>Run</b>.</li>' +
+      '<li>Kembali ke sini dan ketuk <b>Periksa Ulang Koneksi</b>.</li>' +
+      '</ol>' +
+      '<div class="dp-sql-actions">' +
+      '<button type="button" class="btn primary" data-dp-copy-sql>Salin SQL Gabungan</button>' +
+      '<a class="btn dp-btn-sky dp-wa" target="_blank" rel="noopener noreferrer" href="' + esc(SQL_EDITOR_URL) + '">Buka SQL Editor</a>' +
+      '</div>' +
+      '<div class="dp-sql-actions">' +
+      '<button type="button" class="btn ghost" data-dp-toggle-sql>' + (state.sqlPreview ? 'Sembunyikan Isi SQL' : 'Lihat Isi SQL') + '</button>' +
+      '<button type="button" class="btn dp-btn-org" data-dp-sql-recheck>Periksa Ulang Koneksi</button>' +
+      '</div>' +
+      previewHtml +
+      '</div>';
   }
   function buatUuid() {
     if (w.crypto && typeof w.crypto.randomUUID === 'function') {
@@ -896,7 +1068,19 @@
         request('/rest/v1/subscription_payments?select=id,shop_id,jumlah,dibayar_pada,catatan&order=dibayar_pada.desc'),
         request('/rest/v1/rpc/server_today', { method: 'POST', body: {} }).catch(function () { return null; }),
         request('/rest/v1/dukungan_audit?select=id,shop_id,kejadian,created_at&order=created_at.desc&limit=100')
-          .catch(function () { return []; })
+          .catch(function () { return []; }),
+        request('/rest/v1/shop_referral_codes?select=shop_id,code')
+          .then(function (rows) { return { ok: true, rows: rows || [] }; })
+          .catch(function (err) { return { ok: false, missing: isChatMissingError(err), rows: [] }; }),
+        request('/rest/v1/referrals?select=id,referred_shop_id,referrer_shop_id,source,bonus_days,first_payment_id,rewarded_at,created_at&order=created_at.desc')
+          .then(function (rows) { return { ok: true, rows: rows || [] }; })
+          .catch(function (err) { return { ok: false, missing: isChatMissingError(err), rows: [] }; }),
+        request('/rest/v1/shop_maintenance_notes?select=shop_id,issue_status,admin_note,updated_at')
+          .then(function (rows) { return { ok: true, rows: rows || [] }; })
+          .catch(function (err) { return { ok: false, missing: isChatMissingError(err), rows: [] }; }),
+        request('/rest/v1/account_maintenance_logs?select=id,shop_id,action,summary,created_at&order=created_at.desc&limit=200')
+          .then(function (rows) { return { ok: true, rows: rows || [] }; })
+          .catch(function (err) { return { ok: false, missing: isChatMissingError(err), rows: [] }; })
       ]).then(function (r) {
         var shops = r[0] || [];
         var subs = {};
@@ -911,6 +1095,23 @@
           if (!bayarPerToko[p.shop_id]) bayarPerToko[p.shop_id] = [];
           bayarPerToko[p.shop_id].push(p);
         });
+        var refCodesRes = r[6] || { ok: false, rows: [] };
+        var refRowsRes = r[7] || { ok: false, rows: [] };
+        var maintNotesRes = r[8] || { ok: false, rows: [] };
+        var maintLogsRes = r[9] || { ok: false, rows: [] };
+
+        var refCodes = {};
+        refCodesRes.rows.forEach(function (rc) { if (rc && rc.shop_id) refCodes[rc.shop_id] = rc.code; });
+        state.referralCodes = refCodes;
+        state.referrals = refRowsRes.rows || [];
+        state.referralTersedia = refRowsRes.ok ? true : (refRowsRes.missing ? false : state.referralTersedia);
+
+        var maintNotes = {};
+        maintNotesRes.rows.forEach(function (mn) { if (mn && mn.shop_id) maintNotes[mn.shop_id] = mn; });
+        state.maintNotes = maintNotes;
+        state.maintLogs = maintLogsRes.rows || [];
+        state.maintTersedia = maintNotesRes.ok ? true : (maintNotesRes.missing ? false : state.maintTersedia);
+
         state.hariServer = tanggalSaja(r[4]) || hariIniWib();
         state.teknisi = shops.filter(function (shop) {
           return !shop.is_internal;
@@ -1455,6 +1656,7 @@
   function navTabsHtml(ot) {
     var unread = totalUnreadChat();
     var tempoCount = ot.overdue.length + ot.soon.length;
+    var maintCount = hitungIssueMaintenance();
     return '<div class="dp-tabs" role="tablist" aria-label="Menu Daftar Pantau Bayar">' +
       '<button type="button" class="dp-tab-btn' + (state.tab === 'ringkasan' ? ' active' : '') +
       '" data-dp-tab="ringkasan">Ringkasan</button>' +
@@ -1466,12 +1668,17 @@
       '" data-dp-tab="tempo">Tempo' +
       (tempoCount > 0 ? '<span class="dp-tab-count is-warn">' + tempoCount + '</span>' : '') +
       '</button>' +
+      '<button type="button" class="dp-tab-btn' + (state.tab === 'maintenance' ? ' active' : '') +
+      '" data-dp-tab="maintenance"><span class="dp-tab-lbl-full">Maintenance</span><span class="dp-tab-lbl-short">Maint.</span>' +
+      (maintCount > 0 ? '<span class="dp-tab-count is-warn">' + maintCount + '</span>' : '') +
+      '</button>' +
       '</div>';
   }
   function kartuTeknisi(t) {
     var sub = t.subscription || {};
     var unread = Number(state.chatUnread[t.id] || 0);
     var waUrl = linkPengingatWa(t);
+    var ref = infoReferral(t.id);
     var cls = 'dp-card' + (t.klaimPending ? ' has-pending' : '') + (unread > 0 ? ' has-unread' : '');
     return '<div class="' + cls + '">' +
       '<button type="button" class="dp-card-main" data-dp-detail="' + esc(t.id) + '">' +
@@ -1486,8 +1693,10 @@
       '<span class="dp-meta dp-tabular">' + esc(sisaTeks(t)) +
       (sub.jatuh_tempo ? ' · Tempo ' + esc(formatTanggal(sub.jatuh_tempo)) : '') +
       ' · ' + esc(rp(sub.harga_bulanan || 49000)) + '/bln</span>' +
-      '<span class="dp-meta">WA ' + esc(t.whatsapp_norm || t.whatsapp || '-') +
-      (t.urutan_pelanggan ? ' · Pelanggan ke-' + esc(t.urutan_pelanggan) : '') + '</span>' +
+      '<span class="dp-meta dp-tabular">WA ' + esc(t.whatsapp_norm || t.whatsapp || '-') +
+      ' · Ref ' + esc(ref.code) +
+      (ref.rewardedCount > 0 ? ' (+' + ref.bonusDaysTotal + ' hr)' : (ref.invited.length ? ' (' + ref.invited.length + ' diajak)' : '')) +
+      '</span>' +
       (t.klaimPending
         ? '<span class="dp-alert dp-tabular">Klaim bayar pending ' + esc(rp(t.klaimPending.jumlah)) + '</span>' : '') +
       (t.hapus_diminta_pada
@@ -1579,6 +1788,24 @@
         }).join('') + '</div>'
       : '<p class="hint" style="margin:0">Belum ada riwayat audit Mode Dukungan.</p>';
 
+    var ref = infoReferral(t.id);
+    var shareMsg = 'Halo, pakai aplikasi servis seperti ' + (t.nama_aplikasi || 'konter kami') +
+      ' yuk! Gunakan kode referral ' + ref.code + ' saat mendaftar.';
+    var refWaUrl = 'https://wa.me/?text=' + encodeURIComponent(shareMsg);
+    var refBoxHtml = '<div class="dp-ref-box">' +
+      '<div class="dp-ref-head">' +
+      '<div><div style="font-size:11.5px;color:var(--dp-txt2)">Kode Referral (1 topup = +30 hari gratis)</div>' +
+      '<div class="dp-ref-code">' + esc(ref.code) + '</div></div>' +
+      '<div class="dp-ref-btns">' +
+      '<button type="button" data-dp-copy-ref="' + esc(ref.code) + '">Salin Kode</button>' +
+      '<a class="is-wa" target="_blank" rel="noopener noreferrer" href="' + esc(refWaUrl) + '">Bagikan WA</a>' +
+      '</div></div>' +
+      '<div class="dp-ref-meta">' +
+      'Pengajak: <b>' + esc(ref.referrerShop ? (ref.referrerShop.nama_aplikasi || ref.referrerShop.nama_teknisi) : 'Tidak ada') + '</b>' +
+      (ref.referrerRow ? (ref.referrerRow.rewarded_at ? ' · Bonus +30 hr sudah cair' : ' · Menunggu topup pertama') : '') +
+      '<br>Berhasil mengajak: <b>' + ref.invited.length + ' konter</b> · Bonus cair: <b>' + ref.rewardedCount + '× (+' + ref.bonusDaysTotal + ' hr)</b>' +
+      '</div></div>';
+
     return '<div class="card dp-detail">' +
       '<button type="button" class="dp-back" data-dp-kembali>‹ Kembali ke daftar</button>' +
       '<div class="dp-card-top">' +
@@ -1597,6 +1824,7 @@
           esc(waUrl) + '">WA Pengingat 1-Klik</a>'
         : '<button type="button" class="btn ghost" disabled>WA tidak ada</button>') +
       '</div>' +
+      refBoxHtml +
       '<dl class="dp-dl">' +
       '<div><dt>Nomor WA</dt><dd class="dp-tabular">' + esc(t.whatsapp_norm || t.whatsapp || '-') + '</dd></div>' +
       '<div><dt>Verifikasi</dt><dd>' + esc(t.verifikasi_status === 'terverifikasi'
@@ -1618,12 +1846,14 @@
       (t.hapus_diminta_pada
         ? '<p class="dp-alert dp-alert-danger" style="margin-bottom:10px">Teknisi mengajukan hapus akun pada ' +
           esc(formatTanggal(t.hapus_diminta_pada)) + '.</p>' : '') +
-      '<div class="dp-action-stack">' + aksi + '</div>' +
+      '<div class="dp-action-stack">' +
+      '<button type="button" class="btn dp-btn-sky block" data-dp-open-maint="' + esc(t.id) + '">Kelola Akun, Referral &amp; Reset PIN di Maintenance</button>' +
+      aksi + '</div>' +
       '<h4 class="dp-section-ttl">Riwayat Pembayaran &amp; Klaim</h4>' +
       riwayatHtml +
       '<h4 class="dp-section-ttl">Audit Mode Dukungan</h4>' +
       auditHtml +
-      '<p class="hint" style="margin-top:14px">Aksi admin dijalankan server dengan sesi admin pusat. Konfirmasi bayar otomatis mencatat pemasukan Jasa Sewa Aplikasi di Cashflow Alima tanpa dobel.</p>' +
+      '<p class="hint" style="margin-top:14px">Aksi admin dijalankan server dengan sesi admin pusat. Konfirmasi bayar otomatis mencatat pemasukan Jasa Sewa Aplikasi di Cashflow Alima dan memproses bonus referral +30 hari bila memenuhi syarat.</p>' +
       '</div>';
   }
   function renderTabTempo(ot) {
@@ -1687,12 +1917,10 @@
   }
   function renderTabChat() {
     if (state.chatTersedia === false) {
-      return '<div class="card">' +
-        '<h3 style="margin:0 0 8px">Aktifkan Chat Dua Arah</h3>' +
-        '<p class="hint" style="margin-top:0">Tabel chat belum ditemukan di proyek Supabase pusat. ' +
-        'Jalankan file migrasi SQL <b>docs/daftar-pantau-chat.sql</b> di SQL Editor Supabase pusat agar chat dua arah, status dibaca (✓✓), dan upload bukti transfer langsung aktif.</p>' +
-        '<button type="button" class="btn primary block" data-dp-chat-retry>Periksa Ulang Koneksi Chat</button>' +
-        '</div>';
+      return renderSqlActivationBox(
+        'Aktifkan Chat, Referral & Maintenance di Supabase Pusat',
+        'Tabel chat belum ditemukan di proyek Supabase pusat. Jalankan 1 skrip SQL gabungan di bawah ini agar chat dua arah, centang dibaca (✓✓), lampiran gambar, bonus referral +30 hari, dan catatan maintenance langsung aktif.'
+      );
     }
     var q = state.chatCari.trim().toLowerCase();
     var daftar = state.teknisi.slice().sort(function (a, b) {
@@ -2021,6 +2249,195 @@
     var retryBtn = $('#dpRetryBtn');
     if (retryBtn) retryBtn.addEventListener('click', function () { muatData(); });
   }
+  function renderMaintEditor(t) {
+    var sub = t.subscription || {};
+    var note = state.maintNotes[t.id] || { issue_status: 'normal', admin_note: '' };
+    var ref = infoReferral(t.id);
+    var logs = (state.maintLogs || []).filter(function (l) { return l.shop_id === t.id; }).slice(0, 12);
+    var wa = normalWa(t.whatsapp_norm || t.whatsapp) || String(t.whatsapp_norm || t.whatsapp || '').replace(/\D/g, '');
+    var emailLogin = wa ? (wa + '@teknisi.mascim.local') : '-';
+    var referrerOpts = '<option value="">— Tidak ada pengajak —</option>' +
+      state.teknisi.filter(function (x) { return x.id !== t.id; }).map(function (x) {
+        var sel = (ref.referrerRow && ref.referrerRow.referrer_shop_id === x.id) ? ' selected' : '';
+        return '<option value="' + esc(x.id) + '"' + sel + '>' +
+          esc((x.nama_aplikasi || x.nama_teknisi || 'Konter') + ' (' + kodeReferralLokal(x) + ')') + '</option>';
+      }).join('');
+    var invitedHtml = ref.invited.length
+      ? '<div class="dp-history-list" style="margin-top:8px">' + ref.invited.map(function (r) {
+          var nm = r.target ? (r.target.nama_aplikasi || r.target.nama_teknisi || 'Konter') : r.referred_shop_id;
+          return '<div class="dp-history-row"><div><b>' + esc(nm) + '</b><span>' +
+            (r.rewarded_at ? 'Cair ' + esc(formatTanggal(r.rewarded_at)) : 'Menunggu topup pertama') + ' · via ' + esc(r.source || 'manual') +
+            '</span></div><div class="dp-history-amt ' + (r.rewarded_at ? 'is-ok' : 'is-pend') + '">' +
+            (r.rewarded_at ? '+' + (Number(r.bonus_days) || 30) + ' hr' : 'Pending') + '</div></div>';
+        }).join('') + '</div>'
+      : '<p class="hint" style="margin:6px 0 0">Belum ada konter yang terdaftar lewat kode referral ini.</p>';
+    var logsHtml = logs.length
+      ? '<div class="dp-history-list">' + logs.map(function (l) {
+          return '<div class="dp-history-row"><div><b>' + esc(l.summary || l.action) + '</b><span>' +
+            esc(formatWaktuWib(l.created_at)) + '</span></div></div>';
+        }).join('') + '</div>'
+      : '<p class="hint" style="margin:0">Belum ada riwayat perbaikan untuk akun ini.</p>';
+
+    var refLocked = !!(ref.referrerRow && ref.referrerRow.rewarded_at);
+    var sqlWarn = (state.maintTersedia === false || state.referralTersedia === false)
+      ? '<div class="dp-sql-mini"><span>Tabel catatan/referral belum aktif di Supabase pusat. Reset PIN tetap langsung bisa dipakai.</span>' +
+        '<button type="button" data-dp-copy-sql>Salin SQL</button></div>'
+      : '';
+
+    return '<div class="card dp-detail">' +
+      '<button type="button" class="dp-back" data-dp-maint-back>‹ Kembali ke tabel Maintenance</button>' +
+      sqlWarn +
+      '<div class="dp-card-top">' +
+      '<span class="dp-nama-wrap">' +
+      '<span class="dp-avatar ' + kelasAvatar(t) + '">' + esc(inisialNama(t)) + '</span>' +
+      '<span class="dp-nama-col">' +
+      '<h3>' + esc(t.nama_aplikasi || 'Konter') + '</h3>' +
+      '<span class="dp-konter">' + esc(t.nama_teknisi || '-') + ' · WA ' + esc(t.whatsapp_norm || t.whatsapp || '-') + '</span>' +
+      '</span></span>' +
+      badgeStatus(t) + '</div>' +
+      '<div class="dp-detail-actions" style="margin-top:12px">' +
+      '<button type="button" class="btn dp-btn-sky" data-dp-open-chat="' + esc(t.id) + '">💬 Buka Chat</button>' +
+      (t.whatsapp_norm || t.whatsapp
+        ? '<button type="button" class="btn dp-btn-org" data-dp-akses="' + esc(t.id) + '">🛟 Mode Dukungan</button>'
+        : '<button type="button" class="btn ghost" disabled>WA -</button>') +
+      '</div>' +
+      '<dl class="dp-dl">' +
+      '<div><dt>ID Konter</dt><dd class="dp-tabular" style="font-size:12px">' + esc(t.id) + '</dd></div>' +
+      '<div><dt>ID Pemilik</dt><dd class="dp-tabular" style="font-size:12px">' + esc(t.owner_id || '-') + '</dd></div>' +
+      '<div><dt>Email Internal Login</dt><dd style="font-size:12px">' + esc(emailLogin) + '</dd></div>' +
+      '<div><dt>Verifikasi</dt><dd>' + esc(t.verifikasi_status === 'terverifikasi' ? 'Terverifikasi' : 'Menunggu OTP') + '</dd></div>' +
+      '</dl>' +
+
+      '<div class="dp-maint-panel">' +
+      '<h4>Edit Password / Reset PIN Login Teknisi</h4>' +
+      '<p class="hint" style="margin:0 0 10px">PIN langsung di-hash aman sebelum dikirim ke server. Tidak pernah disimpan dalam teks biasa.</p>' +
+      '<div class="dp-maint-grid">' +
+      '<div><label class="dp-label" for="dpMaintPinNew" style="margin-top:0">PIN Baru (6 digit, opsional)</label>' +
+      '<input id="dpMaintPinNew" class="dp-input dp-tabular" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password" placeholder="Mis. 482913"></div>' +
+      '<div><label class="dp-label" for="dpMaintPinConf" style="margin-top:0">Ulangi PIN Baru</label>' +
+      '<input id="dpMaintPinConf" class="dp-input dp-tabular" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password" placeholder="Ulangi 6 digit"></div>' +
+      '</div>' +
+      '<div class="dp-sql-actions">' +
+      '<button type="button" class="btn primary" data-dp-maint-reset-custom="' + esc(t.id) + '" data-wa="' + esc(t.whatsapp_norm || t.whatsapp || '') + '">Simpan PIN Baru</button>' +
+      '<button type="button" class="btn dp-btn-org" data-dp-maint-reset-rand="' + esc(t.id) + '" data-wa="' + esc(t.whatsapp_norm || t.whatsapp || '') + '">Buat PIN Acak</button>' +
+      '</div></div>' +
+
+      '<div class="dp-maint-panel">' +
+      '<h4>Status Akun, Jatuh Tempo &amp; Catatan Admin</h4>' +
+      '<div class="dp-maint-grid">' +
+      '<div><label class="dp-label" for="dpMaintSubStatus" style="margin-top:0">Status Langganan</label>' +
+      '<select id="dpMaintSubStatus" class="dp-input">' +
+      [
+        ['menunggu_verifikasi', 'Menunggu verifikasi'],
+        ['trial', 'Trial'],
+        ['aktif', 'Aktif'],
+        ['masa_tenggang', 'Masa tenggang'],
+        ['berhenti', 'Berhenti / terkunci']
+      ].map(function (st) {
+        return '<option value="' + st[0] + '"' + (sub.status === st[0] ? ' selected' : '') + '>' + st[1] + '</option>';
+      }).join('') +
+      '</select></div>' +
+      '<div><label class="dp-label" for="dpMaintTempo" style="margin-top:0">Jatuh Tempo</label>' +
+      '<input id="dpMaintTempo" class="dp-input dp-tabular" type="date" value="' + esc(tanggalSaja(sub.jatuh_tempo)) + '"></div>' +
+      '</div>' +
+      '<label class="dp-label" for="dpMaintIssue" style="margin-top:2px">Status Penanganan</label>' +
+      '<select id="dpMaintIssue" class="dp-input">' +
+      [['normal', 'Normal'], ['pantau', 'Perlu Dipantau'], ['kendala', 'Sedang Bermasalah'], ['selesai', 'Selesai Diperbaiki']].map(function (it) {
+        return '<option value="' + it[0] + '"' + (note.issue_status === it[0] ? ' selected' : '') + '>' + it[1] + '</option>';
+      }).join('') +
+      '</select>' +
+      '<label class="dp-label" for="dpMaintNote" style="margin-top:2px">Catatan Masalah / Tindakan</label>' +
+      '<textarea id="dpMaintNote" class="dp-textarea" maxlength="2000" placeholder="Catat kendala akun, permintaan reset, atau hasil pengecekan...">' + esc(note.admin_note || '') + '</textarea>' +
+      '<button type="button" class="btn primary block" data-dp-maint-save="' + esc(t.id) + '"' + (state.maintTersedia === false ? ' disabled' : '') + '>Simpan Perubahan Maintenance</button>' +
+      '</div>' +
+
+      '<div class="dp-maint-panel">' +
+      '<h4>Referral Akun (+30 Hari Otomatis per Topup Pertama)</h4>' +
+      '<div class="dp-ref-head" style="margin-bottom:8px">' +
+      '<span class="dp-ref-code">' + esc(ref.code) + '</span>' +
+      '<button type="button" class="dp-maint-btn" data-dp-copy-ref="' + esc(ref.code) + '">Salin Kode</button>' +
+      '</div>' +
+      '<label class="dp-label" for="dpRefSelect" style="margin-top:4px">Pengajak (Referrer) akun ini</label>' +
+      '<select id="dpRefSelect" class="dp-input"' + (refLocked || state.referralTersedia === false ? ' disabled' : '') + '>' + referrerOpts + '</select>' +
+      (refLocked
+        ? '<p class="hint" style="margin:0 0 8px;color:#6ee7b7">Bonus +30 hari sudah cair ke pengajak sehingga relasi dikunci.</p>'
+        : '<button type="button" class="btn dp-btn-wa block" data-dp-ref-save="' + esc(t.id) + '"' + (state.referralTersedia === false ? ' disabled' : '') + '>Simpan Relasi Pengajak</button>') +
+      '<h4 style="margin:14px 0 4px;font-size:13px">Akun yang Diajak (' + ref.invited.length + ' · ' + ref.rewardedCount + ' bonus cair)</h4>' +
+      invitedHtml +
+      '</div>' +
+
+      '<h4 class="dp-section-ttl">Riwayat Perbaikan &amp; Reset Akun</h4>' +
+      logsHtml +
+      '</div>';
+  }
+  function renderTabMaintenance() {
+    if (state.maintShopId) {
+      var target = state.teknisi.filter(function (x) { return x.id === state.maintShopId; })[0];
+      if (target) return renderMaintEditor(target);
+      state.maintShopId = null;
+    }
+    var issueCount = hitungIssueMaintenance();
+    var totalBonusCair = (state.referrals || []).filter(function (r) { return !!r.rewarded_at; }).length;
+    var q = state.maintCari.trim().toLowerCase();
+    var list = state.teknisi.filter(function (t) {
+      var st = statusTeknisi(t).kode;
+      var note = state.maintNotes[t.id] || {};
+      var ref = infoReferral(t.id);
+      if (state.maintFilter === 'bermasalah' && !(st === 'terkunci' || note.issue_status === 'kendala' || note.issue_status === 'pantau')) return false;
+      if (state.maintFilter === 'menunggu' && st !== 'menunggu') return false;
+      if (state.maintFilter === 'referral' && !(ref.referrerRow || ref.invited.length)) return false;
+      if (!q) return true;
+      return [t.nama_aplikasi, t.nama_teknisi, t.whatsapp_norm || t.whatsapp, ref.code, note.admin_note || '']
+        .join(' ').toLowerCase().indexOf(q) >= 0;
+    });
+    var sqlBanner = (state.maintTersedia === false || state.referralTersedia === false)
+      ? '<div class="dp-sql-mini"><span>Aktifkan SQL gabungan agar catatan maintenance, log perbaikan &amp; bonus referral otomatis berjalan penuh.</span>' +
+        '<button type="button" data-dp-copy-sql>Salin SQL</button></div>'
+      : '';
+    var issueLabelMap = { normal: 'Normal', pantau: 'Pantau', kendala: 'Kendala', selesai: 'Selesai' };
+    var filters = [
+      ['semua', 'Semua ' + state.teknisi.length],
+      ['bermasalah', 'Bermasalah ' + issueCount],
+      ['menunggu', 'Menunggu OTP'],
+      ['referral', 'Punya Referral']
+    ];
+    var rowsHtml = list.length
+      ? '<div class="dp-maint-wrap">' +
+        '<div class="dp-maint-head"><span>Akun &amp; Teknisi</span><span>WA &amp; Status</span><span>Tempo &amp; Referral</span><span>Catatan Admin</span><span>Aksi</span></div>' +
+        list.map(function (t) {
+          var sub = t.subscription || {};
+          var st = statusTeknisi(t);
+          var note = state.maintNotes[t.id] || { issue_status: 'normal', admin_note: '' };
+          var ref = infoReferral(t.id);
+          var rowCls = 'dp-maint-row' +
+            (st.kode === 'terkunci' ? ' is-locked' : ((note.issue_status === 'kendala' || note.issue_status === 'pantau') ? ' is-issue' : ''));
+          return '<div class="' + rowCls + '">' +
+            '<div class="dp-maint-col-main"><strong>' + esc(t.nama_aplikasi || 'Konter') + '</strong>' +
+            '<span>' + esc(t.nama_teknisi || '-') + ' · ' + esc(issueLabelMap[note.issue_status] || 'Normal') + '</span></div>' +
+            '<div class="dp-maint-col-meta">' + esc(t.whatsapp_norm || t.whatsapp || '-') + '<br>' +
+            badgeStatus(t) + '</div>' +
+            '<div class="dp-maint-col-meta">Tempo ' + esc(formatTanggal(sub.jatuh_tempo)) + '<br>' +
+            'Ref ' + esc(ref.code) + (ref.rewardedCount ? ' · +' + ref.bonusDaysTotal + ' hr' : '') + '</div>' +
+            '<div class="dp-maint-col-note">' + (note.admin_note ? esc(note.admin_note.slice(0, 90)) : '— Belum ada catatan —') + '</div>' +
+            '<div class="dp-maint-col-act">' +
+            '<button type="button" class="dp-maint-btn is-edit" data-dp-maint-open="' + esc(t.id) + '">Periksa / Edit PIN</button>' +
+            '</div></div>';
+        }).join('') + '</div>'
+      : '<div class="card"><p class="hint" style="margin:0">Tidak ada akun yang cocok dengan filter maintenance ini.</p></div>';
+
+    return sqlBanner +
+      '<div class="dp-maint-stats">' +
+      '<div class="dp-maint-stat"><b>' + state.teknisi.length + '</b><span>Total akun</span></div>' +
+      '<div class="dp-maint-stat"><b class="is-org">' + issueCount + '</b><span>Perlu dicek</span></div>' +
+      '<div class="dp-maint-stat"><b class="is-grn">' + totalBonusCair + '</b><span>Bonus ref. cair</span></div>' +
+      '</div>' +
+      '<input id="dpMaintCari" class="dp-input" type="search" placeholder="Cari akun, WA, kode referral, atau catatan..." value="' + esc(state.maintCari) + '">' +
+      '<div class="dp-filters">' + filters.map(function (f) {
+        return '<button type="button" class="chip' + (state.maintFilter === f[0] ? ' on' : '') +
+          '" data-dp-maint-filter="' + f[0] + '">' + esc(f[1]) + '</button>';
+      }).join('') + '</div>' +
+      rowsHtml;
+  }
   function render() {
     var panel = $('#daftarPantauPanel');
     if (!panel) return;
@@ -2071,6 +2488,13 @@
       return;
     }
 
+    if (state.tab === 'maintenance') {
+      bodyHtml += renderTabMaintenance();
+      panel.innerHTML = bodyHtml;
+      pasangAksi(panel);
+      return;
+    }
+
     var n = ringkasan();
     var daftar = tersaring();
     var filter = [
@@ -2111,8 +2535,7 @@
         : '<div class="card"><p class="hint" style="margin:0">' +
           (state.teknisi.length
             ? 'Tidak ada teknisi yang cocok dengan pencarian/filter ini.'
-            : 'Belum ada teknisi terdaftar di server pusat.') + '</p></div>') +
-      '<button type="button" class="btn ghost block" data-dp-logout>Cabut Sesi Admin di HP Ini</button>';
+            : 'Belum ada teknisi terdaftar di server pusat.') + '</p></div>');
 
     panel.innerHTML = bodyHtml;
     var cari = $('#dpCari');
@@ -2332,6 +2755,173 @@
         render();
       });
     });
+    Array.prototype.forEach.call(panel.querySelectorAll('[data-dp-copy-sql]'), function (btn) {
+      btn.addEventListener('click', function () {
+        btn.disabled = true;
+        muatSqlGabungan().then(function (txt) {
+          btn.disabled = false;
+          if (txt) return salinTeks(txt, 'SQL gabungan disalin! Tempel & klik Run di SQL Editor Supabase pusat.');
+        });
+      });
+    });
+    var toggleSql = panel.querySelector('[data-dp-toggle-sql]');
+    if (toggleSql) toggleSql.addEventListener('click', function () {
+      state.sqlPreview = !state.sqlPreview;
+      if (state.sqlPreview && !state.sqlText) {
+        muatSqlGabungan().then(render);
+      } else {
+        render();
+      }
+    });
+    var sqlRecheck = panel.querySelector('[data-dp-sql-recheck]');
+    if (sqlRecheck) sqlRecheck.addEventListener('click', function () {
+      state.chatTersedia = null;
+      state.referralTersedia = null;
+      state.maintTersedia = null;
+      muatData().then(function () {
+        if (state.chatTersedia && state.maintTersedia && state.referralTersedia) {
+          toast('Chat, Referral & Maintenance sudah aktif sempurna!');
+        } else if (state.chatTersedia) {
+          toast('Chat sudah aktif! Sebagian tabel tambahan belum terdeteksi.');
+        } else {
+          toast('Tabel chat belum ditemukan di Supabase pusat. Pastikan SQL sudah di-Run.');
+        }
+      });
+    });
+    Array.prototype.forEach.call(panel.querySelectorAll('[data-dp-copy-ref]'), function (btn) {
+      btn.addEventListener('click', function () {
+        salinTeks(btn.dataset.dpCopyRef, 'Kode referral ' + btn.dataset.dpCopyRef + ' disalin.');
+      });
+    });
+    Array.prototype.forEach.call(panel.querySelectorAll('[data-dp-open-maint]'), function (btn) {
+      btn.addEventListener('click', function () {
+        state.detailId = null;
+        state.aksesId = null;
+        state.tab = 'maintenance';
+        state.maintShopId = btn.dataset.dpOpenMaint;
+        render();
+        w.scrollTo(0, 0);
+      });
+    });
+    Array.prototype.forEach.call(panel.querySelectorAll('[data-dp-maint-open]'), function (btn) {
+      btn.addEventListener('click', function () {
+        state.maintShopId = btn.dataset.dpMaintOpen;
+        render();
+        w.scrollTo(0, 0);
+      });
+    });
+    var maintBack = panel.querySelector('[data-dp-maint-back]');
+    if (maintBack) maintBack.addEventListener('click', function () {
+      state.maintShopId = null;
+      render();
+    });
+    var maintCari = panel.querySelector('#dpMaintCari');
+    if (maintCari) maintCari.addEventListener('input', function () {
+      state.maintCari = maintCari.value;
+      var pos = maintCari.selectionStart;
+      render();
+      var baru = panel.querySelector('#dpMaintCari');
+      if (baru) { baru.focus(); try { baru.setSelectionRange(pos, pos); } catch (e) {} }
+    });
+    Array.prototype.forEach.call(panel.querySelectorAll('[data-dp-maint-filter]'), function (btn) {
+      btn.addEventListener('click', function () {
+        state.maintFilter = btn.dataset.dpMaintFilter;
+        render();
+      });
+    });
+    Array.prototype.forEach.call(panel.querySelectorAll('[data-dp-maint-save]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var shopId = btn.dataset.dpMaintSave;
+        var st = panel.querySelector('#dpMaintSubStatus');
+        var tempo = panel.querySelector('#dpMaintTempo');
+        var issue = panel.querySelector('#dpMaintIssue');
+        var note = panel.querySelector('#dpMaintNote');
+        btn.disabled = true;
+        btn.textContent = 'Menyimpan...';
+        rpc('admin_maintenance_update_account', {
+          p_shop: shopId,
+          p_status: st ? st.value : null,
+          p_jatuh_tempo: (tempo && tempo.value) ? tempo.value : null,
+          p_note: note ? note.value : '',
+          p_issue_status: issue ? issue.value : 'normal'
+        }).then(function () {
+          toast('Perubahan maintenance tersimpan.');
+          return muatData();
+        }).catch(function (e) {
+          btn.disabled = false;
+          btn.textContent = 'Simpan Perubahan Maintenance';
+          toast((e && e.message) || 'Gagal menyimpan maintenance.');
+        });
+      });
+    });
+    Array.prototype.forEach.call(panel.querySelectorAll('[data-dp-ref-save]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var shopId = btn.dataset.dpRefSave;
+        var sel = panel.querySelector('#dpRefSelect');
+        var referrerId = (sel && sel.value) ? sel.value : null;
+        btn.disabled = true;
+        btn.textContent = 'Menyimpan...';
+        rpc('admin_set_referral', {
+          p_referred_shop: shopId,
+          p_referrer_shop: referrerId,
+          p_source: 'manual'
+        }).then(function () {
+          toast(referrerId ? 'Relasi pengajak referral disimpan.' : 'Relasi pengajak referral dilepas.');
+          return muatData();
+        }).catch(function (e) {
+          btn.disabled = false;
+          btn.textContent = 'Simpan Relasi Pengajak';
+          toast((e && e.message) || 'Gagal menyimpan referral.');
+        });
+      });
+    });
+    var jalankanResetPin = function (btn, shopId, wa, pin, label) {
+      var t = state.teknisi.filter(function (x) { return x.id === shopId; })[0] || { id: shopId, whatsapp: wa };
+      var normWa = normalWa(wa) || wa;
+      if (!normWa) { toast('Nomor WA teknisi tidak valid.'); return; }
+      var teksLama = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = 'Memproses...';
+      passwordDariPin(normWa, pin).then(function (pw) {
+        return rpc('admin_reset_pin', { p_shop: shopId, p_password_turunan: pw });
+      }).then(function () {
+        if (state.maintTersedia !== false) {
+          rpc('admin_log_maintenance_event', {
+            p_shop: shopId,
+            p_action: 'reset_pin',
+            p_summary: label + ' oleh admin'
+          }).catch(function () {});
+        }
+        toast('PIN teknisi berhasil diperbarui.');
+        tampilkanModalPin(t, pin, label);
+        return muatData();
+      }).catch(function (e) {
+        btn.disabled = false;
+        btn.textContent = teksLama;
+        toast((e && e.message) || 'Gagal mereset PIN teknisi.');
+      });
+    };
+    Array.prototype.forEach.call(panel.querySelectorAll('[data-dp-maint-reset-custom]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var p1 = panel.querySelector('#dpMaintPinNew');
+        var p2 = panel.querySelector('#dpMaintPinConf');
+        var v1 = p1 ? String(p1.value || '').trim() : '';
+        var v2 = p2 ? String(p2.value || '').trim() : '';
+        var err = validasiPinBaru(v1);
+        if (err) { toast(err); if (p1) p1.focus(); return; }
+        if (v1 !== v2) { toast('Konfirmasi PIN baru tidak cocok.'); if (p2) p2.focus(); return; }
+        if (!w.confirm('Ubah PIN login teknisi sesuai permintaan yang sudah diverifikasi lewat WA?')) return;
+        if (p1) p1.value = '';
+        if (p2) p2.value = '';
+        jalankanResetPin(btn, btn.dataset.dpMaintResetCustom, btn.dataset.wa, v1, 'PIN Baru Teknisi Disimpan');
+      });
+    });
+    Array.prototype.forEach.call(panel.querySelectorAll('[data-dp-maint-reset-rand]'), function (btn) {
+      btn.addEventListener('click', function () {
+        if (!w.confirm('Buat PIN sementara acak 6 digit untuk teknisi ini?')) return;
+        jalankanResetPin(btn, btn.dataset.dpMaintResetRand, btn.dataset.wa, pinSementara(), 'PIN Sementara Dibuat');
+      });
+    });
     Array.prototype.forEach.call(panel.querySelectorAll('[data-dp-verifikasi-otp]'), function (btn) {
       btn.addEventListener('click', function () {
         var input = panel.querySelector('#dpOtpKode');
@@ -2380,33 +2970,39 @@
     });
     Array.prototype.forEach.call(panel.querySelectorAll('[data-dp-konfirmasi]'), function (btn) {
       btn.addEventListener('click', function () {
-        if (!w.confirm('Sudah cek pembayaran masuk? Konfirmasi menambah kuota 30 hari.')) return;
+        if (!w.confirm('Sudah cek pembayaran masuk? Konfirmasi menambah kuota 30 hari & memproses bonus referral bila memenuhi syarat.')) return;
+        var shopCtx = state.teknisi.filter(function (x) {
+          return x.klaimPending && x.klaimPending.id === btn.dataset.dpKonfirmasi;
+        })[0] || null;
         jalankanAksi(btn, rpc('admin_confirm_payment', { p_claim: btn.dataset.dpKonfirmasi })
           .then(function (hasil) {
             var catat = catatPemasukanSewa(hasil);
             hasil._catat = catat;
+            if (state.referralTersedia === true && shopCtx) {
+              return rpc('admin_process_referral_bonus', {
+                p_shop: shopCtx.id,
+                p_payment_id: (hasil && hasil.payment_id) || null
+              }).then(function (refRes) {
+                hasil._referral = refRes;
+                return hasil;
+              }).catch(function () { return hasil; });
+            }
             return hasil;
           }), function (h) {
-            return h._catat && h._catat.duplicate
+            var base = h._catat && h._catat.duplicate
               ? 'Sudah terkonfirmasi sebelumnya, pemasukan tidak dobel.'
               : 'Terkonfirmasi. Pemasukan Jasa Sewa Aplikasi tercatat, Dana Kas 5%+5% masuk.';
+            if (h._referral && h._referral.rewarded) {
+              base += ' Bonus referral +' + (h._referral.bonus_days || 30) + ' hr cair untuk ' + (h._referral.referrer_name || 'pengajak') + '!';
+            }
+            return base;
           });
       });
     });
     Array.prototype.forEach.call(panel.querySelectorAll('[data-dp-reset-pin]'), function (btn) {
       btn.addEventListener('click', function () {
         if (!w.confirm('Sudah verifikasi manual bahwa yang meminta reset adalah pemilik nomor WA ini?')) return;
-        var pin = pinSementara();
-        jalankanAksi(btn, passwordDariPin(btn.dataset.wa, pin).then(function (pw) {
-          return rpc('admin_reset_pin', {
-            p_shop: btn.dataset.dpResetPin,
-            p_password_turunan: pw
-          });
-        }), function () {
-          w.alert('PIN sementara teknisi: ' + pin +
-            '\nSampaikan hanya ke nomor WA terdaftar. Teknisi wajib mengganti PIN saat masuk.');
-          return 'PIN sementara dibuat.';
-        });
+        jalankanResetPin(btn, btn.dataset.dpResetPin, btn.dataset.wa, pinSementara(), 'PIN Sementara Dibuat');
       });
     });
     Array.prototype.forEach.call(panel.querySelectorAll('[data-dp-hapus]'), function (btn) {
@@ -2519,7 +3115,11 @@
       linkPengingatWa: linkPengingatWa,
       previewPesanTerakhir: previewPesanTerakhir,
       updateMenuBadge: updateMenuBadge,
-      isChatMissingError: isChatMissingError
+      isChatMissingError: isChatMissingError,
+      kodeReferralLokal: kodeReferralLokal,
+      validasiPinBaru: validasiPinBaru,
+      infoReferral: infoReferral,
+      hitungIssueMaintenance: hitungIssueMaintenance
     },
     _hariAntara: hariAntara,
     _state: state
