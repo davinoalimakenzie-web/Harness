@@ -100,6 +100,8 @@
     maintCari: '',
     maintFilter: 'semua', // semua | bermasalah | menunggu | referral
     maintShopId: null,
+    // Filter bulan pada kartu Omzet Sewa ('YYYY-MM', kosong = bulan server berjalan)
+    omzetBulan: '',
     error: ''
   };
 
@@ -1166,6 +1168,14 @@
     return request('/rest/v1/rpc/' + nama, { method: 'POST', body: body || {} });
   }
   function catatPemasukanSewa(hasil) {
+    if (!hasil) return { skipped: true, reason: 'kosong' };
+    var nominal = Number(hasil.jumlah) || 0;
+    var penanda = String((hasil.catatan || '') + ' ' + (hasil.jenis || '') + ' ' + (hasil.tipe || '')).toLowerCase();
+    // Pengaman keuangan: bulan gratis referral / nominal <= 0 TIDAK masuk Cashflow & Dana Bank 5%+5%.
+    if (nominal <= 0 || hasil.is_bonus === true ||
+        penanda.indexOf('bonus') >= 0 || penanda.indexOf('referral') >= 0 || penanda.indexOf('gratis') >= 0) {
+      return { skipped: true, reason: 'bonus_gratis' };
+    }
     if (!w.Store || !w.Store.Tx || typeof w.Store.Tx.create !== 'function') return null;
     if (w.Store.Groups && w.Store.Groups.addGroup &&
         !(w.Store.Groups.of && w.Store.Groups.of('in', 'Jasa Sewa Aplikasi'))) {
@@ -1174,7 +1184,7 @@
     return w.Store.Tx.create({
       type: 'in',
       group: 'Jasa Sewa Aplikasi',
-      amount: Number(hasil.jumlah) || 0,
+      amount: nominal,
       date: hariIniWib(),
       note: 'Sewa aplikasi ' + (hasil.nama_toko || 'teknisi') + ' · klaim ' + hasil.claim_id
     }, 'sewa-aplikasi-' + hasil.claim_id);
@@ -1579,9 +1589,38 @@
     }
     return 'https://wa.me/' + encodeURIComponent(wa) + '?text=' + encodeURIComponent(msg);
   }
-  function hitungOmzetDanTempo() {
+  function formatBulanLabel(ym) {
+    if (!/^\d{4}-\d{2}$/.test(String(ym || ''))) return String(ym || '-');
+    var p = String(ym).split('-');
+    var nama = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    return nama[Number(p[1]) - 1] + ' ' + p[0];
+  }
+  function daftarBulanOmzet() {
+    var hariIni = state.hariServer || hariIniWib();
+    var set = {};
+    var yr = Number(hariIni.slice(0, 4));
+    var mo = Number(hariIni.slice(5, 7));
+    for (var i = 0; i < 12; i++) {
+      var d = new Date(Date.UTC(yr, mo - 1 - i, 1));
+      var ym = d.getUTCFullYear() + '-' + ('0' + (d.getUTCMonth() + 1)).slice(-2);
+      set[ym] = true;
+    }
+    (state.teknisi || []).forEach(function (t) {
+      (t.pembayaranList || []).forEach(function (p) {
+        var b = tanggalSaja(p.dibayar_pada).slice(0, 7);
+        if (/^\d{4}-\d{2}$/.test(b)) set[b] = true;
+      });
+      if (t.pembayaranTerakhir) {
+        var b2 = tanggalSaja(t.pembayaranTerakhir.dibayar_pada).slice(0, 7);
+        if (/^\d{4}-\d{2}$/.test(b2)) set[b2] = true;
+      }
+    });
+    return Object.keys(set).sort(function (a, b) { return b.localeCompare(a); });
+  }
+  function hitungOmzetDanTempo(bulanOverride) {
     var hariIni = state.hariServer || hariIniWib();
     var bulanIni = hariIni.slice(0, 7);
+    var bulanAktif = bulanOverride || state.omzetBulan || bulanIni;
     var omzetBulan = 0;
     var countBulan = 0;
     var omzetTotal = 0;
@@ -1595,7 +1634,7 @@
         bayarList.forEach(function (p) {
           var amt = Number(p.jumlah) || 0;
           omzetTotal += amt;
-          if (tanggalSaja(p.dibayar_pada).slice(0, 7) === bulanIni) {
+          if (tanggalSaja(p.dibayar_pada).slice(0, 7) === bulanAktif) {
             omzetBulan += amt;
             countBulan += 1;
           }
@@ -1603,7 +1642,7 @@
       } else if (t.pembayaranTerakhir) {
         var amtFallback = Number(t.pembayaranTerakhir.jumlah) || 0;
         omzetTotal += amtFallback;
-        if (tanggalSaja(t.pembayaranTerakhir.dibayar_pada).slice(0, 7) === bulanIni) {
+        if (tanggalSaja(t.pembayaranTerakhir.dibayar_pada).slice(0, 7) === bulanAktif) {
           omzetBulan += amtFallback;
           countBulan += 1;
         }
@@ -1620,13 +1659,27 @@
     });
     overdue.sort(function (a, b) { return a.sisa - b.sisa; });
     soon.sort(function (a, b) { return a.sisa - b.sisa; });
+
+    var refs = state.referrals || [];
+    var referralCairTotal = refs.filter(function (r) { return !!r.rewarded_at; }).length;
+    var referralCairBulan = refs.filter(function (r) {
+      return r.rewarded_at && tanggalSaja(r.rewarded_at).slice(0, 7) === bulanAktif;
+    }).length;
+    var referralPending = refs.length - referralCairTotal;
+
     return {
+      bulanIni: bulanIni,
+      bulanAktif: bulanAktif,
+      bulanOptions: daftarBulanOmzet(),
       omzetBulan: omzetBulan,
       countBulan: countBulan,
       omzetTotal: omzetTotal,
       klaimPendingRp: klaimPendingRp,
       overdue: overdue,
-      soon: soon
+      soon: soon,
+      referralCairTotal: referralCairTotal,
+      referralCairBulan: referralCairBulan,
+      referralPending: referralPending
     };
   }
   function ringkasan() {
@@ -1794,7 +1847,7 @@
     var refWaUrl = 'https://wa.me/?text=' + encodeURIComponent(shareMsg);
     var refBoxHtml = '<div class="dp-ref-box">' +
       '<div class="dp-ref-head">' +
-      '<div><div style="font-size:11.5px;color:var(--dp-txt2)">Kode Referral (1 topup = +30 hari gratis)</div>' +
+      '<div><div style="font-size:11.5px;color:var(--dp-txt2)">Kode Referral (1 topup = +30 hr gratis · Rp0 Cashflow)</div>' +
       '<div class="dp-ref-code">' + esc(ref.code) + '</div></div>' +
       '<div class="dp-ref-btns">' +
       '<button type="button" data-dp-copy-ref="' + esc(ref.code) + '">Salin Kode</button>' +
@@ -1803,7 +1856,7 @@
       '<div class="dp-ref-meta">' +
       'Pengajak: <b>' + esc(ref.referrerShop ? (ref.referrerShop.nama_aplikasi || ref.referrerShop.nama_teknisi) : 'Tidak ada') + '</b>' +
       (ref.referrerRow ? (ref.referrerRow.rewarded_at ? ' · Bonus +30 hr sudah cair' : ' · Menunggu topup pertama') : '') +
-      '<br>Berhasil mengajak: <b>' + ref.invited.length + ' konter</b> · Bonus cair: <b>' + ref.rewardedCount + '× (+' + ref.bonusDaysTotal + ' hr)</b>' +
+      '<br>Berhasil mengajak: <b>' + ref.invited.length + ' konter</b> · Bonus cair: <b>' + ref.rewardedCount + '× (+' + ref.bonusDaysTotal + ' hr)</b> · Tidak masuk Dana Bank 5%+5%' +
       '</div></div>';
 
     return '<div class="card dp-detail">' +
@@ -1915,12 +1968,25 @@
       '<button type="button" class="dp-chat-card-btn" data-dp-detail="' + esc(shopId) + '">Lihat / Konfirmasi</button>' +
       '</div>';
   }
+  function renderChatComposerHtml(disableSend, placeholder) {
+    return '<div class="dp-chat-composer">' +
+      '<input type="file" id="dpChatFile" accept="image/jpeg,image/png,image/webp" class="hidden">' +
+      '<button type="button" class="dp-comp-ico" data-dp-attach-card title="Lampirkan kartu tagihan/klaim" aria-label="Lampirkan kartu tagihan"' + (disableSend ? ' disabled' : '') + '>🧾</button>' +
+      '<button type="button" class="dp-comp-ico" data-dp-attach-img title="Lampirkan gambar bukti transfer" aria-label="Lampirkan gambar"' + (disableSend ? ' disabled' : '') + '>📎</button>' +
+      '<textarea id="dpChatInput" class="dp-comp-input" rows="1" placeholder="' + esc(placeholder || 'Ketik pesan...') + '">' + esc(state.chatDraftText) + '</textarea>' +
+      '<button type="button" class="dp-comp-send" id="dpChatSend"' + ((disableSend || state.chatMengirim) ? ' disabled' : '') + ' aria-label="Kirim pesan">➤</button>' +
+      '</div>';
+  }
   function renderTabChat() {
     if (state.chatTersedia === false) {
       return renderSqlActivationBox(
         'Aktifkan Chat, Referral & Maintenance di Supabase Pusat',
         'Tabel chat belum ditemukan di proyek Supabase pusat. Jalankan 1 skrip SQL gabungan di bawah ini agar chat dua arah, centang dibaca (✓✓), lampiran gambar, bonus referral +30 hari, dan catatan maintenance langsung aktif.'
-      );
+      ) +
+      '<div class="dp-chat-dock">' +
+      '<div class="dp-chat-dock-note"><span>Kolom pesan siap dipakai · aktifkan SQL di atas untuk mulai mengirim.</span></div>' +
+      renderChatComposerHtml(true, 'Ketik pesan (aktif setelah SQL dijalankan)...') +
+      '</div>';
     }
     var q = state.chatCari.trim().toLowerCase();
     var daftar = state.teknisi.slice().sort(function (a, b) {
@@ -2043,14 +2109,22 @@
         '<button type="button" class="dp-tpl-btn" data-dp-tpl="tempo">Pengingat Tempo</button>' +
         '</div>' +
         draftAttachHtml +
-        '<div class="dp-chat-composer">' +
-        '<input type="file" id="dpChatFile" accept="image/jpeg,image/png,image/webp" class="hidden">' +
-        '<button type="button" class="dp-comp-ico" data-dp-attach-card title="Lampirkan kartu tagihan/klaim" aria-label="Lampirkan kartu tagihan">🧾</button>' +
-        '<button type="button" class="dp-comp-ico" data-dp-attach-img title="Lampirkan gambar bukti transfer" aria-label="Lampirkan gambar">📎</button>' +
-        '<textarea id="dpChatInput" class="dp-comp-input" rows="1" placeholder="Ketik pesan...">' + esc(state.chatDraftText) + '</textarea>' +
-        '<button type="button" class="dp-comp-send" id="dpChatSend"' + (state.chatMengirim ? ' disabled' : '') + ' aria-label="Kirim pesan">➤</button>' +
-        '</div>';
+        renderChatComposerHtml(false, 'Ketik pesan...');
     }
+
+    var targetOpts = '<option value="">Pilih konter tujuan...</option>' +
+      state.teknisi.map(function (x) {
+        return '<option value="' + esc(x.id) + '"' + (state.chatShopId === x.id ? ' selected' : '') + '>' +
+          esc(x.nama_aplikasi || x.nama_teknisi || 'Konter') + '</option>';
+      }).join('');
+    var dockLuar = !activeT
+      ? '<div class="dp-chat-dock">' +
+        '<div class="dp-chat-dock-note"><span>Tujuan:</span>' +
+        '<select id="dpChatTarget" class="dp-chat-target" aria-label="Pilih konter tujuan">' + targetOpts + '</select>' +
+        '</div>' +
+        renderChatComposerHtml(false, 'Ketik pesan untuk teknisi...') +
+        '</div>'
+      : '';
 
     return '<div class="dp-chat-shell' + (activeT ? ' has-active' : '') + '">' +
       '<div class="dp-chat-sidebar">' +
@@ -2060,7 +2134,8 @@
       '<div class="dp-thread-list">' + listHtml + '</div>' +
       '</div>' +
       '<div class="dp-chat-main">' + mainHtml + '</div>' +
-      '</div>';
+      '</div>' +
+      dockLuar;
   }
   function tampilkanLightbox(url) {
     if (!url || !/^(https:|blob:|data:image\/)/i.test(url)) return;
@@ -2505,19 +2580,28 @@
       ['terkunci', 'Terkunci ' + n.terkunci],
       ['pending', 'Klaim Bayar ' + n.pending]
     ];
+    var isBulanIni = ot.bulanAktif === ot.bulanIni;
+    var judulOmzet = isBulanIni ? 'Omzet sewa bulan ini' : ('Omzet sewa ' + formatBulanLabel(ot.bulanAktif));
+    var bulanOptsHtml = ot.bulanOptions.map(function (ym) {
+      var lbl = ym === ot.bulanIni ? ('Bulan ini (' + formatBulanLabel(ym) + ')') : formatBulanLabel(ym);
+      return '<option value="' + esc(ym) + '"' + (ym === ot.bulanAktif ? ' selected' : '') + '>' + esc(lbl) + '</option>';
+    }).join('');
     bodyHtml +=
       '<div class="dp-hero">' +
       '<div class="dp-hero-top">' +
-      '<div><div class="dp-hero-lbl">Omzet sewa bulan ini</div>' +
+      '<div><div class="dp-hero-lbl">' + esc(judulOmzet) + '</div>' +
       '<div class="dp-hero-val">' + esc(rp(ot.omzetBulan)) + '</div>' +
-      '<div class="dp-hero-sub">' + ot.countBulan + ' pembayaran bulan ini · ' +
+      '<div class="dp-hero-sub">' + ot.countBulan + ' pembayaran · ' +
       n.total + ' konter terdaftar</div></div>' +
+      '<div class="dp-hero-controls">' +
+      '<select id="dpOmzetBulan" class="dp-month-select" aria-label="Pilih bulan omzet">' + bulanOptsHtml + '</select>' +
       '<button type="button" class="dp-hero-refresh" data-dp-refresh aria-label="Muat ulang data">↻</button>' +
-      '</div>' +
+      '</div></div>' +
       '<div class="dp-hero-stats">' +
       '<div class="dp-hero-stat"><span>Total omzet</span><b>' + esc(rp(ot.omzetTotal)) + '</b></div>' +
       '<div class="dp-hero-stat"><span>Klaim pending</span><b class="is-org">' + esc(rp(ot.klaimPendingRp)) + '</b></div>' +
       '<div class="dp-hero-stat"><span>Tempo ≤7 hr</span><b class="is-sky">' + (ot.overdue.length + ot.soon.length) + ' konter</b></div>' +
+      '<button type="button" class="dp-hero-stat dp-hero-stat-btn" data-dp-goto-ref title="Lihat daftar referral"><span>Referral</span><b class="is-grn">' + ot.referralCairTotal + ' bonus</b></button>' +
       '</div></div>' +
       '<div class="dp-summary">' +
       '<button type="button" class="dp-kpi-btn k-org' + (state.filter === 'menunggu' ? ' active' : '') + '" data-dp-filter="menunggu"><b>' + n.menunggu + '</b>Menunggu</button>' +
@@ -2605,6 +2689,26 @@
         render();
       });
     });
+    var omzetBulanSel = panel.querySelector('#dpOmzetBulan');
+    if (omzetBulanSel) omzetBulanSel.addEventListener('change', function () {
+      state.omzetBulan = omzetBulanSel.value;
+      render();
+    });
+    var gotoRef = panel.querySelector('[data-dp-goto-ref]');
+    if (gotoRef) gotoRef.addEventListener('click', function () {
+      state.tab = 'maintenance';
+      state.maintShopId = null;
+      state.maintFilter = 'referral';
+      render();
+    });
+    var chatTarget = panel.querySelector('#dpChatTarget');
+    if (chatTarget) chatTarget.addEventListener('change', function () {
+      var id = chatTarget.value;
+      if (!id) return;
+      state.chatShopId = id;
+      render();
+      muatThreadChat(id);
+    });
     var chatInput = panel.querySelector('#dpChatInput');
     if (chatInput) {
       chatInput.addEventListener('input', function () {
@@ -2613,12 +2717,18 @@
       chatInput.addEventListener('keydown', function (e) {
         if (e.key === 'Enter' && !e.shiftKey) {
           e.preventDefault();
+          if (state.chatTersedia === false) { toast('Aktifkan SQL chat terlebih dahulu.'); return; }
+          if (!state.chatShopId) { toast('Pilih konter tujuan dulu di atas kolom pesan.'); return; }
           kirimPesanChat();
         }
       });
     }
     var chatSend = panel.querySelector('#dpChatSend');
-    if (chatSend) chatSend.addEventListener('click', function () { kirimPesanChat(); });
+    if (chatSend) chatSend.addEventListener('click', function () {
+      if (state.chatTersedia === false) { toast('Aktifkan SQL chat terlebih dahulu.'); return; }
+      if (!state.chatShopId) { toast('Pilih konter tujuan dulu di atas kolom pesan.'); return; }
+      kirimPesanChat();
+    });
 
     Array.prototype.forEach.call(panel.querySelectorAll('[data-dp-tpl]'), function (btn) {
       btn.addEventListener('click', function () {
@@ -2989,11 +3099,16 @@
             }
             return hasil;
           }), function (h) {
-            var base = h._catat && h._catat.duplicate
-              ? 'Sudah terkonfirmasi sebelumnya, pemasukan tidak dobel.'
-              : 'Terkonfirmasi. Pemasukan Jasa Sewa Aplikasi tercatat, Dana Kas 5%+5% masuk.';
+            var base;
+            if (h._catat && h._catat.skipped && h._catat.reason === 'bonus_gratis') {
+              base = 'Terkonfirmasi sebagai bonus gratis Rp0 (tidak masuk Cashflow & Dana Bank 5%+5%).';
+            } else if (h._catat && h._catat.duplicate) {
+              base = 'Sudah terkonfirmasi sebelumnya, pemasukan tidak dobel.';
+            } else {
+              base = 'Terkonfirmasi. Pemasukan Jasa Sewa Aplikasi tercatat, Dana Kas 5%+5% masuk.';
+            }
             if (h._referral && h._referral.rewarded) {
-              base += ' Bonus referral +' + (h._referral.bonus_days || 30) + ' hr cair untuk ' + (h._referral.referrer_name || 'pengajak') + '!';
+              base += ' Bonus referral +' + (h._referral.bonus_days || 30) + ' hr gratis cair untuk ' + (h._referral.referrer_name || 'pengajak') + ' (Rp0 Cashflow).';
             }
             return base;
           });
@@ -3119,7 +3234,10 @@
       kodeReferralLokal: kodeReferralLokal,
       validasiPinBaru: validasiPinBaru,
       infoReferral: infoReferral,
-      hitungIssueMaintenance: hitungIssueMaintenance
+      hitungIssueMaintenance: hitungIssueMaintenance,
+      catatPemasukanSewa: catatPemasukanSewa,
+      daftarBulanOmzet: daftarBulanOmzet,
+      formatBulanLabel: formatBulanLabel
     },
     _hariAntara: hariAntara,
     _state: state
