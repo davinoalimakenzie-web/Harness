@@ -929,6 +929,145 @@ setInterval(() => {
   }
 }, 15 * 60 * 1000);
 
+/* ---------------- API Google Maps Places (New) Proxy ---------------- */
+const MAPS_TARGET_PLACE = {
+  query: 'Intika Gadget (Servis HP)',
+  latitude: -6.8121471,
+  longitude: 110.8423637,
+  radiusMeters: 500.0,
+  fallbackUrl: 'https://www.google.com/maps/place/Intika+Gadget+(Servis+HP)/@-6.8123034,110.8419787,15z/data=!4m6!3m5!1s0x2e70c52dd2ca2039:0x89c4d0ccdb60b36c!8m2!3d-6.8121471!4d110.8423637!16s%2Fg%2F11tjvfbtd3'
+};
+const MAPS_CACHE_TTL_MS = 10 * 60 * 1000;
+const MAPS_FORCE_COOLDOWN_MS = 15 * 1000;
+const MAPS_QUOTA_HELP_URL = 'https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors';
+let mapsStatsCache = null;
+let mapsStatsFetchedAt = 0;
+let mapsLastAttemptAt = 0;
+
+function pickClosestPlace(places, targetLat, targetLng) {
+  if (!Array.isArray(places) || !places.length) return null;
+  const distSq = (p) => {
+    const lat = p && p.location && typeof p.location.latitude === 'number' ? p.location.latitude : NaN;
+    const lng = p && p.location && typeof p.location.longitude === 'number' ? p.location.longitude : NaN;
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return Infinity;
+    const dLat = lat - targetLat;
+    const dLng = lng - targetLng;
+    return dLat * dLat + dLng * dLng;
+  };
+  const namedMatches = places.filter((p) => {
+    const nm = String((p && p.displayName && p.displayName.text) || '').toLowerCase();
+    return nm.includes('intika');
+  });
+  const pool = namedMatches.length ? namedMatches : places;
+  return pool.slice().sort((a, b) => distSq(a) - distSq(b))[0] || null;
+}
+
+app.get('/api/maps/place-stats', async (req, res) => {
+  const apiKey = (process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '').trim();
+  if (!apiKey) {
+    return res.status(503).json({
+      ok: false,
+      error: 'Kunci Google Maps API belum tersedia di server.'
+    });
+  }
+
+  const now = Date.now();
+  const force = req.query.force === '1';
+  if (mapsStatsCache) {
+    const ageMs = now - mapsStatsFetchedAt;
+    if ((!force && ageMs < MAPS_CACHE_TTL_MS) || (force && (now - mapsLastAttemptAt) < MAPS_FORCE_COOLDOWN_MS)) {
+      return res.json({ ...mapsStatsCache, cached: true });
+    }
+  }
+
+  mapsLastAttemptAt = now;
+  try {
+    const upstream = await fetch('https://places.googleapis.com/v1/places:searchText', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Goog-Api-Key': apiKey,
+        'X-Goog-FieldMask': 'places.id,places.displayName,places.location,places.rating,places.userRatingCount,places.googleMapsUri',
+        'X-Goog-Maps-Solution-ID': 'gmp_mcp_codeassist_v1_aistudio'
+      },
+      body: JSON.stringify({
+        textQuery: MAPS_TARGET_PLACE.query,
+        languageCode: 'id',
+        regionCode: 'ID',
+        pageSize: 5,
+        locationBias: {
+          circle: {
+            center: {
+              latitude: MAPS_TARGET_PLACE.latitude,
+              longitude: MAPS_TARGET_PLACE.longitude
+            },
+            radius: MAPS_TARGET_PLACE.radiusMeters
+          }
+        }
+      }),
+      signal: AbortSignal.timeout(10000)
+    });
+
+    const data = await upstream.json().catch(() => null);
+    if (!upstream.ok) {
+      const apiStatus = data && data.error && data.error.status ? String(data.error.status) : '';
+      const rawMsg = data && data.error && data.error.message ? String(data.error.message) : '';
+      const isQuota = upstream.status === 429 || apiStatus === 'RESOURCE_EXHAUSTED';
+      if (isQuota) {
+        return res.status(429).json({
+          ok: false,
+          quotaExceeded: true,
+          status: apiStatus || 'RESOURCE_EXHAUSTED',
+          error: 'Kuota demo Google Maps sementara habis. Coba lagi nanti atau atur kunci API Anda.',
+          helpUrl: MAPS_QUOTA_HELP_URL
+        });
+      }
+      return res.status(upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502).json({
+        ok: false,
+        status: apiStatus || ('HTTP_' + upstream.status),
+        error: rawMsg ? cleanText(rawMsg.replace(apiKey, '[redacted]'), 180) : 'Gagal mengambil data Google Maps.'
+      });
+    }
+
+    const place = pickClosestPlace(data && data.places, MAPS_TARGET_PLACE.latitude, MAPS_TARGET_PLACE.longitude);
+    if (!place) {
+      return res.status(404).json({
+        ok: false,
+        error: 'Lokasi Intika Gadget (Servis HP) tidak ditemukan di Google Maps.'
+      });
+    }
+
+    const userRatingCount = Number.isFinite(Number(place.userRatingCount))
+      ? Math.max(0, Math.round(Number(place.userRatingCount)))
+      : null;
+    const rating = Number.isFinite(Number(place.rating))
+      ? Number(place.rating)
+      : null;
+    const safeUrl = (typeof place.googleMapsUri === 'string' && /^https:\/\/(www\.)?(google\.com\/maps|maps\.google\.com|maps\.app\.goo\.gl)\b/i.test(place.googleMapsUri))
+      ? place.googleMapsUri
+      : MAPS_TARGET_PLACE.fallbackUrl;
+
+    const payload = {
+      ok: true,
+      placeId: place.id || null,
+      name: (place.displayName && place.displayName.text) || MAPS_TARGET_PLACE.query,
+      rating,
+      userRatingCount,
+      mapsUrl: safeUrl,
+      fetchedAt: new Date(now).toISOString(),
+      cached: false
+    };
+    mapsStatsCache = payload;
+    mapsStatsFetchedAt = now;
+    return res.json(payload);
+  } catch (err) {
+    return res.status(502).json({
+      ok: false,
+      error: 'Koneksi ke Google Maps timeout atau gagal. Silakan coba lagi atau isi manual.'
+    });
+  }
+});
+
 app.use('/api', (_req, res) => {
   res.status(404).json({ ok: false, error: 'Endpoint API tidak ditemukan' });
 });

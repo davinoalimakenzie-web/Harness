@@ -24,10 +24,14 @@
   var _nineAmTimer = null;
   var _checkReminderFn = null;
   var _pendingPopupDate = '';
+  var _mapsFetching = false;
+  var _mapsErrorLatched = false;
+  var _mapsAutoTriedMonth = {};
   var payrollData = {
     mapsBefore: 1160,
     mapsAfter: '',
     mapsBeforeManual: false,
+    mapsMeta: null,
     bonusMapsCount: 0,
     bonusUnitRp: 0,
     bonusBon: 0,
@@ -193,6 +197,7 @@
           mapsBefore: resolved.value,
           mapsAfter: '',
           mapsBeforeManual: false,
+          mapsMeta: null,
           bonusMapsCount: 0,
           bonusUnitCount: 0,
           bonusUnitRp: 0,
@@ -232,6 +237,7 @@
         mapsBefore: resolvedDef.value,
         mapsAfter: '',
         mapsBeforeManual: false,
+        mapsMeta: null,
         bonusMapsCount: 0,
         bonusUnitCount: 0,
         bonusUnitRp: 0,
@@ -290,6 +296,152 @@
     }
     var selTier = $('#wfSelDisciplineTier');
     if (selTier) selTier.value = payrollData.disciplineTier || 'auto';
+    renderMapsMetaUI();
+  }
+
+  function formatMapsSyncTime(isoStr) {
+    if (!isoStr) return '';
+    try {
+      var d = new Date(isoStr);
+      if (isNaN(d.getTime())) return '';
+      return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function isSafeMapsUrl(url) {
+    return typeof url === 'string' && /^https:\/\/(www\.)?(google\.com\/maps|maps\.google\.com|maps\.app\.goo\.gl)\b/i.test(url);
+  }
+
+  function renderMapsMetaUI() {
+    var elMeta = $('#wfMapsMeta');
+    if (!elMeta) return;
+    while (elMeta.firstChild) elMeta.removeChild(elMeta.firstChild);
+    var m = payrollData.mapsMeta;
+    if (!m || (m.rating == null && m.userRatingCount == null)) {
+      elMeta.classList.add('hidden');
+      return;
+    }
+    var parts = [];
+    if (m.rating != null) {
+      parts.push('★ ' + Number(m.rating).toFixed(1).replace('.', ','));
+    }
+    if (m.userRatingCount != null) {
+      parts.push(Number(m.userRatingCount).toLocaleString('id-ID') + ' ulasan');
+    }
+    var tm = formatMapsSyncTime(m.fetchedAt);
+    if (tm) parts.push('sync ' + tm);
+    var txt = document.createElement('span');
+    txt.textContent = parts.join(' · ');
+    elMeta.appendChild(txt);
+    if (isSafeMapsUrl(m.mapsUrl)) {
+      var sep = document.createElement('span');
+      sep.textContent = '·';
+      elMeta.appendChild(sep);
+      var lnk = document.createElement('a');
+      lnk.href = m.mapsUrl;
+      lnk.target = '_blank';
+      lnk.rel = 'noopener noreferrer';
+      lnk.textContent = 'Maps ↗';
+      elMeta.appendChild(lnk);
+    }
+    elMeta.classList.remove('hidden');
+  }
+
+  function setMapsQuotaNotice(message, helpUrl) {
+    var el = $('#wfMapsQuotaNotice');
+    if (!el) return;
+    while (el.firstChild) el.removeChild(el.firstChild);
+    if (!message) {
+      el.classList.add('hidden');
+      return;
+    }
+    var span = document.createElement('span');
+    span.textContent = message + ' ';
+    el.appendChild(span);
+    if (typeof helpUrl === 'string' && /^https:\/\/developers\.google\.com\//i.test(helpUrl)) {
+      var a = document.createElement('a');
+      a.href = helpUrl;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = 'Info kuota';
+      el.appendChild(a);
+    }
+    el.classList.remove('hidden');
+  }
+
+  function setMapsRefreshBusy(busy) {
+    var btn = $('#wfBtnRefreshMaps');
+    if (!btn) return;
+    btn.disabled = !!busy;
+    btn.classList.toggle('is-loading', !!busy);
+  }
+
+  function refreshMapsAfter(opts) {
+    var force = !!(opts && opts.force);
+    var silent = !!(opts && opts.silent);
+    if (_mapsFetching) return;
+    if (!force && _mapsErrorLatched) return;
+    _mapsFetching = true;
+    setMapsRefreshBusy(true);
+    if (force) setMapsQuotaNotice('', '');
+
+    var reqUrl = '/api/maps/place-stats' + (force ? '?force=1' : '');
+    fetch(reqUrl, { method: 'GET', headers: { Accept: 'application/json' } })
+      .then(function (resp) {
+        return resp.json().catch(function () { return null; }).then(function (data) {
+          return { status: resp.status, ok: resp.ok, data: data };
+        });
+      })
+      .then(function (res) {
+        if (!res.ok || !res.data || !res.data.ok) {
+          if (res.status === 429 || res.status === 403 || res.status === 400) {
+            _mapsErrorLatched = true;
+          }
+          var errMsg = (res.data && res.data.error) || 'Gagal mengambil data Google Maps.';
+          if (res.data && res.data.quotaExceeded) {
+            setMapsQuotaNotice(errMsg, res.data.helpUrl);
+          } else if (!silent) {
+            setMapsQuotaNotice(errMsg, '');
+          }
+          if (!silent && w.App && w.App.toast) w.App.toast(errMsg);
+          return;
+        }
+
+        _mapsErrorLatched = false;
+        setMapsQuotaNotice('', '');
+        var d = res.data;
+        payrollData.mapsMeta = {
+          name: d.name || '',
+          rating: d.rating != null ? Number(d.rating) : null,
+          userRatingCount: d.userRatingCount != null ? Number(d.userRatingCount) : null,
+          mapsUrl: d.mapsUrl || '',
+          fetchedAt: d.fetchedAt || new Date().toISOString()
+        };
+        if (d.userRatingCount != null && Number.isFinite(Number(d.userRatingCount))) {
+          payrollData.mapsAfter = Math.max(0, Math.round(Number(d.userRatingCount)));
+          syncMapsCountFromBeforeAfter();
+        }
+        saveMonthData();
+        syncFormInputsFromState();
+        renderPayrollSlip(calculateSummary());
+        if (!silent && w.App && w.App.toast) {
+          var starTxt = d.rating != null ? ' (★ ' + Number(d.rating).toFixed(1).replace('.', ',') + ')' : '';
+          var countTxt = d.userRatingCount != null ? Number(d.userRatingCount).toLocaleString('id-ID') : '-';
+          w.App.toast('Maps After diperbarui: ' + countTxt + starTxt);
+        }
+        if (!silent && TG && typeof TG.haptic === 'function') TG.haptic('success');
+      })
+      .catch(function () {
+        if (!silent && w.App && w.App.toast) {
+          w.App.toast('Tidak bisa terhubung ke server Google Maps. Isi manual jika offline.');
+        }
+      })
+      .finally(function () {
+        _mapsFetching = false;
+        setMapsRefreshBusy(false);
+      });
   }
 
   function exportAllWorkflow() {
@@ -1187,6 +1339,12 @@
         renderPayrollSlip(calculateSummary());
       });
     }
+    var btnRefreshMaps = $('#wfBtnRefreshMaps');
+    if (btnRefreshMaps) {
+      btnRefreshMaps.addEventListener('click', function () {
+        refreshMapsAfter({ force: true, silent: false });
+      });
+    }
 
     // Bonus Unit Input (hanya Jumlah Unit — nominal dihitung otomatis)
     var inUnitCount = $('#wfInBonusUnitCount');
@@ -1978,6 +2136,11 @@
     if (tabId === 'payroll' && curMonth) {
       syncFormInputsFromState();
       renderPayrollSlip(calculateSummary());
+      var isAfterEmpty = payrollData.mapsAfter === '' || payrollData.mapsAfter == null;
+      if (isAfterEmpty && !_mapsAutoTriedMonth[curMonth] && !_mapsErrorLatched) {
+        _mapsAutoTriedMonth[curMonth] = true;
+        refreshMapsAfter({ force: false, silent: true });
+      }
     }
     if ((tabId === 'absensi' || tabId === 'payroll') && w.Sync && typeof w.Sync.pullWorkflow === 'function') {
       try { w.Sync.pullWorkflow(true); } catch (eWfTabPull) {}

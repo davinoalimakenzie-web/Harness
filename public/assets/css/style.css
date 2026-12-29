@@ -9318,11 +9318,104 @@ body.tf-standalone-mode #app {
   display: none;
 }
 
+/* Dana Bank — Kartu interaktif sebagai tombol aksi */
+.vb-fund-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.vb-fund-card {
+  appearance: none;
+  -webkit-appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  text-align: left;
+  width: 100%;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 11px 12px;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  transition: transform 0.12s ease, border-color 0.16s ease, background 0.16s ease;
+}
+
+.vb-fund-card:active {
+  transform: scale(0.975);
+}
+
+.vb-fund-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.vb-fund-darurat {
+  border-color: rgba(59, 130, 246, 0.34);
+  background: linear-gradient(180deg, rgba(59, 130, 246, 0.11), rgba(255, 255, 255, 0.04));
+}
+
+.vb-fund-darurat:hover {
+  border-color: rgba(59, 130, 246, 0.62);
+}
+
+.vb-fund-sdh {
+  border-color: rgba(16, 185, 129, 0.34);
+  background: linear-gradient(180deg, rgba(16, 185, 129, 0.11), rgba(255, 255, 255, 0.04));
+}
+
+.vb-fund-sdh:hover {
+  border-color: rgba(16, 185, 129, 0.62);
+}
+
+.vb-fund-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.vb-fund-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-2);
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vb-fund-val {
+  display: block;
+  font-size: 16px;
+  font-weight: 750;
+  margin-top: 5px;
+  line-height: 1.25;
+}
+
+.vb-fund-val.is-accent {
+  color: var(--accent);
+}
+
+.vb-fund-val.is-success {
+  color: var(--success);
+}
+
+.vb-fund-hint {
+  font-size: 10.5px;
+  color: var(--text-2);
+  display: block;
+  margin-top: 3px;
+  opacity: 0.9;
+}
+
 /* Maps 1 Baris Sejajar Tanpa Melewati Garis Tepi */
 #wfPane-payroll .wf-pr-maps-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
+  align-items: start;
   gap: clamp(5px, 1.8vw, 8px);
 }
 
@@ -9331,11 +9424,20 @@ body.tf-standalone-mode #app {
   display: inline-flex;
   align-items: center;
   white-space: nowrap;
+  margin-top: 12px;
+}
+
+#wfPane-payroll .wf-pr-maps-col {
+  min-width: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
 }
 
 #wfPane-payroll .wf-pr-maps-pair {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.28fr);
   gap: clamp(4px, 1.4vw, 6px);
   min-width: 0;
   width: 100%;
@@ -9356,6 +9458,14 @@ body.tf-standalone-mode #app {
   line-height: 1;
 }
 
+#wfPane-payroll .wf-maps-after-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  width: 100%;
+}
+
 #wfPane-payroll .wf-pr-maps-field .wf-pr-input {
   width: 100%;
   min-width: 0;
@@ -9365,11 +9475,94 @@ body.tf-standalone-mode #app {
   font-size: clamp(12px, 3.2vw, 13.5px);
 }
 
+#wfPane-payroll .wf-maps-after-wrap .wf-pr-input {
+  flex: 1 1 auto;
+}
+
+#wfPane-payroll .wf-maps-refresh-btn {
+  flex: 0 0 clamp(25px, 3.4dvh, 29px);
+  width: clamp(25px, 3.4dvh, 29px);
+  height: clamp(25px, 3.4dvh, 29px);
+  border-radius: 7px;
+  border: 1px solid rgba(16, 185, 129, 0.42);
+  background: rgba(16, 185, 129, 0.14);
+  color: #6ee7b7;
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.16s ease, border-color 0.16s ease;
+}
+
+#wfPane-payroll .wf-maps-refresh-btn:hover:not(:disabled) {
+  background: rgba(16, 185, 129, 0.24);
+  border-color: rgba(52, 211, 153, 0.72);
+}
+
+#wfPane-payroll .wf-maps-refresh-btn:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+#wfPane-payroll .wf-maps-refresh-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+#wfPane-payroll .wf-maps-refresh-btn.is-loading {
+  animation: wfMapsSpin 0.85s linear infinite;
+}
+
+@keyframes wfMapsSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+#wfPane-payroll .wf-maps-meta {
+  font-size: clamp(9.5px, 2.5vw, 10.5px);
+  line-height: 1.25;
+  color: #94a3b8;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+#wfPane-payroll .wf-maps-meta.hidden,
+#wfPane-payroll .wf-maps-quota-notice.hidden {
+  display: none;
+}
+
+#wfPane-payroll .wf-maps-meta a {
+  color: #6ee7b7;
+  text-decoration: none;
+  font-weight: 600;
+}
+
+#wfPane-payroll .wf-maps-quota-notice {
+  font-size: 10px;
+  line-height: 1.3;
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: 6px;
+  padding: 4px 6px;
+}
+
+#wfPane-payroll .wf-maps-quota-notice a {
+  color: #fde68a;
+  text-decoration: underline;
+}
+
 #wfPane-payroll .wf-pr-maps-row .wf-pr-row-val {
   height: clamp(26px, 3.6dvh, 30px);
   max-width: none;
   display: inline-flex;
   align-items: center;
+  margin-top: 12px;
 }
 
 #wfPane-payroll .wf-maps-inp.wf-maps-inp-frozen,
