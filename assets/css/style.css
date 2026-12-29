@@ -11385,4 +11385,119 @@ body.app-locked #app {
 }
 .dp-chat-target:focus{border-color:var(--dp-grn)}
 
+/* =====================================================================
+   NAVA TRADER PRO — AI Stock Analyzer, Honest Freshness & Backtest V1/V2
+   ===================================================================== */
+
+/* Sembunyikan lencana versi mengambang saat overlay NAVA TRADER terbuka */
+body.nt-open #versiAlima{ display:none !important; }
+
+.nt-num{ font-variant-numeric:tabular-nums; }
+.nt-muted{ color:var(--text-2, #9ab0a7); font-weight:500; }
+.nt-mt8{ margin-top:8px; }
+.nt-subhead{ margin-top:10px; font-size:11.5px; opacity:.9; }
+.nt-tagline.is-warn{ color:#fca5a5; border-bottom-color:rgba(239,68,68,.35); background:rgba(127,29,29,.22); }
+
+/* Badge tipe data jujur */
+.nt-rbadge.nt-rt-delayed{ color:#451a03; background:#fbbf24; }
+.nt-rbadge.nt-rt-eod{ color:#e2e8f0; background:#334155; border:1px solid rgba(148,163,184,.35); }
+.nt-rbadge.nt-rt-stale{ color:#fff; background:#b91c1c; }
+.nt-rbadge.nt-rt-unavail{ color:#f1f5f9; background:#475569; }
+
+/* Market Regime 4 state */
+.nt-regime-pill{
+  display:inline-block; padding:3px 9px; border-radius:999px;
+  font-size:10.5px; font-weight:800; letter-spacing:.03em; text-transform:uppercase;
+}
+.nt-reg-bull{ background:rgba(16,185,129,.2); color:#6ee7b7; border:1px solid rgba(16,185,129,.45); }
+.nt-reg-bear{ background:rgba(239,68,68,.2); color:#fca5a5; border:1px solid rgba(239,68,68,.45); }
+.nt-reg-vol{ background:rgba(245,158,11,.22); color:#fcd34d; border:1px solid rgba(245,158,11,.5); }
+.nt-reg-side{ background:rgba(148,163,184,.18); color:#cbd5e1; border:1px solid rgba(148,163,184,.38); }
+
+/* Grid ringkasan 7 AI Signal */
+.nt-sum-ai{ display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin-bottom:8px; }
+.nt-sum-ai .nt-sumcell{ cursor:pointer; background:rgba(15,26,22,.65); transition:border-color .15s, transform .12s; }
+.nt-sum-ai .nt-sumcell.on{ outline:2px solid #34d399; outline-offset:-1px; }
+@media (max-width:360px){
+  .nt-sum-ai{ grid-template-columns:repeat(3,1fr); }
+}
+
+/* Warna 7 AI Signal + DATA_BLOCKED */
+.nt-tag.nt-sig-BUY, .nt-sumcell.nt-sig-BUY b{ color:#34d399; }
+.nt-tag.nt-sig-BUY{ background:rgba(16,185,129,.18); border:1px solid rgba(16,185,129,.42); }
+.nt-row.nt-sig-BUY{ border-left:3px solid #10b981; }
+
+.nt-tag.nt-sig-ACCUMULATION, .nt-sumcell.nt-sig-ACCUMULATION b{ color:#2dd4bf; }
+.nt-tag.nt-sig-ACCUMULATION{ background:rgba(20,184,166,.16); border:1px solid rgba(45,212,191,.38); }
+.nt-row.nt-sig-ACCUMULATION{ border-left:3px solid #14b8a6; }
+
+.nt-tag.nt-sig-HOLD, .nt-sumcell.nt-sig-HOLD b{ color:#60a5fa; }
+.nt-tag.nt-sig-HOLD{ background:rgba(59,130,246,.16); border:1px solid rgba(96,165,250,.38); }
+.nt-row.nt-sig-HOLD{ border-left:3px solid #3b82f6; }
+
+.nt-tag.nt-sig-WAIT, .nt-sumcell.nt-sig-WAIT b{ color:#fbbf24; }
+.nt-tag.nt-sig-WAIT{ background:rgba(245,158,11,.15); border:1px solid rgba(251,191,36,.38); }
+.nt-row.nt-sig-WAIT{ border-left:3px solid #f59e0b; }
+
+.nt-tag.nt-sig-REDUCE, .nt-sumcell.nt-sig-REDUCE b{ color:#fb923c; }
+.nt-tag.nt-sig-REDUCE{ background:rgba(249,115,22,.16); border:1px solid rgba(251,146,60,.4); }
+.nt-row.nt-sig-REDUCE{ border-left:3px solid #f97316; }
+
+.nt-tag.nt-sig-SELL, .nt-sumcell.nt-sig-SELL b{ color:#f87171; }
+.nt-tag.nt-sig-SELL{ background:rgba(239,68,68,.18); border:1px solid rgba(248,113,113,.42); }
+.nt-row.nt-sig-SELL{ border-left:3px solid #ef4444; }
+
+.nt-tag.nt-sig-AVOID, .nt-sumcell.nt-sig-AVOID b{ color:#fca5a5; }
+.nt-tag.nt-sig-AVOID{ background:rgba(153,27,27,.3); border:1px solid rgba(220,38,38,.45); }
+.nt-row.nt-sig-AVOID{ border-left:3px solid #991b1b; }
+
+.nt-tag.nt-sig-DATA_BLOCKED, .nt-sumcell.nt-sig-DATA_BLOCKED b{ color:#cbd5e1; }
+.nt-tag.nt-sig-DATA_BLOCKED{ background:rgba(71,85,105,.38); border:1px solid rgba(148,163,184,.4); }
+.nt-row.nt-sig-DATA_BLOCKED{ border-left:3px solid #64748b; opacity:.88; }
+
+.nt-dhead.nt-sig-BUY{ border-top:3px solid #10b981; }
+.nt-dhead.nt-sig-ACCUMULATION{ border-top:3px solid #14b8a6; }
+.nt-dhead.nt-sig-HOLD{ border-top:3px solid #3b82f6; }
+.nt-dhead.nt-sig-WAIT{ border-top:3px solid #f59e0b; }
+.nt-dhead.nt-sig-REDUCE{ border-top:3px solid #f97316; }
+.nt-dhead.nt-sig-SELL{ border-top:3px solid #ef4444; }
+.nt-dhead.nt-sig-AVOID{ border-top:3px solid #991b1b; }
+.nt-dhead.nt-sig-DATA_BLOCKED{ border-top:3px solid #64748b; }
+
+/* Radar Early Breakout, RS & Confidence */
+.nt-eb-badge{
+  display:inline-block; margin-left:6px; padding:1px 5px; border-radius:4px;
+  font-size:9px; font-weight:800; letter-spacing:.03em; vertical-align:middle;
+  background:rgba(16,185,129,.22); color:#6ee7b7; border:1px solid rgba(16,185,129,.45);
+}
+.nt-conf-badge{
+  display:inline-block; margin-left:4px; font-size:10px; font-weight:700;
+  color:var(--text-2, #9ab0a7);
+}
+.nt-row-sub{ font-size:10px; color:var(--text-2, #9ab0a7); margin-top:2px; font-variant-numeric:tabular-nums; }
+.nt-pillar-na{ opacity:.7; border-left:2px dashed rgba(148,163,184,.4); padding-left:8px; }
+
+/* Risk Engine form grid */
+.nt-risk-grid{
+  display:grid; grid-template-columns:repeat(2,1fr); gap:8px; margin-top:10px; margin-bottom:8px;
+}
+.nt-risk-grid .nt-fld{ margin-bottom:0; }
+
+/* Backtest V1 vs V2 comparison */
+.nt-bt-chart-wrap{ margin:10px 0 12px; padding:8px; border-radius:10px; background:rgba(5,12,9,.55); border:1px solid var(--line, rgba(255,255,255,.1)); }
+.nt-bt-svg{ width:100%; height:112px; display:block; }
+.nt-bt-legend{ display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-top:6px; font-size:10.5px; color:#cbd5e1; }
+.nt-bt-legend i{ display:inline-block; width:10px; height:3px; border-radius:2px; vertical-align:middle; margin-right:4px; }
+.nt-bt-legend .leg-v1{ background:#94a3b8; }
+.nt-bt-legend .leg-v2{ background:#34d399; }
+
+.nt-bt-table-wrap{ overflow-x:auto; margin:8px 0; }
+.nt-bt-table{ width:100%; border-collapse:collapse; font-size:12px; }
+.nt-bt-table th, .nt-bt-table td{
+  padding:7px 8px; border-bottom:1px solid var(--line, rgba(255,255,255,.08)); text-align:right;
+}
+.nt-bt-table th:first-child, .nt-bt-table td:first-child{ text-align:left; color:#cbd5e1; }
+.nt-bt-table th{ font-size:10.5px; text-transform:uppercase; letter-spacing:.03em; color:#94a3b8; }
+
+
 

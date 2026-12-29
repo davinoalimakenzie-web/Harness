@@ -131,7 +131,8 @@
     var ocf = ambil(fund, 'financialData', 'operatingCashflow');
     var ebitda = ambil(fund, 'financialData', 'ebitda');
     var mcap = ambil(fund, 'defaultKeyStatistics', 'marketCap');
-    if (isNum(mcap) && isNum(shares)) { /* dipakai di bawah */ }
+    if (!isNum(mcap)) mcap = ambil(fund, 'summaryDetail', 'marketCap');
+    if (!isNum(mcap)) mcap = ambil(fund, 'price', 'marketCap');
 
     // Free Cash Flow Yield = FCF / Market Cap.
     // Kalau marketCap tidak ada, turunkan dari harga x jumlah saham.
@@ -278,7 +279,7 @@
       // pertumbuhan pinjaman masuk ke arus operasi. Melaporkannya
       // sebagai "laba naik tapi kas negatif" adalah kesimpulan salah.
       catatan = 'Sektor keuangan: metrik arus kas operasi tidak ' +
-        'mewingatkan kualitas laba. Fokus pada NPL, CASA, dan margin bunga.';
+        'mencerminkan kualitas laba. Fokus pada NPL, CASA, dan margin bunga.';
     } else if (isNum(ocf) && ocf < 0) {
       warning = 'Arus kas operasi negatif walau laba tercatat positif - kualitas laba perlu diwaspadai.';
     } else if (isNum(labaTumbuh) && labaTumbuh > 0.05 &&
@@ -504,11 +505,10 @@
     var aRegional = arah(m.indeksRegional);
 
     var catatan = [];
-    // Rupiah melemah ->argin bagi emiten berbasis impor; kuat -> mengelUH.
-    if (aRupiah && aRupiah.arah === 'Naik') catatan.push('Rupiah menguat - manfaat kecil bagi emiten impor, tekanan pada biaya bahan baku impor.');
-    if (aRupiah && aRupiah.arah === 'Turun') catatan.push('Rupiah melemah - risiko biaya impor naik; emiten eksportir cenderung diuntungkan.');
-    if (aUs10y && aUs10y.arah === 'Naik') catatan.push('Yield obligasi AS naik -orasidu global mengetat, risk-on bergeser.');
-    if (aMinyak && aMinyak.arah === 'Naik') catatan.push('Harga minyak naik - tekanan biaya bahan bakar / energi.');
+    if (aRupiah && aRupiah.arah === 'Naik') catatan.push('USD/IDR naik (rupiah melemah) - risiko biaya impor naik; emiten eksportir cenderung diuntungkan.');
+    if (aRupiah && aRupiah.arah === 'Turun') catatan.push('USD/IDR turun (rupiah menguat) - beban impor mereda; sentimen positif bagi konsumsi & domestik.');
+    if (aUs10y && aUs10y.arah === 'Naik') catatan.push('Yield obligasi AS naik - likuiditas global mengetat, arus dana asing berpotensi tertekan.');
+    if (aMinyak && aMinyak.arah === 'Naik') catatan.push('Harga minyak naik - tekanan biaya energi namun positif bagi emiten migas.');
 
     var ihsgTren = null;
     if (ihsg && ihsg.tren) ihsgTren = ihsg.tren;
@@ -609,22 +609,28 @@
 
   function regimePasar(ihsg) {
     if (!ihsg || !ihsg.tersedia) {
-      return { tersedia: false, regime: TANPA,
+      return { tersedia: false, regime: TANPA, mode: 'Unknown',
         pesan: 'Data IHSG belum cukup untuk menentukan regime pasar.' };
     }
-    var tren = ihsg.tren;                 // 'Bullish' | 'Bearish' (dari core)
+    var tren = ihsg.tren; // 'Bullish' | 'Bearish' | 'Sideways'
     var vol = isNum(ihsg.volatilitas) ? ihsg.volatilitas : null;
+    var highVol = vol !== null && vol > 0.025;
     var regime;
-    if (tren === 'Bullish' && vol !== null && vol > 0.035) regime = 'Bullish (Volatilitas Tinggi)';
-    else if (tren === 'Bullish') regime = 'Bullish';
-    else if (tren === 'Bearish' && vol !== null && vol > 0.035) regime = 'Bearish (Volatilitas Tinggi)';
-    else if (tren === 'Bearish') regime = 'Bearish';
-    else regime = 'Sideways';
+    if (highVol) {
+      regime = 'High Volatility';
+    } else if (tren === 'Bullish') {
+      regime = 'Bullish';
+    } else if (tren === 'Bearish') {
+      regime = 'Bearish';
+    } else {
+      regime = 'Sideways';
+    }
 
-    var mode = 'Normal';
-    if (regime.indexOf('Volatilitas Tinggi') >= 0) mode = 'High Volatility';
     return {
-      tersedia: true, regime: regime, mode: mode,
+      tersedia: true,
+      regime: regime,
+      subRegime: tren || 'Sideways',
+      mode: highVol ? 'High Volatility' : 'Normal',
       tren: tren || TANPA,
       volatilitasPersen: vol
     };
