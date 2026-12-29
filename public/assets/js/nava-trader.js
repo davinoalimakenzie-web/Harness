@@ -170,8 +170,161 @@
      --------------------------------------------------------- */
 
   var DATA_URL = 'data/market.json';
+  var KODE_PASAR = ['BBCA','BBRI','BMRI','BBTN','TLKM','ASII','ANTM','ADRO','KLBF','PGAS',
+    'SMGR','UNVR','ICBP','INDF','TPIA','GOTO','MDKA','BRMS','AMRT','BJBR'];
+
+  function fetchJson(url, timeoutMs) {
+    var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, timeoutMs || 20000) : null;
+    return w.fetch(url, { cache: 'no-store', signal: ctrl ? ctrl.signal : undefined })
+      .then(function (res) {
+        if (timer) clearTimeout(timer);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.text();
+      })
+      .then(function (teks) {
+        try { return JSON.parse(teks); }
+        catch (e) { throw new Error('respons bukan JSON'); }
+      })
+      .catch(function (e) { if (timer) clearTimeout(timer); throw e; });
+  }
+
+  function serverlessAktif() {
+    try {
+      var wa = w.Telegram && w.Telegram.WebApp;
+      return !!(wa && wa.initData && wa.Serverless && typeof wa.Serverless.call === 'function');
+    } catch (e) { return false; }
+  }
+
+  function panggilEndpoint(nama) {
+    return new Promise(function (selesai, gagal) {
+      var beres = false;
+      var timer = setTimeout(function () {
+        if (!beres) { beres = true; gagal(new Error('endpoint ' + nama + ' timeout')); }
+      }, 45000);
+      try {
+        w.Telegram.WebApp.Serverless.call(nama, {}, function (err, hasil) {
+          if (beres) return;
+          beres = true; clearTimeout(timer);
+          if (err) gagal(new Error((err && err.message) || ('endpoint ' + nama + ' gagal')));
+          else selesai(hasil || {});
+        });
+      } catch (e) { if (!beres) { beres = true; clearTimeout(timer); gagal(e); } }
+    });
+  }
+
+  // Bar ringkas [tgl,open,high,low,close,volume] -> objek bar aplikasi.
+  function barDariRingkas(daftar) {
+    return (daftar || []).map(function (b) {
+      return { tgl: b[0], open: b[1], high: b[2], low: b[3], close: b[4], volume: b[5] || 0 };
+    }).filter(function (b) { return b.tgl && isFinite(b.close) && b.close > 0; });
+  }
+
+  // Tempel bar segar ke basis market.json (nama/profil/fundamental tetap dari basis),
+  // lalu hitung ulang metadata kesegaran dari tanggal bar ASLI.
+  function segarkanBasis(base, bars, sumberNama, gagal) {
+    var json = JSON.parse(JSON.stringify(base || {}));
+    json.saham = Array.isArray(json.saham) ? json.saham : [];
+    var tanggal = [];
+    json.saham.forEach(function (s) {
+      var segar = bars && bars[s.kode];
+      if (segar && segar.length) {
+        s.bar = barDariRingkas(segar);
+        s.diperbarui = s.bar.length ? s.bar[s.bar.length - 1].tgl : null;
+        s.sumber = 'yahoo';
+        s.fetchFailed = false;
+      } else { s.fetchFailed = true; }
+      if (s.bar && s.bar.length) tanggal.push(s.bar[s.bar.length - 1].tgl);
+    });
+    if (json.ihsg && bars && bars.IHSG && bars.IHSG.length) {
+      json.ihsg.bar = barDariRingkas(bars.IHSG);
+      json.ihsg.diperbarui = json.ihsg.bar[json.ihsg.bar.length - 1].tgl;
+      json.ihsg.sumber = 'yahoo';
+      json.ihsg.fetchFailed = false;
+    }
+    if (json.ihsg && json.ihsg.bar && json.ihsg.bar.length) {
+      tanggal.push(json.ihsg.bar[json.ihsg.bar.length - 1].tgl);
+    }
+    tanggal.sort();
+    var terbaru = tanggal.length ? tanggal[tanggal.length - 1] : null;
+    var k = K();
+    var seg = (k && k.nilai) ? k.nilai(terbaru)
+      : { dataType: 'EOD', isStale: false, signalBlocked: false };
+    var tertinggal = [];
+    json.saham.forEach(function (s) {
+      var t = s.bar && s.bar.length ? s.bar[s.bar.length - 1].tgl : null;
+      if (t && terbaru && t < terbaru) {
+        tertinggal.push({ kode: s.kode, tanggal: t, tertinggalDari: terbaru });
+      }
+    });
+    json.meta = json.meta || {};
+    json.meta.diambilPada = new Date().toISOString();
+    json.meta.terakhirOleh = terbaru;
+    json.meta.dataType = seg.dataType;
+    json.meta.isStale = !!seg.isStale;
+    json.meta.signalBlocked = !!seg.signalBlocked;
+    json.meta.sesiTerlewat = seg.sesiTerlewat;
+    json.meta.tertinggal = tertinggal;
+    json.meta.gagal = gagal || [];
+    json.meta.jumlahSaham = json.saham.length;
+    json.meta.sumber = {
+      nama: sumberNama,
+      url: 'https://finance.yahoo.com',
+      jenis: seg.dataType,
+      catatan: 'Yahoo Finance: saat jam bursa umumnya tertunda ±10-15 menit, ' +
+        'bukan feed resmi BEI dan bukan real-time tick.'
+    };
+    return json;
+  }
+
+  function barYahooLangsung(simbol) {
+    // Jalur Ruang Muse: ruang-proxy meneruskan query1.finance.yahoo.com.
+    // Di browser biasa Yahoo menolak CORS, jalur ini gagal cepat dan dilewati.
+    var url = 'https://query1.finance.yahoo.com/v8/finance/chart/' +
+      encodeURIComponent(simbol) + '?interval=1d&range=2y';
+    return fetchJson(url, 15000).then(function (json) {
+      var r = json && json.chart && json.chart.result && json.chart.result[0];
+      if (!r || !Array.isArray(r.timestamp)) throw new Error('Yahoo kosong');
+      var q = (r.indicators && r.indicators.quote && r.indicators.quote[0]) || {};
+      var bars = [];
+      for (var i = 0; i < r.timestamp.length; i++) {
+        var close = q.close && q.close[i];
+        if (typeof close !== 'number' || !isFinite(close) || close <= 0) continue;
+        var d = new Date(r.timestamp[i] * 1000 + 7 * 3600 * 1000);
+        var p2 = function (n) { return String(n).padStart(2, '0'); };
+        var tgl = d.getUTCFullYear() + '-' + p2(d.getUTCMonth() + 1) + '-' + p2(d.getUTCDate());
+        var num = function (v) { return (typeof v === 'number' && isFinite(v)) ? v : close; };
+        var bar = [tgl, num(q.open && q.open[i]), num(q.high && q.high[i]),
+          num(q.low && q.low[i]), close, Math.round((q.volume && q.volume[i]) || 0)];
+        if (bars.length && bars[bars.length - 1][0] === tgl) bars[bars.length - 1] = bar;
+        else bars.push(bar);
+      }
+      if (!bars.length) throw new Error('Yahoo tanpa bar');
+      return bars;
+    });
+  }
+
+  function barsYahooLangsung() {
+    var target = KODE_PASAR.map(function (k) { return [k, k + '.JK']; });
+    target.push(['IHSG', '^JKSE']);
+    var bars = {}, gagal = [], antre = target.slice();
+    function pekerja() {
+      if (!antre.length) return Promise.resolve();
+      var t = antre.shift();
+      return barYahooLangsung(t[1])
+        .then(function (b) { bars[t[0]] = b; })
+        .catch(function () { gagal.push(t[0]); })
+        .then(pekerja);
+    }
+    return Promise.all([pekerja(), pekerja(), pekerja(), pekerja(), pekerja()])
+      .then(function () {
+        if (!Object.keys(bars).length) throw new Error('Yahoo langsung tidak terjangkau');
+        return { bars: bars, gagal: gagal };
+      });
+  }
 
   function muatPasar(force) {
+    if (M.muat && !force) return;
     M.muat = true;
     M.galat = null;
     render();
@@ -181,34 +334,53 @@
       render();
       return;
     }
-    var url = '/api/market?t=' + Date.now() + (force ? '&force=1' : '');
-    w.fetch(url, { cache: 'no-store' })
-      .then(function (res) {
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        return res.json();
-      })
-      .catch(function (serverErr) {
-        return w.fetch(DATA_URL + '?t=' + Date.now(), { cache: 'no-store' })
-          .then(function (res) {
-            if (!res.ok) throw serverErr;
-            return res.json();
-          });
-      })
+    var basisP = fetchJson(DATA_URL + '?t=' + Date.now(), 20000);
+    // Urutan jalur segar: endpoint Telegram Cloud (hosting utama) ->
+    // server Node /api/market (bila ada) -> Yahoo langsung (Ruang) ->
+    // basis market.json apa adanya (jujur basi bila memang basi).
+    var segarP;
+    if (serverlessAktif()) {
+      segarP = panggilEndpoint('marketData').then(function (r) {
+        if (!r || !r.ok || !r.bars || !Object.keys(r.bars).length) {
+          throw new Error('endpoint marketData kosong');
+        }
+        return basisP.then(function (base) {
+          return segarkanBasis(base, r.bars,
+            r.sumber || 'Yahoo Finance (endpoint Telegram Cloud)', r.gagal || []);
+        });
+      });
+    } else {
+      segarP = Promise.reject(new Error('bukan di Telegram'));
+    }
+    segarP = segarP.catch(function () {
+      return fetchJson('/api/market?t=' + Date.now() + (force ? '&force=1' : ''), 30000)
+        .then(function (json) {
+          if (!json || !Array.isArray(json.saham) || !json.saham.length) {
+            throw new Error('/api/market kosong');
+          }
+          return json;
+        });
+    }).catch(function () {
+      return Promise.all([basisP, barsYahooLangsung()]).then(function (r) {
+        return segarkanBasis(r[0], r[1].bars,
+          'Yahoo Finance (chart API langsung)', r[1].gagal);
+      });
+    }).catch(function () { return basisP; });
+
+    segarP
       .then(function (json) {
         M.pasar = C().muatPasar(json);
         M.meta = M.pasar.meta;
         M.hasil = C().analisaSemua(M.pasar);
         M.muat = false;
+        M.terakhirMuat = Date.now();
         w._ntPasarCache = M.pasar;
         updateTagline();
         render();
         try {
           if (Q() && Q().muat) {
-            Q().muat(codesWatchlist(), true, !!force).then(function () {
-              // Refresh analisa setelah quote masuk agar signalBlocked akurat
-              if (M.pasar) {
-                M.hasil = C().analisaSemua(M.pasar);
-              }
+            Q().muat(KODE_PASAR.slice(), true, !!force).then(function () {
+              if (M.pasar) M.hasil = C().analisaSemua(M.pasar);
               tandaiPaper();
               if (M.view === 'home' || M.view === 'detail') render();
             });
@@ -1441,7 +1613,9 @@
     M.view = 'home';
     M.cari = '';
     M.filter = 'Semua';
-    if (!M.hasil) muatPasar(false);
+    var segOpen = kesegaranPasar();
+    if (!M.hasil || segOpen.isStale || !M.terakhirMuat ||
+        (Date.now() - M.terakhirMuat) > 5 * 60 * 1000) muatPasar(false);
     else {
       updateTagline();
       render();
@@ -1482,7 +1656,7 @@
   }
 
   function codesWatchlist() {
-    return hasilTersaring().map(function (a) { return a.kode; });
+    return KODE_PASAR.slice();
   }
 
   w.NavaTraderUI = {
