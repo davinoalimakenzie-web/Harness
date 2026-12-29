@@ -10801,27 +10801,34 @@ body.app-locked #app {
 }
 .dp-tabular{font-variant-numeric:tabular-nums}
 
-/* Top tabs: Ringkasan | Pesan | Jatuh Tempo */
+/* Top tabs: Ringkasan | Pesan | Tempo | Maintenance */
 .dp-tabs{
-  display:grid;grid-template-columns:repeat(3,1fr);gap:6px;
+  display:grid;grid-template-columns:repeat(4,1fr);gap:4px;
   padding:4px;background:var(--dp-card);border:1px solid var(--dp-line);
   border-radius:14px;margin-bottom:12px;
 }
 .dp-tab-btn{
   min-height:42px;border:0;border-radius:10px;background:transparent;
-  color:var(--dp-txt2);font-size:13px;font-weight:700;cursor:pointer;
-  display:inline-flex;align-items:center;justify-content:center;gap:6px;
-  white-space:nowrap;padding:0 8px;transition:background .15s ease,color .15s ease;
+  color:var(--dp-txt2);font-size:12px;font-weight:700;cursor:pointer;
+  display:inline-flex;align-items:center;justify-content:center;gap:4px;
+  white-space:nowrap;padding:0 5px;min-width:0;
+  transition:background .15s ease,color .15s ease;
 }
 .dp-tab-btn.active{
   background:var(--dp-card2);color:#6ee7b7;border:1px solid rgba(31,191,107,.36);
 }
+.dp-tab-lbl-short{display:none}
 .dp-tab-count{
-  min-width:19px;height:19px;padding:0 5px;border-radius:999px;
-  font-size:10.5px;line-height:19px;font-weight:800;font-variant-numeric:tabular-nums;
-  background:var(--dp-red);color:#fff;
+  min-width:17px;height:17px;padding:0 4px;border-radius:999px;
+  font-size:10px;line-height:17px;font-weight:800;font-variant-numeric:tabular-nums;
+  background:var(--dp-red);color:#fff;flex:0 0 auto;
 }
 .dp-tab-count.is-warn{background:var(--dp-org);color:#1d0d02}
+@media (max-width:410px){
+  .dp-tab-btn{font-size:11.5px;padding:0 3px;gap:3px}
+  .dp-tab-lbl-full{display:none}
+  .dp-tab-lbl-short{display:inline}
+}
 
 /* Hero Omzet Sewa ala Mas Cim */
 .dp-hero{
@@ -11216,3 +11223,132 @@ body.app-locked #app {
 .dp-popup-ico{font-size:28px;line-height:1;margin-bottom:10px}
 .dp-popup h3{margin:0 0 8px;font-size:20px}
 .dp-popup p{margin:0 0 18px;color:#b9cdc4;font-size:15px;line-height:1.5}
+
+/* Aktivasi SQL Supabase Pusat (1-klik salin + panduan) */
+.dp-sql-box{
+  background:var(--dp-card);border:1px solid rgba(240,140,53,.42);
+  border-radius:16px;padding:16px;margin-bottom:12px;
+}
+.dp-sql-box h3{margin:0 0 6px;font-size:16px;color:var(--dp-txt)}
+.dp-sql-steps{
+  margin:10px 0 14px;padding-left:18px;color:#cfe0d8;font-size:13px;line-height:1.6;
+}
+.dp-sql-steps li{margin-bottom:4px}
+.dp-sql-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
+.dp-sql-preview{
+  margin:10px 0 0;padding:12px;border-radius:12px;
+  border:1px solid var(--dp-line);background:#080c0a;color:#a7f3d0;
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;
+  line-height:1.5;max-height:240px;overflow:auto;white-space:pre;
+}
+.dp-sql-mini{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:11px 13px;border-radius:12px;border:1px solid rgba(240,140,53,.38);
+  background:rgba(240,140,53,.09);color:#fed7aa;font-size:12.5px;margin-bottom:12px;
+}
+.dp-sql-mini button{
+  flex:0 0 auto;min-height:36px;padding:0 12px;border-radius:10px;
+  border:1px solid rgba(240,140,53,.5);background:rgba(240,140,53,.16);
+  color:#ffedd5;font-weight:700;font-size:12px;cursor:pointer;white-space:nowrap;
+}
+
+/* Referral Ringkasan & Editor */
+.dp-ref-box{
+  border:1px solid var(--dp-line);background:var(--dp-card2);
+  border-radius:14px;padding:12px 13px;margin:12px 0;
+}
+.dp-ref-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.dp-ref-code{
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+  font-size:16px;font-weight:800;letter-spacing:.6px;color:#4ade80;
+  font-variant-numeric:tabular-nums;
+}
+.dp-ref-btns{display:flex;gap:6px;flex-wrap:wrap}
+.dp-ref-btns button,.dp-ref-btns a{
+  min-height:36px;padding:0 12px;border-radius:10px;border:1px solid var(--dp-line);
+  background:var(--dp-card);color:var(--dp-txt);font-size:12px;font-weight:700;
+  display:inline-flex;align-items:center;justify-content:center;text-decoration:none;cursor:pointer;
+}
+.dp-ref-btns .is-wa{border-color:rgba(31,191,107,.42);color:#6ee7b7}
+.dp-ref-meta{font-size:12px;color:var(--dp-txt2);margin-top:6px;line-height:1.45}
+
+/* Tab Maintenance: KPI, Tabel Akun & Editor Perbaikan */
+.dp-maint-stats{
+  display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px;
+}
+.dp-maint-stat{
+  border:1px solid var(--dp-line);background:var(--dp-card);
+  border-radius:12px;padding:10px 8px;text-align:center;
+}
+.dp-maint-stat b{
+  display:block;font-size:19px;font-variant-numeric:tabular-nums;color:var(--dp-txt);line-height:1.2;
+}
+.dp-maint-stat b.is-org{color:var(--dp-org)}
+.dp-maint-stat b.is-grn{color:var(--dp-grn)}
+.dp-maint-stat span{display:block;font-size:11px;color:var(--dp-txt2);margin-top:2px}
+
+.dp-maint-wrap{
+  border:1px solid var(--dp-line);border-radius:16px;overflow:hidden;background:var(--dp-card);
+}
+.dp-maint-head{
+  display:none;
+}
+.dp-maint-row{
+  display:grid;grid-template-columns:1fr;gap:8px;padding:13px 14px;
+  border-bottom:1px solid var(--dp-line);align-items:center;
+}
+.dp-maint-row:last-child{border-bottom:0}
+.dp-maint-row.is-issue{background:rgba(240,140,53,.05)}
+.dp-maint-row.is-locked{background:rgba(229,72,77,.05)}
+.dp-maint-col-main strong{display:block;font-size:14px;color:var(--dp-txt);overflow-wrap:anywhere}
+.dp-maint-col-main span{display:block;font-size:12px;color:var(--dp-txt2);margin-top:2px;font-variant-numeric:tabular-nums}
+.dp-maint-col-meta{font-size:12px;color:#b9cdc4;line-height:1.45;font-variant-numeric:tabular-nums}
+.dp-maint-col-note{font-size:12px;color:var(--dp-txt2);line-height:1.4;overflow-wrap:anywhere}
+.dp-maint-col-act{display:flex;gap:6px;flex-wrap:wrap}
+.dp-maint-btn{
+  min-height:40px;padding:0 13px;border-radius:10px;border:1px solid var(--dp-line);
+  background:var(--dp-card2);color:var(--dp-txt);font-size:12.5px;font-weight:700;
+  cursor:pointer;white-space:nowrap;
+}
+.dp-maint-btn.is-edit{
+  border-color:rgba(56,189,248,.42);background:rgba(56,189,248,.12);color:#7dd3fc;
+}
+
+@media (min-width:860px){
+  .dp-maint-head{
+    display:grid;grid-template-columns:1.5fr 1.1fr 1fr 1.3fr auto;gap:12px;
+    padding:10px 14px;border-bottom:1px solid var(--dp-line);background:var(--dp-card2);
+    font-size:11.5px;font-weight:700;color:var(--dp-txt2);
+  }
+  .dp-maint-row{
+    grid-template-columns:1.5fr 1.1fr 1fr 1.3fr auto;gap:12px;
+  }
+  .dp-maint-col-act{justify-content:flex-end}
+}
+
+/* Editor Akun Maintenance & Reset PIN */
+.dp-maint-panel{
+  background:var(--dp-card2);border:1px solid var(--dp-line);
+  border-radius:14px;padding:14px;margin-top:14px;
+}
+.dp-maint-panel h4{margin:0 0 8px;font-size:14px;color:var(--dp-txt)}
+.dp-maint-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.dp-textarea{
+  width:100%;box-sizing:border-box;min-height:82px;resize:vertical;padding:10px 12px;
+  border-radius:12px;border:1px solid var(--dp-line);background:var(--dp-card);
+  color:var(--dp-txt);font:inherit;font-size:13.5px;line-height:1.45;outline:none;margin-bottom:10px;
+}
+.dp-textarea:focus{border-color:var(--dp-grn)}
+.dp-pin-result-box{
+  text-align:center;padding:14px;border-radius:14px;margin:10px 0 14px;
+  background:#08120d;border:1px solid var(--dp-grn-d);
+}
+.dp-pin-result-val{
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+  font-size:30px;font-weight:800;letter-spacing:6px;color:#4ade80;
+  font-variant-numeric:tabular-nums;
+}
+@media (max-width:410px){
+  .dp-sql-actions,.dp-maint-grid{grid-template-columns:1fr}
+}
+
