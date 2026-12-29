@@ -402,7 +402,7 @@
 
     // --- Watchlist & Radar ---
     var list = hasilTersaring();
-    h += '<div class="nt-card">';
+    h += '<div class="nt-card nt-wide nt-watch">';
     h += '<div class="nt-card-title">Watchlist &amp; Analisa AI (' + list.length + ')</div>';
     h += '<input class="nt-search" id="ntSearch" placeholder="Cari kode, nama, atau sektor..." ' +
          'value="' + esc(M.cari) + '" inputmode="search" autocomplete="off">';
@@ -1202,6 +1202,18 @@
      RENDER & AKSI
      --------------------------------------------------------- */
 
+
+  function sinkronTab() {
+    var aktif = M.view === 'detail' ? 'home'
+      : (M.view === 'alert' || M.view === 'alert-saham' || M.view === 'alert-saham2') ? 'alert'
+      : M.view;
+    w.document.querySelectorAll('#ntTabs .nt-tab').forEach(function (b) {
+      var on = b.getAttribute('data-nv-tab') === aktif;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-current', on ? 'page' : 'false');
+    });
+  }
+
   function render() {
     var host = $('#ntScreen');
     if (!host) return;
@@ -1209,6 +1221,7 @@
       if (w.NavaTraderAlert) {
         w.NavaTraderAlert.setPasar(M.pasar);
         w.NavaTraderAlert.render();
+        sinkronTab();
         return;
       }
     }
@@ -1220,6 +1233,7 @@
     else if (M.view === 'strategi') body = layarStrategi();
     else body = layarHome();
     host.innerHTML = body;
+    sinkronTab();
     var sub = $('#ntBarSub');
     if (sub) {
       sub.textContent = M.view === 'home' ? 'AI Analyzer & Risk Engine'

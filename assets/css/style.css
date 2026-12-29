@@ -11501,3 +11501,171 @@ body.nt-open #versiAlima{ display:none !important; }
 
 
 
+
+/* =====================================================================
+   NAVA TRADER PRO — tata ulang futuristik menyamping (29 Des 2026)
+   Hitam pekat + emas + ungu-biru. Tab besar nyaman diulik, grid
+   dua kolom saat HP miring/layar lebar, satu kolom rapi saat tegak.
+   Hanya tampilan; logika trading tidak berubah.
+   ===================================================================== */
+#nt{
+  --nt-gold:#e8b84b; --nt-violet:#8b7bff; --nt-blue:#4f8cff;
+  --nt-panel:rgba(16,18,28,.92); --nt-panel2:rgba(22,25,40,.88);
+  --nt-line:rgba(139,123,255,.22); --nt-txt:#eef1ff; --nt-dim:#9aa3c7;
+  background:
+    radial-gradient(720px 340px at 12% -8%, rgba(139,123,255,.28), transparent 62%),
+    radial-gradient(640px 320px at 96% -4%, rgba(232,184,75,.16), transparent 60%),
+    radial-gradient(560px 420px at 50% 112%, rgba(79,140,255,.14), transparent 62%),
+    #03040a;
+  color:var(--nt-txt);
+}
+#nt .nt-bar{
+  background:linear-gradient(90deg, rgba(10,11,20,.96), rgba(24,20,44,.92), rgba(10,11,20,.96));
+  border-bottom:1px solid var(--nt-line); padding-left:14px; padding-right:14px;
+}
+#nt .nt-bar-title b{ font-size:16px; letter-spacing:.14em; font-weight:900; }
+.nt-pro-badge{
+  font-style:normal; font-size:10px; letter-spacing:.18em; vertical-align:2px;
+  color:#1a1206; background:linear-gradient(90deg,#f6d27a,var(--nt-gold));
+  border-radius:6px; padding:2px 7px; margin-left:4px;
+  box-shadow:0 0 14px rgba(232,184,75,.45);
+}
+#nt .nt-bar-title span{ color:var(--nt-dim); }
+#nt .nt-back,#nt .nt-act{
+  width:44px; height:44px; border-radius:13px; flex:0 0 auto;
+  background:rgba(139,123,255,.10); border:1px solid var(--nt-line); color:var(--nt-txt);
+}
+#nt .nt-tagline{
+  background:rgba(232,184,75,.07); color:#e8cf8f;
+  border-bottom:1px solid rgba(232,184,75,.18); font-size:11px; padding:7px 14px;
+}
+/* --- tab bar: tombol bantu utama, target sentuh besar --- */
+.nt-tabs{
+  display:flex; gap:8px; padding:10px 12px 4px;
+  max-width:1280px; width:100%; margin:0 auto; box-sizing:border-box;
+}
+.nt-tab{
+  flex:1 1 0; min-height:54px; border-radius:15px; cursor:pointer;
+  display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px;
+  background:linear-gradient(180deg, rgba(30,33,54,.85), rgba(13,15,26,.9));
+  border:1px solid var(--nt-line); color:var(--nt-dim);
+  font-family:inherit; font-size:12px; font-weight:700; letter-spacing:.02em;
+  transition:transform .12s, border-color .12s, color .12s, box-shadow .12s;
+  -webkit-tap-highlight-color:transparent;
+}
+.nt-tab i{ font-style:normal; font-size:17px; line-height:1; }
+.nt-tab:active{ transform:scale(.97); }
+.nt-tab.on{
+  color:#fff; border-color:rgba(232,184,75,.75);
+  background:linear-gradient(135deg, rgba(139,123,255,.42), rgba(79,140,255,.30) 55%, rgba(232,184,75,.30));
+  box-shadow:0 0 0 1px rgba(232,184,75,.35), 0 8px 22px rgba(79,90,255,.35);
+}
+/* --- layar & kartu --- */
+#nt .nt-screen{
+  width:100%; max-width:1280px; margin:0 auto; box-sizing:border-box;
+  padding:12px 12px calc(22px + var(--sab));
+}
+#nt .nt-card,#nt .nt-src{
+  background:linear-gradient(180deg, var(--nt-panel2), var(--nt-panel));
+  border:1px solid var(--nt-line); border-radius:18px;
+  box-shadow:0 14px 34px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.05);
+  padding:14px; margin-bottom:12px; color:var(--nt-txt);
+}
+#nt .nt-src{ border-left:3px solid var(--nt-gold); }
+#nt .nt-card-title{
+  font-size:12.5px; font-weight:900; letter-spacing:.12em; text-transform:uppercase;
+  color:#d9deff; display:flex; align-items:center; gap:8px; margin-bottom:10px;
+}
+#nt .nt-card-title::before{
+  content:""; width:18px; height:3px; border-radius:3px; flex:0 0 auto;
+  background:linear-gradient(90deg,var(--nt-gold),var(--nt-violet));
+  box-shadow:0 0 10px rgba(232,184,75,.6);
+}
+#nt .nt-note,#nt .nt-src-row,#nt .nt-kv span{ color:var(--nt-dim); }
+#nt .nt-kv{ border-bottom:1px dashed rgba(139,123,255,.16); padding:7px 0; }
+#nt .nt-kv b{ color:var(--nt-txt); }
+#nt .nt-ihsg{
+  background:
+    radial-gradient(420px 180px at 88% 0%, rgba(232,184,75,.20), transparent 62%),
+    linear-gradient(135deg, rgba(38,32,76,.95), rgba(10,14,30,.95));
+  border-color:rgba(232,184,75,.35);
+}
+#nt .nt-ihsg-label{ color:#c9b8ff; letter-spacing:.16em; font-weight:800; }
+#nt .nt-ihsg-price{
+  font-size:34px; font-weight:900;
+  background:linear-gradient(90deg,#fff,#f6d27a 55%,#b7a6ff);
+  -webkit-background-clip:text; background-clip:text; color:transparent;
+}
+#nt .nt-sumcell{
+  min-height:58px; border-radius:14px; background:rgba(8,10,20,.72);
+  border:1px solid var(--nt-line); color:var(--nt-txt);
+}
+#nt .nt-sumcell span{ color:var(--nt-dim); font-size:10px; font-weight:700; }
+#nt .nt-sum-ai .nt-sumcell.on{ outline:2px solid var(--nt-gold); box-shadow:0 0 16px rgba(232,184,75,.35); }
+/* tombol & isian: minimal 48px biar enak diulik */
+#nt .nt-b{ min-height:48px; border-radius:14px; font-size:13px; font-weight:800; padding:12px 14px; }
+#nt .nt-b-primary{
+  background:linear-gradient(90deg,#6d5cff,var(--nt-blue)); border-color:transparent; color:#fff;
+  box-shadow:0 8px 20px rgba(79,90,255,.38);
+}
+#nt .nt-b-ghost{ background:rgba(139,123,255,.08); border:1px solid var(--nt-line); color:var(--nt-txt); }
+#nt .nt-b-soft{ background:rgba(79,140,255,.14); border-color:rgba(79,140,255,.4); color:#bcd4ff; }
+#nt .nt-search,#nt .nt-inp,#nt .nt-sel,#nt .nt-fld input,#nt .nt-fld select{
+  min-height:48px; border-radius:14px; background:rgba(5,7,16,.85);
+  border:1px solid var(--nt-line); color:var(--nt-txt); font-size:14px; padding:12px 14px;
+  box-sizing:border-box;
+}
+#nt .nt-search:focus,#nt .nt-inp:focus,#nt .nt-sel:focus{
+  border-color:var(--nt-gold); box-shadow:0 0 0 3px rgba(232,184,75,.18); outline:none;
+}
+#nt .nt-chips{ gap:8px; }
+#nt .nt-chip{
+  min-height:40px; padding:9px 15px; border-radius:999px; font-size:12px; font-weight:800;
+  background:rgba(139,123,255,.08); border:1px solid var(--nt-line); color:var(--nt-dim);
+}
+#nt .nt-chip.on{
+  background:linear-gradient(90deg,#6d5cff,var(--nt-blue)); border-color:transparent; color:#fff;
+  box-shadow:0 6px 16px rgba(79,90,255,.35);
+}
+/* baris saham */
+#nt .nt-row{
+  min-height:66px; padding:11px 10px; border-radius:14px; margin-bottom:6px;
+  background:rgba(255,255,255,.025); border:1px solid rgba(139,123,255,.12);
+  border-left-width:3px; color:var(--nt-txt); box-sizing:border-box;
+}
+#nt .nt-row:active:not(.static){ background:rgba(139,123,255,.14); }
+#nt .nt-row-kode{ font-size:15px; font-weight:900; letter-spacing:.03em; }
+#nt .nt-row-nama,#nt .nt-row-sub{ color:var(--nt-dim); }
+#nt .nt-row-harga{ font-size:15px; font-weight:900; }
+#nt .nt-scorebar{ height:6px; border-radius:6px; background:rgba(255,255,255,.08); overflow:hidden; margin-top:5px; }
+#nt .nt-scorebar i{ display:block; height:100%; border-radius:6px;
+  background:linear-gradient(90deg,var(--nt-violet),var(--nt-gold)); }
+#nt .nt-sbar{ height:8px; background:rgba(255,255,255,.08); }
+#nt .nt-bt-chart-wrap{ background:rgba(3,5,14,.8); border:1px solid var(--nt-line); border-radius:16px; }
+#nt .nt-bt-svg{ height:150px; }
+#nt .nt-disclaimer{ border-left:3px solid var(--nt-gold); }
+/* --- menyamping kanan-kiri: HP miring / layar lebar --- */
+@media (orientation:landscape) and (min-width:640px), (min-width:900px){
+  #nt .nt-bar{ padding-top:calc(7px + var(--sat)); padding-bottom:7px; }
+  #nt .nt-tagline{ padding:4px 14px; font-size:10.5px; }
+  .nt-tabs{ padding:8px 16px 2px; }
+  .nt-tab{ min-height:50px; flex-direction:row; gap:8px; font-size:13px; }
+  #nt .nt-screen{
+    display:grid; grid-template-columns:1fr 1fr; gap:12px;
+    align-items:start; padding:12px 16px calc(20px + var(--sab));
+  }
+  #nt .nt-screen > .nt-card, #nt .nt-screen > .nt-src{ margin-bottom:0; min-width:0; }
+  #nt .nt-screen > .nt-wide, #nt .nt-screen > .nt-rowbtns,
+  #nt .nt-screen > .nt-disclaimer{ grid-column:1 / -1; }
+  #nt .nt-watch .nt-list{ display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+  #nt .nt-watch .nt-row{ margin-bottom:0; }
+  #nt .nt-sum-ai{ grid-template-columns:repeat(4,1fr); }
+  #nt .nt-ihsg-price{ font-size:38px; }
+}
+@media (min-width:1180px){
+  #nt .nt-watch .nt-list{ grid-template-columns:1fr 1fr 1fr; }
+}
+@media (max-width:380px){
+  .nt-tab{ font-size:11px; min-height:52px; }
+  #nt .nt-ihsg-price{ font-size:30px; }
+}
