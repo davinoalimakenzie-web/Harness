@@ -11575,9 +11575,11 @@ body.nt-open #versiAlima{ display:none !important; }
 #nt .nt-card-title{
   font-size:12.5px; font-weight:900; letter-spacing:.12em; text-transform:uppercase;
   color:#d9deff; display:flex; align-items:center; gap:8px; margin-bottom:10px;
+  position:static; padding-left:0;
 }
 #nt .nt-card-title::before{
-  content:""; width:18px; height:3px; border-radius:3px; flex:0 0 auto;
+  content:""; position:static; transform:none;
+  width:18px; height:3px; border-radius:3px; flex:0 0 auto;
   background:linear-gradient(90deg,var(--nt-gold),var(--nt-violet));
   box-shadow:0 0 10px rgba(232,184,75,.6);
 }

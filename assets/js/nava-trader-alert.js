@@ -27,6 +27,7 @@
     galat: '',
     sibuk: false,
     memuat: false,
+    lokal: false,
   };
 
   /* ---------------------------------------------------------
@@ -53,6 +54,25 @@
     return S.mascimApi(method, path, body);
   }
 
+  var KUNCI_LOKAL = 'nava-trader-alert-lokal';
+  function bacaLokal() {
+    try {
+      var d = JSON.parse(w.localStorage.getItem(KUNCI_LOKAL) || 'null');
+      if (d && d.settings) return d;
+    } catch (e) {}
+    return {
+      settings: { aktif: false, jam_aktif_start: '09:00', jam_aktif_end: '15:30',
+        jeda_menit: 60, jeda_persen: 1, label_data: 'EOD' },
+      watch: []
+    };
+  }
+  function tulisLokal() {
+    try {
+      w.localStorage.setItem(KUNCI_LOKAL,
+        JSON.stringify({ settings: M.settings, watch: M.watch || [] }));
+    } catch (e) {}
+  }
+
   function toast(p) {
     if (w.App && w.App.toast) w.App.toast(p);
     else M.pesan = p;
@@ -72,8 +92,15 @@
         M.corporate = (r && r.corporate) || [];
         return M.settings ? api('GET', '/api/alerts/log?limit=30') : Promise.resolve({ log: [] });
       })
-      .then(function (r2) { M.log = (r2 && r2.log) || []; })
-      .catch(function (e) { M.galat = e.message || 'Gagal memuat pengaturan'; })
+      .then(function (r2) { M.log = (r2 && r2.log) || []; M.lokal = false; })
+      .catch(function (e) {
+        // Hosting statis Telegram Cloud tidak punya server /api/alerts.
+        // Pengaturan & aturan tetap bisa dipakai, disimpan di perangkat ini;
+        // pengiriman notifikasi server belum berjalan di jalur ini.
+        var d = bacaLokal();
+        M.settings = d.settings; M.watch = d.watch || [];
+        M.corporate = []; M.log = []; M.lokal = true; M.galat = '';
+      })
       .then(function () { M.memuat = false; render(); });
   }
 
@@ -84,7 +111,11 @@
         M.settings = (r && r.settings) || M.settings;
         toast('Pengaturan alert disimpan');
       })
-      .catch(function (e) { M.galat = e.message || 'Gagal menyimpan pengaturan'; })
+      .catch(function (e) {
+        M.settings = Object.assign({}, M.settings || bacaLokal().settings, patch);
+        M.lokal = true; tulisLokal();
+        toast('Pengaturan alert disimpan di perangkat ini');
+      })
       .then(function () { M.sibuk = false; render(); });
   }
 
@@ -92,7 +123,13 @@
     M.sibuk = true; M.galat = ''; render();
     return api('POST', '/api/alerts', body)
       .then(function () { toast('Aturan alert untuk ' + body.kode + ' disimpan'); return muat(); })
-      .catch(function (e) { M.galat = e.message || 'Gagal menyimpan aturan'; })
+      .catch(function (e) {
+        M.watch = (M.watch || []).filter(function (a) { return a.kode !== body.kode; });
+        M.watch.push(Object.assign({ aktif: true }, body));
+        M.lokal = true; tulisLokal();
+        toast('Aturan alert ' + body.kode + ' disimpan di perangkat ini');
+        M.view = 'alert-saham';
+      })
       .then(function () { M.sibuk = false; render(); });
   }
 
@@ -100,7 +137,11 @@
     M.sibuk = true; render();
     return api('DELETE', '/api/alerts/' + encodeURIComponent(kode))
       .then(function () { toast('Alert ' + kode + ' dihapus'); return muat(); })
-      .catch(function (e) { M.galat = e.message || 'Gagal menghapus'; })
+      .catch(function (e) {
+        M.watch = (M.watch || []).filter(function (a) { return a.kode !== kode; });
+        M.lokal = true; tulisLokal();
+        toast('Alert ' + kode + ' dihapus');
+      })
       .then(function () { M.sibuk = false; render(); });
   }
 
@@ -125,6 +166,11 @@
     L.push('<div class="nt-card-t">🔔 Notifikasi Harga</div>');
     L.push('<p class="nt-muted">Server memantau watchlist dan mengirim alert ke chat bot kamu, ' +
       'bahkan saat Mini App ditutup.</p>');
+    if (M.lokal) {
+      L.push('<p class="nt-warn">Mode lokal: server alert belum terjangkau di jalur ini, ' +
+        'jadi pengaturan & aturan disimpan di perangkat ini dan notifikasi otomatis ' +
+        'belum terkirim. Tombol-tombolnya tetap berfungsi untuk menyiapkan aturan.</p>');
+    }
 
     L.push('<label class="nt-sw"><input type="checkbox" id="alAktif"' + (aktif ? ' checked' : '') +
       '><span>Notifikasi aktif</span></label>');
@@ -146,8 +192,8 @@
     L.push('</div>');
 
     L.push('<label class="nt-fld"><span>Label data</span><select id="alLabel">' +
-      ['Real-time', 'EOD'].map(function (o) {
-        var sel = (s.label_data || 'Real-time') === o;
+      ['EOD', 'Delayed'].map(function (o) {
+        var sel = (s.label_data || 'EOD') === o;
         return '<option' + (sel ? ' selected' : '') + '>' + o + '</option>';
       }).join('') + '</select></label>');
 
@@ -332,7 +378,7 @@
         jam_aktif_end: ($('#alSelesai') || {}).value || '15:30',
         jeda_menit: Number(($('#alJedaM') || {}).value || 0),
         jeda_persen: Number(($('#alJedaP') || {}).value || 0),
-        label_data: ($('#alLabel') || {}).value || 'Real-time',
+        label_data: ($('#alLabel') || {}).value || 'EOD',
       });
     });
 

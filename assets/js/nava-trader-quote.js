@@ -113,12 +113,16 @@
           ? ('Server quote gagal (' + (alasanGagal || 'offline') + '). Data lokal per ' + (last.tgl || '-') + ' sudah basi.')
           : '',
         keyakinan: dataType === 'DATA STALE' ? 'rendah' : 'sedang',
-        keteranganData: 'Fallback bar harian tersimpan (' + (last.tgl || '-') + ')',
+        keteranganData: dataType === 'DATA STALE'
+          ? 'Bar harian tersimpan (' + (last.tgl || '-') + ') sudah basi'
+          : 'Bar harian terbaru (' + (last.tgl || '-') + ') dari Yahoo Finance',
         waktuDataWIB: last.tgl ? (last.tgl + ' (EOD)') : 'Tanggal tidak diketahui',
         marketDateWIB: last.tgl || null,
-        sumber: 'Bar lokal tersimpan (' + dataType + ')',
+        sumber: dataType === 'DATA STALE' ? 'Bar tersimpan basi' : 'Yahoo Finance (bar harian)',
         dariCacheBasi: dataType === 'DATA STALE',
-        alasanLabel: 'Fallback saat endpoint quote tidak dapat dijangkau'
+        alasanLabel: dataType === 'DATA STALE'
+          ? 'Endpoint quote tidak terjangkau dan bar tersimpan sudah basi'
+          : 'Harga penutupan/terakhir bar harian Yahoo (tertunda, bukan tick real-time)'
       };
     }
 
@@ -159,9 +163,12 @@
         keyakinanIHSG: dtMain === 'DATA STALE' ? 'rendah' : 'sedang',
         statusBursa: (K && K.statusBursaWIB) ? K.statusBursaWIB() : null
       },
-      sumber: 'Bar lokal tersimpan (fallback)',
-      catatan: 'Endpoint quote server tidak dapat dijangkau (' + (alasanGagal || 'gangguan jaringan') + '). ' +
-        'Menampilkan penutupan bar tersimpan — bukan real-time.'
+      sumber: dtMain === 'DATA STALE' ? 'Bar tersimpan basi (fallback)' : 'Yahoo Finance (bar harian terbaru)',
+      catatan: dtMain === 'DATA STALE'
+        ? 'Data segar tidak terjangkau (' + (alasanGagal || 'gangguan jaringan') + '). ' +
+          'Yang tampil penutupan bar lama — sinyal aksi baru diblokir sampai data segar masuk.'
+        : 'Harga dari bar harian terbaru Yahoo Finance. Saat jam bursa umumnya ' +
+          'tertunda ±10-15 menit, bukan feed resmi BEI dan bukan real-time tick.'
     };
   }
 
@@ -408,13 +415,17 @@
       var basi = (M.quote.saham || []).filter(function (q) { return q && (q.isStale || q.dariCacheBasi); });
       if (basi.length) {
         h += '<div class="nt-note nt-err">DATA STALE (' + basi.length + ' simbol): ' +
-          esc(basi.map(function (q) { return q.kode; }).join(', ')) + ' — sinyal aksi baru diblokir.</div>';
+          esc(basi.map(function (q) { return q.kode; }).join(', ')) + '.</div>' +
+          '<div class="nt-note">Artinya: data ' + basi.length + ' saham itu sudah basi ' +
+          '(bukan data sesi terakhir), jadi sinyal beli/jual baru sengaja diblokir ' +
+          'supaya tidak mengambil keputusan dari harga lama. Ketuk Refresh Kutipan ' +
+          'untuk menarik data terbaru.</div>';
       }
     }
 
     h += '<div class="nt-rowbtns">';
     h += '<button class="nt-b nt-b-primary" data-nv-quote-refresh' + (M.sibuk ? ' disabled' : '') + '>' +
-      (M.sibuk ? 'Memuat...' : 'Refresh Kutipan Server') + '</button>';
+      (M.sibuk ? 'Memuat...' : 'Refresh Data Terbaru') + '</button>';
     h += '</div>';
     h += '<div class="nt-note">Hanya untuk analisis &amp; rekomendasi. Data delayed/EOD tidak pernah dilabeli real-time. Tidak ada transaksi otomatis.</div>';
     h += '</div>';
@@ -450,7 +461,11 @@
           codes = w.NavaTraderUI._state.pasar.saham.map(function (s) { return s.kode; });
         }
       }
-      muatQuote(codes, true, true);
+      if (w.NavaTraderUI && w.NavaTraderUI.muatPasar) {
+        w.NavaTraderUI.muatPasar(true);
+      } else {
+        muatQuote(codes, true, true);
+      }
     });
   }
 
