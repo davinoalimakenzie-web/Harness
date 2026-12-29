@@ -2410,11 +2410,11 @@
       renderBankView(); TG.haptic('select');
     });
 
-    /* --- Aksi di Tab Kas --- */
-    var btnOut = $('#vbBtnOutBon');
-    if (btnOut) btnOut.addEventListener('click', sheetOutBon);
-    var btnOutSDH = $('#vbBtnOutSDH');
-    if (btnOutSDH) btnOutSDH.addEventListener('click', sheetOutSDH);
+    /* --- Aksi di Tab Kas (kartu sebagai tombol trigger) --- */
+    var cardDarurat = $('#vbCardDarurat');
+    if (cardDarurat) cardDarurat.addEventListener('click', sheetOutBon);
+    var cardSDH = $('#vbCardSDH');
+    if (cardSDH) cardSDH.addEventListener('click', sheetOutSDH);
     var btnInit = $('#vbBtnInitial');
     if (btnInit) btnInit.addEventListener('click', function () {
       if (!w.NavaBank) return;

@@ -15,7 +15,7 @@
 <script src="assets/js/base-url.js?v=20261228f"></script>
 <script src="assets/js/ruang-proxy.js?v=20261228f"></script>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<link rel="stylesheet" href="assets/css/style.css?v=20261227b">
+<link rel="stylesheet" href="assets/css/style.css?v=20261229a">
 <style>
 /* Gerbang fail-closed: overlay tampil sinkron sebelum data dirender. */
 body.gate-locked #app { visibility: hidden; }
@@ -157,37 +157,26 @@ body.gate-locked #app { visibility: hidden; }
       </div>
     </div>
 
-    <!-- 2 Variabel: Kas Darurat & Kas Sedekah + Saldo Awal & Terpakai -->
+    <!-- 2 Variabel: Kas Darurat & Kas Sedekah (ketuk kartu untuk transaksi) -->
     <div class="card" style="margin-bottom:12px;padding:12px 14px;">
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;text-align:left;">
-        <div style="background:rgba(255,255,255,0.06);border:1px solid var(--line);border-radius:12px;padding:10px 12px;">
-          <div style="display:flex;align-items:center;justify-content:space-between;">
-            <span style="font-size:11.5px;font-weight:700;color:var(--text-2);text-transform:uppercase;">🚨 Kas Darurat</span>
+      <div class="vb-fund-grid">
+        <button type="button" id="vbCardDarurat" class="vb-fund-card vb-fund-darurat" aria-label="Buka Out Kas Darurat">
+          <div class="vb-fund-top">
+            <span class="vb-fund-label">🚨 Kas Darurat</span>
             <span class="tag" style="font-size:10px;padding:1px 5px;">5%</span>
           </div>
-          <strong id="vbAvailDarurat" style="display:block;font-size:16px;font-weight:750;margin-top:4px;color:var(--accent);">0</strong>
-          <span style="font-size:11px;color:var(--text-2);display:block;margin-top:2px;">Bisa Out / Bon</span>
-        </div>
-        <div style="background:rgba(255,255,255,0.06);border:1px solid var(--line);border-radius:12px;padding:10px 12px;">
-          <div style="display:flex;align-items:center;justify-content:space-between;">
-            <span style="font-size:11.5px;font-weight:700;color:var(--text-2);text-transform:uppercase;">🤲 Kas Sedekah</span>
+          <strong id="vbAvailDarurat" class="vb-fund-val is-accent">0</strong>
+          <span class="vb-fund-hint">Ketuk: Out / Bon ›</span>
+        </button>
+        <button type="button" id="vbCardSDH" class="vb-fund-card vb-fund-sdh" aria-label="Buka In/Out Kas Sedekah">
+          <div class="vb-fund-top">
+            <span class="vb-fund-label">🤲 Kas Sedekah</span>
             <span class="tag done" style="font-size:10px;padding:1px 5px;">5%</span>
           </div>
-          <strong id="vbAvailSDH" style="display:block;font-size:16px;font-weight:750;margin-top:4px;color:var(--success);">0</strong>
-          <span style="font-size:11px;color:var(--text-2);display:block;margin-top:2px;">Kunci Owner 🔒</span>
-        </div>
+          <strong id="vbAvailSDH" class="vb-fund-val is-success">0</strong>
+          <span class="vb-fund-hint">Ketuk: In/Out 🔒 ›</span>
+        </button>
       </div>
-
-      <div class="balance-meta" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line);display:flex;justify-content:space-around;">
-        <span><i class="dot in"></i> Saldo awal <b id="vbInitial">0</b></span>
-        <span><i class="dot out"></i> Terpakai <b id="vbOut">0</b></span>
-      </div>
-    </div>
-
-    <!-- Tombol Aksi Dana Bank -->
-    <div class="field-row" style="margin-bottom:12px;display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-      <button class="btn primary" id="vbBtnOutBon" style="padding:10px 8px;font-size:13px;">🚨 Out Kas Darurat</button>
-      <button class="btn ghost" id="vbBtnOutSDH" style="padding:10px 8px;font-size:13px;border-color:var(--warn);color:var(--warn);">🔒 In/Out Kas Sedekah</button>
     </div>
 
     <!-- Riwayat Transaksi Dana Bank -->
@@ -369,11 +358,6 @@ body.gate-locked #app { visibility: hidden; }
       <button class="tool" data-goto="workflow">
         <span class="tool-ico in" style="background:#0284c7;color:#fff;">W</span>
         <span class="tool-body"><b>Workflow</b><span>Absensi, Payroll Gaji &amp; Catatan Prioritas</span></span>
-        <span class="tool-go">›</span>
-      </button>
-      <button class="tool" data-goto="ronce">
-        <span class="tool-ico svc">K</span>
-        <span class="tool-body"><b>Kalkulator</b><span>Ronce, servis HP &amp; riasan</span></span>
         <span class="tool-go">›</span>
       </button>
       <button class="tool" data-nt-open="1">
@@ -604,18 +588,25 @@ body.gate-locked #app { visibility: hidden; }
             <div class="wf-pr-row-val" id="wfSlipGajiHarian">Rp 0</div>
           </div>
 
-          <!-- Maps: 1 Baris Sejajar -->
+          <!-- Maps: 1 Baris Sejajar + Tombol Refresh Google Maps -->
           <div class="wf-pr-row wf-pr-maps-row wf-income-row">
             <strong class="wf-pr-row-name wf-pr-maps-name">Maps</strong>
-            <div class="wf-pr-maps-pair">
-              <label class="wf-pr-maps-field" title="Before otomatis dari bulan sebelumnya">
-                <span class="wf-pr-maps-lbl">Before</span>
-                <input type="number" id="wfInMapsBefore" min="0" placeholder="1160" readonly disabled tabindex="-1" class="wf-pr-input wf-maps-inp wf-maps-inp-frozen" aria-label="Before Maps">
-              </label>
-              <label class="wf-pr-maps-field" title="After update terakhir bulan ini">
-                <span class="wf-pr-maps-lbl">After</span>
-                <input type="number" id="wfInMapsAfter" min="0" placeholder="0" class="wf-pr-input wf-maps-inp" aria-label="After Maps">
-              </label>
+            <div class="wf-pr-maps-col">
+              <div class="wf-pr-maps-pair">
+                <label class="wf-pr-maps-field" title="Before otomatis dari bulan sebelumnya">
+                  <span class="wf-pr-maps-lbl">Before</span>
+                  <input type="number" id="wfInMapsBefore" min="0" placeholder="1160" readonly disabled tabindex="-1" class="wf-pr-input wf-maps-inp wf-maps-inp-frozen" aria-label="Before Maps">
+                </label>
+                <div class="wf-pr-maps-field" title="After otomatis dari Google Maps (bisa diedit manual)">
+                  <span class="wf-pr-maps-lbl">After</span>
+                  <div class="wf-maps-after-wrap">
+                    <input type="number" id="wfInMapsAfter" min="0" placeholder="0" class="wf-pr-input wf-maps-inp" aria-label="After Maps">
+                    <button type="button" id="wfBtnRefreshMaps" class="wf-maps-refresh-btn" title="Ambil ulasan terbaru dari Google Maps" aria-label="Refresh pencapaian Google Maps">↻</button>
+                  </div>
+                </div>
+              </div>
+              <div id="wfMapsMeta" class="wf-maps-meta hidden" aria-live="polite"></div>
+              <div id="wfMapsQuotaNotice" class="wf-maps-quota-notice hidden" role="status"></div>
             </div>
             <div class="wf-pr-row-val" id="wfSlipBonusMaps">Rp 0</div>
           </div>
@@ -1526,8 +1517,8 @@ body.gate-locked #app { visibility: hidden; }
 <script src="assets/js/voice.js?v=20261126a"></script>
 <script src="assets/js/push.js?v=20261218b"></script>
 <script src="assets/js/notes.js?v=20261218a"></script>
-<script src="assets/js/workflow.js?v=20261228f"></script>
-<script src="assets/js/transactions.js?v=20261221b"></script>
+<script src="assets/js/workflow.js?v=20261229a"></script>
+<script src="assets/js/transactions.js?v=20261229a"></script>
 <script src="assets/js/ronce.js?v=20261228f"></script>
 <script src="assets/js/ronce-sync.js?v=20261227b"></script>
 <script src="assets/js/calc.js?v=20261022a"></script>
