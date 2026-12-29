@@ -379,7 +379,7 @@
         peringatan.push('Pola kelelahan: 5 hari terakhir turun padahal volume naik - risiko untuk reversal.');
       } else if (naik && !volNaik) {
         ex = 'rally lemah';
-        skor += 4;
+        skor -= 4;
         alasan.push('Harga naik 5 hari tetapi volume mengecil - rally tanpa dukungan volume.');
       }
     }
@@ -406,14 +406,14 @@
 
     if (arah === 'Netral') {
       alasan.push('Net volume ' + win + ' hari terakhir dalam zona netral (|selisih| < ' +
-                  AMBANG.netral + '%) - tidak ada aliran dana yang domina.');
+                  AMBANG.netral + '%) - tidak ada aliran dana yang dominan.');
     }
     if (arah === 'Akumulasi') {
-      alasan.push('Bandaran akumulasi: ' + round(persenAliran, 1) +
-                  '% volume berbobot berada di atas harga sekarang (jendela ' + win + ' hari).');
+      alasan.push('Estimasi akumulasi harga-volume: net aliran dana +' + round(persenAliran, 1) +
+                  '% (jendela ' + win + ' hari).');
     } else if (arah === 'Distribusi') {
-      alasan.push('Bandaran distribusi: ' + round(-persenAliran, 1) +
-                  '% volume berbobot berada di bawah harga sekarang (jendela ' + win + ' hari).');
+      alasan.push('Estimasi distribusi harga-volume: net aliran dana ' + round(persenAliran, 1) +
+                  '% (jendela ' + win + ' hari).');
     }
 
     return {

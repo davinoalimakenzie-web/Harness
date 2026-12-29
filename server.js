@@ -819,113 +819,70 @@ app.delete('/api/alerts/:kode', (req, res) => {
   res.json({ ok: true, watch: d.watch });
 });
 
-async function ambilYahoo(symbol) {
-  const url = 'https://query1.finance.yahoo.com/v8/finance/chart/' +
-    encodeURIComponent(symbol) + '?interval=1m&range=1d';
-  const resp = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
-  if (!resp.ok) throw new Error('Yahoo HTTP ' + resp.status);
-  const data = await resp.json();
-  const r = data && data.chart && data.chart.result && data.chart.result[0];
-  const meta = (r && r.meta) || {};
-  const harga = meta.regularMarketPrice;
-  if (harga == null || Number.isNaN(harga)) throw new Error('harga tidak valid');
-  const prev = meta.chartPreviousClose || meta.previousClose;
-  const volumeArr = r.indicators && r.indicators.quote && r.indicators.quote[0] && r.indicators.quote[0].volume;
-  return {
-    kode: String(meta.symbol || symbol).toUpperCase().replace(/\.JK$/, ''),
-    harga,
-    perubahan: prev ? ((harga - prev) / prev) * 100 : null,
-    volume: volumeArr && volumeArr.length ? (volumeArr[volumeArr.length - 1] || 0) : 0,
-    labelData: 'Real-time',
-    keyakinan: 'tinggi',
-    jumlahSumber: 1,
-    waktuEpoch: meta.regularMarketTime || null
-  };
-}
+const marketProviders = require('./lib/market-providers.cjs');
+const marketManager = marketProviders.createMarketManager(
+  DATA_DIR,
+  path.join(__dirname, 'public', 'data', 'market.json')
+);
+
+app.get('/api/provider-status', (_req, res) => {
+  res.json({ ok: true, ...marketProviders.getProviderStatus() });
+});
 
 app.get('/api/quote', async (req, res) => {
-  const codes = String(req.query.codes || '').split(',')
-    .map((c) => c.trim().toUpperCase()).filter(Boolean).slice(0, 20);
-  const symbols = codes.map((c) => c.replace(/\.JK$/, '') + '.JK');
-  if (req.query.ihsg !== '0') symbols.push('^JKSE');
-  const hasil = await Promise.all(symbols.map((s) => ambilYahoo(s).catch(() => null)));
-  const saham = hasil.filter((x) => x && x.kode !== '^JKSE');
-  const ihsg = hasil.find((x) => x && x.kode === '^JKSE') || null;
-  if (!saham.length && !ihsg) {
-    return res.status(502).json({ ok: false, error: 'Gagal mengambil data harga dari Yahoo Finance' });
-  }
-  res.json({
-    ok: true, saham, ihsg, sumber: 'Yahoo Finance (server)',
-    ringkasan: { labelDataIHSG: 'Real-time', jumlahBerhasil: hasil.filter(Boolean).length, jumlahDiminta: symbols.length }
-  });
-});
-
-
-/* Data pasar otomatis: bar harian Yahoo diperbarui berkala, cache 5 menit. */
-const MARKET_CACHE_FILE = path.join(DATA_DIR, 'market-cache.json');
-let marketCache = null;
-let marketCacheAt = 0;
-const MARKET_TTL_MS = 5 * 60 * 1000;
-
-async function ambilBarYahoo(symbol) {
-  const url = 'https://query1.finance.yahoo.com/v8/finance/chart/' +
-    encodeURIComponent(symbol) + '?interval=1d&range=2y';
-  const resp = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
-  if (!resp.ok) throw new Error('Yahoo HTTP ' + resp.status);
-  const data = await resp.json();
-  const r = data && data.chart && data.chart.result && data.chart.result[0];
-  if (!r || !r.timestamp) throw new Error('bar kosong');
-  const q = r.indicators.quote[0];
-  const adj = r.indicators.adjclose && r.indicators.adjclose[0] && r.indicators.adjclose[0].adjclose;
-  const bar = [];
-  for (let i = 0; i < r.timestamp.length; i++) {
-    if (q.close[i] == null) continue;
-    bar.push({
-      tgl: new Date(r.timestamp[i] * 1000).toISOString().slice(0, 10),
-      open: q.open[i], high: q.high[i], low: q.low[i],
-      close: adj && adj[i] != null ? adj[i] : q.close[i],
-      volume: q.volume[i] || 0
+  const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'local';
+  if (!marketProviders.checkRateLimit(String(ip).split(',')[0].trim(), 30)) {
+    return res.status(429).json({
+      ok: false,
+      dataType: 'DATA UNAVAILABLE',
+      signalBlocked: true,
+      error: 'Terlalu banyak permintaan harga dalam 1 menit. Tunggu sebentar lalu coba lagi.'
     });
   }
-  return bar;
-}
-
-async function segarkanPasar() {
-  const dasar = JSON.parse(fs.readFileSync(path.join(__dirname, 'public', 'data', 'market.json'), 'utf8'));
-  const gagal = [];
-  for (const s of dasar.saham || []) {
-    try { s.bar = await ambilBarYahoo(s.simbolYahoo || (s.kode + '.JK')); }
-    catch (e) { gagal.push(s.kode); }
-  }
-  try { dasar.ihsg.bar = await ambilBarYahoo('^JKSE'); dasar.ihsg.diperbarui = new Date().toISOString(); }
-  catch (e) { gagal.push('IHSG'); }
-  dasar.meta = dasar.meta || {};
-  dasar.meta.diambilPada = new Date().toISOString();
-  dasar.meta.terakhirOleh = dasar.meta.diambilPada.slice(0, 10);
-  dasar.meta.gagal = gagal;
-  dasar.meta.sumber = { nama: 'Yahoo Finance (chart API, server)', url: 'https://finance.yahoo.com', jenis: 'Real-time', catatan: 'Bar harian diperbarui otomatis server; harga intraday real-time lewat /api/quote.' };
-  ensureDataDir();
-  fs.writeFileSync(MARKET_CACHE_FILE, JSON.stringify(dasar), { mode: 0o600 });
-  marketCache = dasar; marketCacheAt = Date.now();
-  return dasar;
-}
-
-app.get('/api/market', async (_req, res) => {
+  const rawCodes = String(req.query.codes || '').split(',').map((c) => c.trim()).filter(Boolean).slice(0, 20);
+  const includeIhsg = req.query.ihsg !== '0';
+  const force = req.query.force === '1';
   try {
-    if (marketCache && Date.now() - marketCacheAt < MARKET_TTL_MS) return res.json(marketCache);
-    res.json(await segarkanPasar());
+    const payload = await marketProviders.fetchQuotesBatch(rawCodes, includeIhsg, force);
+    if (!payload.ok) {
+      return res.status(502).json({
+        ...payload,
+        error: 'Gagal mengambil data harga valid dari provider pasar.'
+      });
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json(payload);
   } catch (err) {
-    if (marketCache) return res.json(marketCache);
-    res.status(502).json({ ok: false, error: 'Gagal memperbarui data pasar: ' + (err && err.message) });
+    return res.status(502).json({
+      ok: false,
+      dataType: 'DATA UNAVAILABLE',
+      signalBlocked: true,
+      error: 'Koneksi ke provider pasar gagal: ' + (err && err.message ? err.message : 'unknown')
+    });
   }
 });
 
-// Segarkan di latar tiap 15 menit pada jam bursa (09.00-16.00 WIB, Sen-Jum).
+app.get('/api/market', async (req, res) => {
+  const force = req.query.force === '1';
+  try {
+    const data = await marketManager.getMarket(force);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(data);
+  } catch (err) {
+    res.status(502).json({
+      ok: false,
+      dataType: 'DATA UNAVAILABLE',
+      signalBlocked: true,
+      error: 'Gagal memperbarui data pasar: ' + (err && err.message)
+    });
+  }
+});
+
+// Segarkan di latar tiap 15 menit pada jam bursa BEI (09.00-16.15 WIB, Sen-Jum).
 setInterval(() => {
-  const wib = new Date(Date.now() + WIB_OFFSET_MS);
-  const jam = wib.getUTCHours(), hari = wib.getUTCDay();
-  if (hari >= 1 && hari <= 5 && jam >= 9 && jam < 16) {
-    segarkanPasar().catch((e) => console.warn('[market] refresh gagal', e && e.message));
+  const bei = marketProviders.getBeiMarketStatus();
+  if (bei.open) {
+    marketManager.refresh().catch((e) => console.warn('[market] refresh gagal', e && e.message));
   }
 }, 15 * 60 * 1000);
 
