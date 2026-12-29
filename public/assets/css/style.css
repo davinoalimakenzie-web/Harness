@@ -10835,7 +10835,14 @@ body.app-locked #app {
   background:linear-gradient(140deg,#123124,#0d1a15 70%,#0b1411);
   border:1px solid var(--dp-grn-d);border-radius:16px;padding:16px;margin-bottom:12px;
 }
-.dp-hero-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.dp-hero-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.dp-hero-controls{display:flex;align-items:center;gap:8px;flex:0 0 auto}
+.dp-month-select{
+  min-height:44px;max-width:148px;padding:0 10px;border-radius:12px;
+  border:1px solid rgba(31,191,107,.35);background:rgba(11,20,16,.86);
+  color:#e8f0ec;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;outline:none;
+}
+.dp-month-select:focus{border-color:var(--dp-grn)}
 .dp-hero-lbl{font-size:12px;color:var(--dp-txt2);font-weight:600}
 .dp-hero-val{
   font-size:28px;font-weight:800;line-height:1.15;margin:4px 0 4px;
@@ -10849,16 +10856,25 @@ body.app-locked #app {
   white-space:nowrap;
 }
 .dp-hero-stats{
-  display:grid;grid-template-columns:repeat(3,1fr);gap:8px;
+  display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;
   margin-top:12px;padding-top:12px;border-top:1px solid rgba(134,239,172,.16);
 }
-.dp-hero-stat span{display:block;font-size:11px;color:var(--dp-txt2)}
+.dp-hero-stat span{display:block;font-size:11px;color:var(--dp-txt2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dp-hero-stat b{
-  display:block;font-size:14px;color:var(--dp-txt);margin-top:2px;
-  font-variant-numeric:tabular-nums;
+  display:block;font-size:13.5px;color:var(--dp-txt);margin-top:2px;
+  font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
 .dp-hero-stat b.is-org{color:#fdba74}
 .dp-hero-stat b.is-sky{color:#7dd3fc}
+.dp-hero-stat b.is-grn{color:#6ee7b7}
+.dp-hero-stat-btn{
+  border:0;background:none;padding:0;margin:0;text-align:left;cursor:pointer;font:inherit;
+  border-radius:8px;min-width:0;
+}
+.dp-hero-stat-btn:hover span{color:#bbf7d0}
+@media (max-width:440px){
+  .dp-hero-stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+}
 
 /* 4-KPI colorful Mas Cim grid */
 .dp-summary{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}
@@ -11351,4 +11367,22 @@ body.app-locked #app {
 @media (max-width:410px){
   .dp-sql-actions,.dp-maint-grid{grid-template-columns:1fr}
 }
+
+/* Composer chat selalu tampil di tab Pesan */
+.dp-chat-dock{
+  border:1px solid var(--dp-line);border-radius:16px;overflow:hidden;
+  background:var(--dp-card);margin-top:10px;
+}
+.dp-chat-dock-note{
+  padding:8px 12px;font-size:12px;color:#b9cdc4;
+  border-bottom:1px solid var(--dp-line);background:var(--dp-card2);
+  display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+}
+.dp-chat-target{
+  min-height:36px;max-width:100%;padding:0 10px;border-radius:10px;
+  border:1px solid var(--dp-line);background:var(--dp-card);color:var(--dp-txt);
+  font:inherit;font-size:12.5px;font-weight:600;outline:none;
+}
+.dp-chat-target:focus{border-color:var(--dp-grn)}
+
 
