@@ -1113,8 +1113,9 @@
         h += '<div class="nt-note nt-err">Data saham sedang basi/gagal. Perbarui kutipan dulu sebelum mencatat simulasi harga baru.</div>';
       }
       h += '<div class="nt-rowbtns">';
-      h += '<button class="nt-b nt-b-soft" data-nv-paper="beli|' + esc(a.kode) + '">Simulasi Beli</button>';
-      h += '<button class="nt-b nt-b-soft" data-nv-paper="jual|' + esc(a.kode) + '">Simulasi Jual</button>';
+      var nonaktif = a.signalBlocked ? ' disabled' : '';
+      h += '<button class="nt-b nt-b-soft" data-nv-paper="beli|' + esc(a.kode) + '"' + nonaktif + '>Simulasi Beli</button>';
+      h += '<button class="nt-b nt-b-soft" data-nv-paper="jual|' + esc(a.kode) + '"' + nonaktif + '>Simulasi Jual</button>';
       h += '</div>';
       h += '<div class="nt-rowbtns">';
       h += '<button class="nt-b nt-b-ghost" data-nv-go="paper">Buka Paper Trading</button>';
@@ -1386,9 +1387,10 @@
     });
   }
 
-  function render() {
+  function render(paksa) {
     var host = $('#ntScreen');
     if (!host) return;
+    if (!paksa && M._sedangEdit) return;
     if (M.view === 'alert' || M.view === 'alert-saham' || M.view === 'alert-saham2') {
       if (w.NavaTraderAlert) {
         w.NavaTraderAlert.setPasar(M.pasar);
@@ -1418,6 +1420,7 @@
   }
 
   function go(v, kode) {
+    M._sedangEdit = false;
     M.view = v;
     if (kode) M.detail = kode;
     if (v === 'home' && w.NavaTraderAlert && w.NavaTraderAlert._state) {
@@ -1425,6 +1428,7 @@
     }
     if (v === 'alert' && w.NavaTraderAlert && w.NavaTraderAlert.open) {
       w.NavaTraderAlert.setPasar(M.pasar);
+      sinkronTab();
       w.NavaTraderAlert.open();
       return;
     }
@@ -1457,10 +1461,10 @@
       takePct: M.btTP,
       modal: M.btModal,
       risikoPersen: M.btRiskPct,
-      beliFeePersen: isFinite(M.btFeeBeli) ? M.btFeeBeli : 0.15,
-      jualFeePersen: isFinite(M.btFeeJual) ? M.btFeeJual : 0.25,
-      stampDutyPersen: isFinite(M.btPajakJual) ? M.btPajakJual : 0.10,
-      slippagePersen: isFinite(M.btSlip) ? M.btSlip : 0.15,
+      beliFeePersen: (isFinite(M.btFeeBeli) && M.btFeeBeli > 0) ? M.btFeeBeli : 0.15,
+      jualFeePersen: (isFinite(M.btFeeJual) && M.btFeeJual > 0) ? M.btFeeJual : 0.25,
+      stampDutyPersen: (isFinite(M.btPajakJual) && M.btPajakJual > 0) ? M.btPajakJual : 0.10,
+      slippagePersen: (isFinite(M.btSlip) && M.btSlip > 0) ? M.btSlip : 0.15,
       lotSize: M.btLotSize
     };
     if (C().compareBacktestV1V2) {
@@ -1482,7 +1486,7 @@
     var harga = a.level.harga;
     var lotRec = (a.riskPlan && a.riskPlan.maxLots > 0) ? a.riskPlan.maxLots : 1;
     if (!w.App || !w.App.sheet) { toast('Form tidak bisa dibuka.'); return; }
-    w.App.sheet(jenis === 'beli' ? 'Simulasi Beli' : 'Simulasi Jual', function (body) {
+    w.App.sheet(jenis === 'beli' ? 'Simulasi Beli' : 'Simulasi Jual', '', function (body) {
       var nama = w.document.createElement('div');
       nama.className = 'nt-sheet-in';
       nama.innerHTML =
@@ -1534,20 +1538,26 @@
       if (t.closest('[data-nv-muat]')) { muatPasar(true); return; }
       if (t.closest('[data-nv-runbt]')) { jalankanBacktest(); return; }
       if (t.closest('[data-nv-saverisk]')) {
+        var cfgLama = C().getConfig();
+        var biayaLama = cfgLama.biaya || {};
+        var numAtau = function (id, lama, min, maks) {
+          var v = Number(($(id) || {}).value);
+          return (isFinite(v) && v >= min && v <= maks) ? v : lama;
+        };
         C().setConfig({
-          modalAkun: Number(($('#rkModal') || {}).value) || 10000000,
-          risikoPersen: Number(($('#rkRisk') || {}).value) || 1.5,
+          modalAkun: numAtau('#rkModal', cfgLama.modalAkun || 10000000, 100000, 1e12),
+          risikoPersen: numAtau('#rkRisk', cfgLama.risikoPersen || 1.5, 0.1, 20),
           biaya: {
-            beliFeePersen: Number(($('#rkFeeB') || {}).value),
-            jualFeePersen: Number(($('#rkFeeJ') || {}).value),
-            stampDutyPersen: Number(($('#rkTax') || {}).value),
-            slippagePersen: Number(($('#rkSlip') || {}).value),
-            lotSize: Number(($('#rkLot') || {}).value) || 100
+            beliFeePersen: numAtau('#rkFeeB', biayaLama.beliFeePersen, 0, 5),
+            jualFeePersen: numAtau('#rkFeeJ', biayaLama.jualFeePersen, 0, 5),
+            stampDutyPersen: numAtau('#rkTax', biayaLama.stampDutyPersen, 0, 5),
+            slippagePersen: numAtau('#rkSlip', biayaLama.slippagePersen, 0, 5),
+            lotSize: numAtau('#rkLot', biayaLama.lotSize || 100, 1, 10000)
           }
         });
         if (M.pasar) M.hasil = C().analisaSemua(M.pasar);
         toast('Pengaturan Risk Engine disimpan.');
-        render();
+        M._sedangEdit = false; render(true);
         return;
       }
       if (t.closest('[data-nv-resetrisk]')) {
@@ -1562,11 +1572,18 @@
         sheetPaper(parts[0], parts[1]);
         return;
       }
-      if (t.closest('[data-nv-paperreset]')) { C().paperReset(); toast('Paper trading direset.'); render(); return; }
+      if (t.closest('[data-nv-paperreset]')) {
+        if (w.confirm && !w.confirm('Reset paper trading? Semua posisi simulasi dihapus.')) return;
+        C().paperReset(); toast('Paper trading direset.'); M._sedangEdit = false; render(true); return;
+      }
       if (t.closest('[data-nv-setmodal]')) {
-        C().paperSetModal(Number(($('#ppModal') || {}).value));
+        var modalBaru = Number(($('#ppModal') || {}).value);
+        if (!isFinite(modalBaru) || modalBaru < 100000) {
+          toast('Modal minimal Rp100.000, tidak diubah.'); return;
+        }
+        C().paperSetModal(modalBaru);
         toast('Modal disimpan.');
-        render();
+        M._sedangEdit = false; render(true);
         return;
       }
       if (t.closest('[data-nv-usulkan]')) {
@@ -1577,7 +1594,7 @@
           rrMinimal: Number(($('#stRR') || {}).value)
         });
         toast('Usulan diajukan. Menunggu persetujuanmu.');
-        render();
+        M._sedangEdit = false; render(true);
         return;
       }
       if (t.closest('[data-nv-setujui]')) {
@@ -1590,6 +1607,10 @@
       if (t.closest('[data-nv-tolak]')) { C().strategiTolak(); toast('Usulan ditolak.'); render(); return; }
     });
     root.addEventListener('input', function (e) {
+      if (e.target && e.target.id !== 'ntSearch' &&
+          /INPUT|SELECT|TEXTAREA/.test(e.target.tagName || '')) {
+        M._sedangEdit = true;
+      }
       if (e.target && e.target.id === 'ntSearch') {
         M.cari = e.target.value;
         var pos = e.target.selectionStart;

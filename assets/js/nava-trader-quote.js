@@ -230,6 +230,7 @@
   }
 
   function muatQuote(codes, denganIHSG, force) {
+    if (M.sibuk) return Promise.resolve();
     var cs = (codes || []).map(function (c) { return String(c || '').trim().toUpperCase(); })
       .filter(function (c) { return c && c !== 'IHSG' && c !== '^JKSE'; })
       .slice(0, 20);

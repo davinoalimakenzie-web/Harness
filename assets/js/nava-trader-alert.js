@@ -105,6 +105,7 @@
   }
 
   function simpanSettings(patch) {
+    if (M.sibuk) return;
     M.sibuk = true; M.galat = ''; render();
     return api('PUT', '/api/alerts/settings', patch)
       .then(function (r) {
@@ -120,9 +121,10 @@
   }
 
   function simpanAturan(body) {
+    if (M.sibuk) return;
     M.sibuk = true; M.galat = ''; render();
     return api('POST', '/api/alerts', body)
-      .then(function () { toast('Aturan alert untuk ' + body.kode + ' disimpan'); return muat(); })
+      .then(function () { toast('Aturan alert untuk ' + body.kode + ' disimpan'); M.view = 'alert-saham'; return muat(); })
       .catch(function (e) {
         M.watch = (M.watch || []).filter(function (a) { return a.kode !== body.kode; });
         M.watch.push(Object.assign({ aktif: true }, body));
@@ -134,6 +136,7 @@
   }
 
   function hapusAturan(kode) {
+    if (M.sibuk) return;
     M.sibuk = true; render();
     return api('DELETE', '/api/alerts/' + encodeURIComponent(kode))
       .then(function () { toast('Alert ' + kode + ' dihapus'); return muat(); })
@@ -197,7 +200,8 @@
         return '<option' + (sel ? ' selected' : '') + '>' + o + '</option>';
       }).join('') + '</select></label>');
 
-    L.push('<button class="nt-btn primary block" id="alSimpan">Simpan Pengaturan</button>');
+    if (M.galat) L.push('<p class="nt-warn">' + esc(M.galat) + '</p>');
+    L.push('<button class="nt-btn primary block" id="alSimpan"' + (M.sibuk ? ' disabled' : '') + '>Simpan Pengaturan</button>');
     L.push('<button class="nt-btn ghost block" id="alBukaAturan" style="margin-top:10px">🎯 Kelola Alert per Saham (' + (M.watch ? M.watch.length : 0) + ')</button>');
     L.push('<p class="nt-muted">Jeda mencegah alert berulang untuk kondisi yang sama.</p>');
     L.push('</div>');
@@ -348,6 +352,9 @@
   function render() {
     var host = $('#ntScreen');
     if (!host) return;
+    // Jangan menimpa layar lain bila muat/simpan alert selesai belakangan.
+    var UI = w.NavaTraderUI;
+    if (UI && UI.viewName && ['alert','alert-saham','alert-saham2'].indexOf(UI.viewName()) < 0) return;
     if (!M.pasar && !M.hasil) { /* biarkan render milik modul trader */ }
     var body;
     if (M.memuat && !M.settings) body = '<div class="nt-card"><div class="nt-muted">Memuat…</div></div>';
@@ -394,7 +401,9 @@
     var x = w.document.querySelectorAll('[data-al-del]');
     for (var i = 0; i < x.length; i++) {
       x[i].addEventListener('click', function (e) {
-        hapusAturan(e.currentTarget.getAttribute('data-al-del'));
+        var kodeHapus = e.currentTarget.getAttribute('data-al-del');
+        if (w.confirm && !w.confirm('Hapus alert ' + kodeHapus + '?')) return;
+        hapusAturan(kodeHapus);
       });
     }
 
@@ -428,6 +437,12 @@
         aktif: true,
       };
       if (!body.kode) { M.galat = 'Pilih saham dulu'; render(); return; }
+      if (body.harga_atas == null && body.harga_bawah == null &&
+          body.persen_naik == null && body.persen_turun == null) {
+        M.galat = 'Isi minimal satu ambang (di atas/di bawah/naik/turun), aturan kosong tidak akan pernah terpicu.';
+        render(); return;
+      }
+      M.galat = '';
       simpanAturan(body);
     });
 

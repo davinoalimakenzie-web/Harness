@@ -1714,14 +1714,22 @@
     }
   }
 
+  var RENTANG_STRATEGI = {
+    minSkorEntry: [1, 100], minSkorJual: [0, 99], atrMultSL: [0.1, 10], rrMinimal: [0.1, 20]
+  };
   function strategiUsulkan(patch) {
     var s = clone(strategiLoad());
+    if (!s.aktifSebelumUsulan) {
+      s.aktifSebelumUsulan = {};
+      FIELD_STRATEGI.forEach(function (f) { s.aktifSebelumUsulan[f] = s[f]; });
+    }
     if (patch && typeof patch === 'object') {
       for (var k = 0; k < FIELD_STRATEGI.length; k++) {
         var f = FIELD_STRATEGI[k];
         if (Object.prototype.hasOwnProperty.call(patch, f)) {
           var n = Number(patch[f]);
-          if (isFinite(n)) s[f] = n;
+          var r = RENTANG_STRATEGI[f];
+          if (isFinite(n) && n >= r[0] && n <= r[1]) s[f] = n;
         }
       }
     }
@@ -1739,6 +1747,7 @@
     s.versi += 1;
     s.disetujuiPada = new Date().toISOString().slice(0, 10);
     delete s.diusulkan;
+    delete s.aktifSebelumUsulan;
     cacheStrategi = s;
     strategiSave();
     setConfig({ minSkorEntry: s.minSkorEntry, minSkorJual: s.minSkorJual, atrMultSL: s.atrMultSL, rrMinimal: s.rrMinimal });
@@ -1747,6 +1756,12 @@
 
   function strategiTolak() {
     var s = clone(strategiLoad());
+    if (s.aktifSebelumUsulan) {
+      FIELD_STRATEGI.forEach(function (f) {
+        if (isFinite(Number(s.aktifSebelumUsulan[f]))) s[f] = Number(s.aktifSebelumUsulan[f]);
+      });
+      delete s.aktifSebelumUsulan;
+    }
     s.status = 'Aktif';
     delete s.diusulkan;
     cacheStrategi = s;
