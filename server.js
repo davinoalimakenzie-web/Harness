@@ -85,10 +85,29 @@ function loadState() {
   return { devices: {}, lastVaultPollAt: 0 };
 }
 
+const wifiAtt = require('./lib/wifi-attendance.cjs');
+
 let state = loadState();
 let saveTimer = null;
 
-function persistState() {
+function flushStateNow() {
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+  try {
+    ensureDataDir();
+    fs.writeFileSync(STATE_FILE, JSON.stringify(state), { mode: 0o600 });
+  } catch (err) {
+    console.warn('[reminders] Gagal menyimpan state:', err && err.message);
+  }
+}
+
+function persistState(immediate = false) {
+  if (immediate) {
+    flushStateNow();
+    return;
+  }
   if (saveTimer) return;
   saveTimer = setTimeout(() => {
     saveTimer = null;
@@ -209,12 +228,14 @@ function getOrCreateDevice(deviceId) {
   if (!state.devices[deviceId]) {
     state.devices[deviceId] = {
       actionToken: crypto.randomBytes(24).toString('hex'),
+      wifiToken: null,
       subscription: null,
       telegramChatId: null,
       notes: [],
       meta: {}, // per-note lastHighSentAt, lastMidSentFor
-      attendance: null, // { date, attended, lastSentAt }
-      pendingActions: [], // { action, noteId, at, until?, newRemindAt? }
+      attendance: null, // { date, attended, lastSentAt, source?, ssid?, status?, time?, lateMin? }
+      lastWifiCheckin: null, // { date, status, time, lateMin, ssid, at, source }
+      pendingActions: [], // { action, noteId?, date?, status?, time?, lateMin?, ssid?, at, until?, newRemindAt? }
       updatedAt: new Date().toISOString()
     };
   }
@@ -223,7 +244,22 @@ function getOrCreateDevice(deviceId) {
   if (!dev.meta || typeof dev.meta !== 'object') dev.meta = {};
   if (!Array.isArray(dev.notes)) dev.notes = [];
   if (!Array.isArray(dev.pendingActions)) dev.pendingActions = [];
+  if (dev.lastWifiCheckin === undefined) dev.lastWifiCheckin = null;
+  if (dev.wifiToken === undefined) dev.wifiToken = null;
   return dev;
+}
+
+function findDeviceByWifiToken(rawToken) {
+  const token = typeof rawToken === 'string' ? rawToken.trim() : '';
+  if (!token || token.length < 16 || token.length > 128) return null;
+  let matched = null;
+  for (const deviceId of Object.keys(state.devices)) {
+    const dev = state.devices[deviceId];
+    if (dev && typeof dev.wifiToken === 'string' && tokensEqual(dev.wifiToken, token)) {
+      matched = { deviceId, dev };
+    }
+  }
+  return matched;
 }
 
 /* ---------------- Waktu WIB (UTC+7) ---------------- */
@@ -638,15 +674,7 @@ app.post('/api/reminders/sync', (req, res) => {
   }
 
   if (attendance && typeof attendance === 'object' && /^\d{4}-\d{2}-\d{2}$/.test(String(attendance.date || ''))) {
-    const prevAtt = dev.attendance || {};
-    const sameDate = prevAtt.date === attendance.date;
-    dev.attendance = {
-      date: String(attendance.date),
-      attended: !!attendance.attended,
-      lastSentAt: sameDate
-        ? Math.max(Number(prevAtt.lastSentAt || 0), Number(attendance.lastRemindAt || 0))
-        : Number(attendance.lastRemindAt || 0)
-    };
+    dev.attendance = wifiAtt.mergeAttendanceSync(dev.attendance, attendance, pendingToReturn);
   }
 
   dev.updatedAt = new Date().toISOString();
@@ -656,6 +684,8 @@ app.post('/api/reminders/sync', (req, res) => {
     ok: true,
     actionToken: dev.actionToken,
     pendingActions: pendingToReturn,
+    lastWifiCheckin: dev.lastWifiCheckin || null,
+    attendance: dev.attendance || null,
     hasSubscription: !!dev.subscription,
     hasTelegramChatId: !!dev.telegramChatId,
     telegramBotEnabled: !!TELEGRAM_BOT_TOKEN,
@@ -716,6 +746,146 @@ app.post('/api/reminders/test', async (req, res) => {
   });
   return res.json({ ok: true, results });
 });
+
+/* ---------------- API Auto-Absen Wi-Fi Kantor ---------------- */
+app.post('/api/workflow/wifi-config', (req, res) => {
+  const { deviceId, actionToken, action } = req.body || {};
+  if (!isValidDeviceId(deviceId)) {
+    return res.status(400).json({ ok: false, error: 'deviceId tidak valid' });
+  }
+  const dev = getOrCreateDevice(deviceId);
+  if (actionToken && !tokensEqual(dev.actionToken, actionToken)) {
+    return res.status(403).json({ ok: false, error: 'Token perangkat tidak valid' });
+  }
+
+  let dirty = false;
+  if (!dev.wifiToken || action === 'regenerate') {
+    dev.wifiToken = crypto.randomBytes(24).toString('hex');
+    dev.updatedAt = new Date().toISOString();
+    dirty = true;
+  }
+  if (dirty) persistState(true);
+
+  const wib = getWibNowParts();
+  return res.json({
+    ok: true,
+    actionToken: dev.actionToken,
+    wifiToken: dev.wifiToken,
+    allowedSsids: wifiAtt.ALLOWED_OFFICE_SSIDS,
+    lastWifiCheckin: dev.lastWifiCheckin || null,
+    attendance: dev.attendance || null,
+    todayWib: wib.dateStr,
+    hasSubscription: !!dev.subscription,
+    hasTelegramChatId: !!dev.telegramChatId,
+    telegramBotEnabled: !!TELEGRAM_BOT_TOKEN,
+    webPushEnabled: vapidInfo.enabled
+  });
+});
+
+async function handleWifiCheckin(req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  const authHeader = String(req.headers.authorization || '');
+  const bearerToken = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+  const body = (req.body && typeof req.body === 'object') ? req.body : {};
+  const rawToken = String(req.query.token || body.token || req.headers['x-wifi-token'] || bearerToken || '').trim();
+  const rawSsid = String(req.query.ssid || body.ssid || req.headers['x-wifi-ssid'] || '').trim();
+
+  const match = findDeviceByWifiToken(rawToken);
+  if (!match) {
+    return res.status(403).json({
+      ok: false,
+      error: 'Token webhook Wi-Fi tidak valid.'
+    });
+  }
+
+  const canonicalSsid = wifiAtt.matchOfficeSsid(rawSsid);
+  if (!canonicalSsid) {
+    return res.status(400).json({
+      ok: false,
+      error: 'SSID bukan Wi-Fi kantor yang diizinkan.',
+      allowedSsids: wifiAtt.ALLOWED_OFFICE_SSIDS
+    });
+  }
+
+  const { deviceId, dev } = match;
+  const nowMs = Date.now();
+  const check = wifiAtt.evaluateWifiCheckInTime(nowMs);
+  const skipInfo = wifiAtt.shouldSkipWifiCheckin(dev, check.date);
+  if (skipInfo.skip) {
+    return res.status(200).json({
+      ok: true,
+      skipped: true,
+      reason: skipInfo.reason,
+      date: check.date,
+      ssid: canonicalSsid,
+      attendance: dev.attendance || null,
+      lastWifiCheckin: dev.lastWifiCheckin || null
+    });
+  }
+
+  const record = {
+    date: check.date,
+    status: check.status,
+    time: check.time,
+    lateMin: check.lateMin,
+    ssid: canonicalSsid,
+    source: 'wifi',
+    at: nowMs
+  };
+
+  dev.lastWifiCheckin = record;
+  dev.attendance = {
+    date: check.date,
+    attended: true,
+    lastSentAt: 0,
+    source: 'wifi',
+    ssid: canonicalSsid,
+    status: check.status,
+    time: check.time,
+    lateMin: check.lateMin
+  };
+  dev.pendingActions.push({
+    action: 'wifi_checkin',
+    date: check.date,
+    status: check.status,
+    time: check.time,
+    lateMin: check.lateMin,
+    ssid: canonicalSsid,
+    at: nowMs
+  });
+  if (dev.pendingActions.length > 50) {
+    dev.pendingActions = dev.pendingActions.slice(-50);
+  }
+  dev.updatedAt = new Date(nowMs).toISOString();
+  persistState(true);
+
+  const msg = wifiAtt.buildWifiConfirmMessage(record);
+  let notified = {};
+  try {
+    notified = await dispatchReminder(deviceId, dev, {
+      kind: 'attendance_confirm',
+      view: 'workflow',
+      title: msg.title,
+      body: msg.body,
+      tag: `absensi-wifi-${check.date}`,
+      renotify: false,
+      requireInteraction: false,
+      url: '/?view=workflow'
+    });
+  } catch {
+    notified = {};
+  }
+
+  return res.status(200).json({
+    ok: true,
+    skipped: false,
+    recorded: record,
+    notified
+  });
+}
+
+app.get('/api/workflow/wifi-checkin', handleWifiCheckin);
+app.post('/api/workflow/wifi-checkin', handleWifiCheckin);
 
 /* ---------------- Existing vCard Route ---------------- */
 function cleanVcardText(val, maxLen = 120) {

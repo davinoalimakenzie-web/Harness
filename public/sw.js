@@ -23,7 +23,7 @@ self.addEventListener('push', function (event) {
   var kind = payload.kind || 'high';
   var noteId = payload.noteId || '';
   var view = payload.view || (kind === 'attendance' ? 'notes' : 'notes');
-  if (kind === 'attendance') view = 'workflow';
+  if (kind === 'attendance' || kind === 'attendance_confirm') view = 'workflow';
 
   var actions = [];
   if (kind === 'high' && noteId) {
@@ -40,6 +40,10 @@ self.addEventListener('push', function (event) {
     actions = [
       { action: 'open', title: 'Buka Absensi' }
     ];
+  } else if (kind === 'attendance_confirm') {
+    actions = [
+      { action: 'open', title: 'Lihat Absensi' }
+    ];
   }
 
   var options = {
@@ -49,7 +53,7 @@ self.addEventListener('push', function (event) {
     tag: payload.tag || ('alima-' + kind + '-' + (noteId || 'global')),
     renotify: payload.renotify !== false,
     requireInteraction: payload.requireInteraction !== false && (kind === 'high' || kind === 'attendance'),
-    vibrate: kind === 'mid' ? [120] : [260, 120, 260, 120, 260],
+    vibrate: kind === 'mid' ? [120] : (kind === 'attendance_confirm' ? [120, 60, 120] : [260, 120, 260, 120, 260]),
     silent: kind === 'low',
     actions: actions,
     data: {
