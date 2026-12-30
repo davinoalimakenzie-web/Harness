@@ -23,6 +23,7 @@
     hasTelegramChatId: false,
     permission: (typeof w.Notification !== 'undefined' ? w.Notification.permission : 'unsupported'),
     lastSyncAt: 0,
+    lastWifiCheckin: null,
     lastError: ''
   };
 
@@ -130,6 +131,18 @@
 
   function applyPendingActions(actions) {
     if (!Array.isArray(actions) || !actions.length) return;
+
+    // Tangani check-in otomatis Wi-Fi kantor terlebih dahulu (tidak bergantung pada Store.Notes)
+    actions.forEach(function (act) {
+      if (!act || act.action !== 'wifi_checkin') return;
+      state.lastWifiCheckin = act;
+      try {
+        if (w.WorkflowUI && typeof w.WorkflowUI.applyWifiCheckin === 'function') {
+          w.WorkflowUI.applyWifiCheckin(act, { silent: false });
+        }
+      } catch (eWf) {}
+    });
+
     if (!w.Store || !w.Store.Notes) return;
     var changed = false;
     var snzMap = readSnoozeMapLocal();
@@ -138,7 +151,7 @@
     var midDirty = false;
 
     actions.forEach(function (act) {
-      if (!act || !act.noteId) return;
+      if (!act || act.action === 'wifi_checkin' || !act.noteId) return;
       var note = w.Store.Notes.all().filter(function (n) { return n.id === act.noteId; })[0];
       if (!note) return;
       if (act.action === 'done' && !note.done) {
@@ -231,8 +244,18 @@
       state.webPushEnabled = !!data.webPushEnabled;
       state.lastSyncAt = Date.now();
       state.lastError = '';
+      if (data.lastWifiCheckin && data.lastWifiCheckin.date) {
+        state.lastWifiCheckin = data.lastWifiCheckin;
+      }
       if (Array.isArray(data.pendingActions) && data.pendingActions.length) {
         applyPendingActions(data.pendingActions);
+      }
+      if (data.lastWifiCheckin && data.lastWifiCheckin.date) {
+        try {
+          if (w.WorkflowUI && typeof w.WorkflowUI.applyWifiCheckin === 'function') {
+            w.WorkflowUI.applyWifiCheckin(data.lastWifiCheckin, { silent: true });
+          }
+        } catch (eWfLast) {}
       }
       emitChange();
       return true;
@@ -257,6 +280,43 @@
       doSyncNow();
     }, SYNC_DEBOUNCE_MS);
     return Promise.resolve(true);
+  }
+
+  function fetchWifiConfig(action) {
+    var reqAction = action === 'regenerate' ? 'regenerate' : 'get';
+    var ready = state.apiAvailable ? Promise.resolve(true) : fetchConfig();
+    return ready.then(function (ok) {
+      if (!ok) {
+        return { ok: false, error: 'Server belum terhubung. Buka lewat link server aplikasi untuk mengatur webhook Wi-Fi.' };
+      }
+      return w.fetch('/api/workflow/wifi-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        cache: 'no-store',
+        body: JSON.stringify({
+          deviceId: getDeviceId(),
+          actionToken: getActionToken() || undefined,
+          action: reqAction
+        })
+      }).then(function (r) {
+        if (r.status === 403) setActionToken('');
+        return r.json().catch(function () { return null; }).then(function (data) {
+          if (!r.ok || !data || !data.ok) {
+            return { ok: false, error: (data && data.error) || 'Gagal memuat konfigurasi Wi-Fi kantor.' };
+          }
+          if (data.actionToken) setActionToken(data.actionToken);
+          state.hasSubscription = !!data.hasSubscription;
+          state.hasTelegramChatId = !!data.hasTelegramChatId;
+          state.telegramBotEnabled = !!data.telegramBotEnabled;
+          state.webPushEnabled = !!data.webPushEnabled;
+          if (data.lastWifiCheckin) state.lastWifiCheckin = data.lastWifiCheckin;
+          emitChange();
+          return data;
+        });
+      }).catch(function () {
+        return { ok: false, error: 'Koneksi ke server gagal. Periksa jaringan Anda lalu coba lagi.' };
+      });
+    });
   }
 
   function fetchConfig() {
@@ -691,6 +751,9 @@
     disable: disable,
     test: test,
     syncNow: syncNow,
+    fetchWifiConfig: fetchWifiConfig,
+    getDeviceId: getDeviceId,
+    getActionToken: getActionToken,
     showLocalNotification: showLocalNotification,
     getState: getState,
     onChange: onChange,
