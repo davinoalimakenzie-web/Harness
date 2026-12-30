@@ -11727,54 +11727,235 @@ body.nt-open #versiAlima{ display:none !important; }
    WORKFLOW: Filter Mingguan Absensi & Popup Cek Angsuran
    ========================================================= */
 .wf-week-filter-bar {
-  padding: 8px 10px 7px;
+  padding: 8px 8px 7px;
   border-top: 1px solid rgba(148, 163, 184, 0.14);
   border-bottom: 1px solid rgba(148, 163, 184, 0.14);
-  background: rgba(15, 23, 42, 0.45);
+  background: rgba(10, 18, 34, 0.65);
+  overflow: hidden;
+  box-sizing: border-box;
 }
 .wf-week-btns {
-  display: flex;
-  align-items: center;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 5px;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-  scrollbar-width: none;
+  width: 100%;
+  box-sizing: border-box;
 }
-.wf-week-btns::-webkit-scrollbar {
-  display: none;
+.wf-week-btns[data-wf-cols="4"] {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.wf-week-btns[data-wf-cols="5"] {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.wf-week-btns[data-wf-cols="6"] {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
 }
 .wf-week-btn {
-  flex: 1 0 auto;
-  min-width: 44px;
-  height: 30px;
-  padding: 0 10px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 2px 5px;
   border-radius: 9px;
   border: 1px solid rgba(148, 163, 184, 0.22);
+  border-top: 3px solid rgba(148, 163, 184, 0.35);
   background: rgba(30, 41, 59, 0.65);
   color: #cbd5e1;
   font-family: inherit;
-  font-size: 12px;
-  font-weight: 700;
   cursor: pointer;
+  overflow: hidden;
+  box-sizing: border-box;
+  transition: background .15s ease, border-color .15s ease, color .15s ease, transform .1s ease;
+}
+.wf-week-btn:active {
+  transform: scale(0.97);
+}
+.wf-week-lbl {
+  font-size: clamp(9.5px, 2.7vw, 11.5px);
+  font-weight: 800;
+  line-height: 1.15;
   white-space: nowrap;
-  transition: background .15s ease, border-color .15s ease, color .15s ease;
+  letter-spacing: -0.1px;
+}
+.wf-week-dates {
+  font-size: clamp(9px, 2.4vw, 10.5px);
+  font-weight: 600;
+  line-height: 1.15;
+  color: #94a3b8;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .wf-week-btn.active {
-  background: rgba(56, 189, 248, 0.18);
-  border-color: rgba(56, 189, 248, 0.6);
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.58);
+  border-top-color: #38bdf8;
+  color: #f8fafc;
+}
+.wf-week-btn.active .wf-week-dates {
   color: #7dd3fc;
 }
+.wf-week-btns[data-wf-cols="6"] .wf-week-lbl {
+  font-size: clamp(8.5px, 2.3vw, 10.5px);
+}
+.wf-week-btns[data-wf-cols="6"] .wf-week-dates {
+  font-size: clamp(8px, 2.1vw, 9.5px);
+}
 .wf-week-range {
-  margin-top: 5px;
+  margin-top: 6px;
   font-size: 11px;
   color: #94a3b8;
   font-weight: 600;
+  letter-spacing: 0.1px;
 }
 .wf-week-empty {
   text-align: center;
   padding: 18px 12px !important;
   color: #94a3b8;
   font-size: 12.5px;
+}
+
+/* Google Contacts inside Mas Cim Save Contact Sheet */
+.mc-gcontacts-box {
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(52, 211, 153, 0.3);
+  border-radius: 12px;
+  padding: 10px 11px;
+  margin-bottom: 8px;
+}
+.mc-gcontacts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.mc-gcontacts-head b {
+  font-size: 12.5px;
+  color: #f8fafc;
+}
+.mc-gcontacts-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.18);
+  color: #cbd5e1;
+}
+.mc-gcontacts-acct {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.mc-gcontacts-email {
+  font-size: 10.5px;
+  color: #6ee7b7;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mc-gcontacts-signout {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: #94a3b8;
+  font: inherit;
+  font-size: 10.5px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.mc-gcontacts-desc {
+  margin: 0 0 8px;
+  font-size: 11.5px;
+  color: #cbd5e1;
+  line-height: 1.4;
+}
+.mc-gcontacts-signin-wrap {
+  display: flex;
+  justify-content: center;
+}
+.mc-act-contact-btn.gcontacts {
+  border-color: rgba(52, 211, 153, 0.5);
+  background: rgba(16, 185, 129, 0.14);
+}
+.mc-act-contact-btn.gcontacts:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+.mc-gcontacts-notice {
+  margin-top: 7px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+.mc-gcontacts-notice.is-err { background: rgba(244, 63, 94, 0.14); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.35); }
+.mc-gcontacts-notice.is-ok { background: rgba(16, 185, 129, 0.16); color: #6ee7b7; border: 1px solid rgba(52, 211, 153, 0.35); }
+.mc-gcontacts-notice.is-warn { background: rgba(245, 158, 11, 0.16); color: #fcd34d; border: 1px solid rgba(251, 191, 36, 0.35); }
+.mc-gcontacts-confirm {
+  margin-bottom: 8px;
+  padding: 8px 9px;
+  border-radius: 9px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.4);
+  font-size: 11.5px;
+  color: #fde68a;
+}
+.mc-gcontacts-confirm b { display: block; margin-bottom: 3px; font-size: 12px; color: #fef3c7; }
+.mc-gcontacts-confirm-btns {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 7px;
+}
+.mc-btn-sm.is-ok {
+  border: 1px solid rgba(52, 211, 153, 0.55);
+  background: #10b981;
+  color: #04120c;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 800;
+  padding: 5px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+/* Official-style Sign in with Google button */
+.gsi-material-button {
+  -webkit-user-select: none;
+  user-select: none;
+  background-color: #ffffff;
+  border: 1px solid #dadce0;
+  border-radius: 20px;
+  box-sizing: border-box;
+  color: #1f1f1f;
+  cursor: pointer;
+  font-family: 'Roboto', system-ui, -apple-system, sans-serif;
+  font-size: 13.5px;
+  font-weight: 600;
+  height: 40px;
+  padding: 0 16px;
+  width: 100%;
+  transition: background-color .15s ease, box-shadow .15s ease;
+}
+.gsi-material-button:disabled { opacity: 0.65; cursor: default; }
+.gsi-material-button:hover:not(:disabled) { box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25); background-color: #f8fafc; }
+.gsi-material-button-content-wrapper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 100%;
+}
+.gsi-material-button-icon {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
 }
 
 #wfPane-payroll .wf-pr-angsuran-inp {

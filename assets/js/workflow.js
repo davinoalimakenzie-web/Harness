@@ -17,7 +17,7 @@
   // State aktif payroll
   var curMonth = ''; // YYYY-MM
   var selectedDate = ''; // YYYY-MM-DD
-  var selectedWeek = 'all'; // 'all' | 1 | 2 | 3 | 4 | 5 | 6
+  var selectedWeek = 1; // 1 | 2 | 3 | 4 | 5 | 6 (tanpa 'all', default minggu berjalan)
   var disiplinUserToggled = null; // null (otomatis) | 'open' | 'closed'
   var prevAnyTierPossible = null;
   var quickCardManualExpand = false;
@@ -1062,7 +1062,10 @@
     if (cur) weeks.push(cur);
 
     weeks.forEach(function (wObj) {
-      wObj.label = 'M' + wObj.week;
+      wObj.label = 'Week ' + wObj.week;
+      wObj.shortRange = (wObj.startDay === wObj.endDay)
+        ? String(wObj.startDay)
+        : (wObj.startDay + '–' + wObj.endDay);
       wObj.rangeText = (wObj.startDay === wObj.endDay)
         ? (dayNames[wObj.startDow] + ' ' + wObj.startDay)
         : (dayNames[wObj.startDow] + ' ' + wObj.startDay + ' – ' + dayNames[wObj.endDow] + ' ' + wObj.endDay);
@@ -1070,30 +1073,45 @@
     return weeks;
   }
 
+  function getDefaultWeekForMonth(ym) {
+    var weeks = getMonthCalendarWeeks(ym);
+    if (!weeks.length) return 1;
+    var tStr = todayStr();
+    if (tStr.slice(0, 7) === ym) {
+      var dayNum = parseInt(tStr.slice(8, 10), 10);
+      var match = weeks.filter(function (wk) { return dayNum >= wk.startDay && dayNum <= wk.endDay; })[0];
+      if (match) return match.week;
+    }
+    return 1;
+  }
+
   function renderWeekFilterBar(s) {
     var btnsWrap = $('#wfWeekBtns');
     var rangeEl = $('#wfWeekRange');
-    if (!btnsWrap) return;
+    if (!btnsWrap) return [];
 
     var weeks = getMonthCalendarWeeks(curMonth);
-    if (selectedWeek !== 'all' && !weeks.some(function (wk) { return wk.week === selectedWeek; })) {
-      selectedWeek = 'all';
+    if (!weeks.some(function (wk) { return wk.week === selectedWeek; })) {
+      selectedWeek = getDefaultWeekForMonth(curMonth);
     }
 
-    var html = '<button type="button" class="wf-week-btn ' + (selectedWeek === 'all' ? 'active' : '') + '" data-wf-week="all" role="tab" aria-selected="' + (selectedWeek === 'all' ? 'true' : 'false') + '">Semua</button>';
+    btnsWrap.setAttribute('data-wf-cols', String(weeks.length || 5));
+
+    var html = '';
     weeks.forEach(function (wk) {
       var isAct = selectedWeek === wk.week;
-      html += '<button type="button" class="wf-week-btn ' + (isAct ? 'active' : '') + '" data-wf-week="' + wk.week + '" role="tab" aria-selected="' + (isAct ? 'true' : 'false') + '" title="Minggu ' + wk.week + ' (' + wk.rangeText + ')">' + wk.label + '</button>';
+      html += '<button type="button" class="wf-week-btn ' + (isAct ? 'active' : '') + '" data-wf-week="' + wk.week + '" role="tab" aria-selected="' + (isAct ? 'true' : 'false') + '" title="' + wk.label + ' (' + wk.rangeText + ')">' +
+        '<span class="wf-week-lbl">' + wk.label + '</span>' +
+        '<span class="wf-week-dates">' + wk.shortRange + '</span>' +
+      '</button>';
     });
     btnsWrap.innerHTML = html;
 
     if (rangeEl) {
-      if (selectedWeek === 'all') {
-        rangeEl.textContent = 'Semua minggu bulan ini (1–' + (s ? s.totalDays : '') + ')';
-      } else {
-        var activeWk = weeks.filter(function (wk) { return wk.week === selectedWeek; })[0];
-        rangeEl.textContent = activeWk ? ('Minggu ' + activeWk.week + ' · ' + activeWk.rangeText + ' (Sen–Min)') : 'Minggu ' + selectedWeek;
-      }
+      var activeWk = weeks.filter(function (wk) { return wk.week === selectedWeek; })[0];
+      rangeEl.textContent = activeWk
+        ? (activeWk.label + ' · ' + activeWk.rangeText + ' (Sen–Min)')
+        : ('Week ' + selectedWeek);
     }
     return weeks;
   }
@@ -1103,7 +1121,7 @@
     if (!tbody) return;
 
     var weeks = renderWeekFilterBar(s) || [];
-    var activeWk = (selectedWeek === 'all') ? null : weeks.filter(function (wk) { return wk.week === selectedWeek; })[0];
+    var activeWk = weeks.filter(function (wk) { return wk.week === selectedWeek; })[0] || null;
 
     var parts = curMonth.split('-');
     var yr = parseInt(parts[0], 10);
@@ -1712,6 +1730,7 @@
     var defaultYm = _lastKnownToday.slice(0, 7);
     loadAngsuranPlan();
     loadMonthData(defaultYm);
+    selectedWeek = getDefaultWeekForMonth(defaultYm);
 
     // Bulan input
     var monthInput = $('#wfMonthPicker');
@@ -1719,8 +1738,8 @@
       monthInput.value = curMonth;
       monthInput.addEventListener('change', function () {
         if (this.value) {
-          selectedWeek = 'all';
           loadMonthData(this.value);
+          selectedWeek = getDefaultWeekForMonth(this.value);
           renderAll();
           // Update nilai input form sesuai data bulan terpilih
           syncFormInputsFromState();
@@ -1729,14 +1748,13 @@
       });
     }
 
-    // Filter mingguan (Senin–Minggu) — hanya mengubah tabel absensi
+    // Filter mingguan kalender (Senin–Minggu) — hanya mengubah tabel absensi
     var weekBtnsWrap = $('#wfWeekBtns');
     if (weekBtnsWrap) {
       weekBtnsWrap.addEventListener('click', function (e) {
         var btn = e.target.closest('[data-wf-week]');
         if (!btn) return;
-        var raw = btn.getAttribute('data-wf-week');
-        selectedWeek = (raw === 'all') ? 'all' : Math.max(1, parseInt(raw, 10) || 1);
+        selectedWeek = Math.max(1, parseInt(btn.getAttribute('data-wf-week'), 10) || 1);
         renderAttendanceTable(calculateSummary());
         if (TG && typeof TG.haptic === 'function') TG.haptic('select');
       });
