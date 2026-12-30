@@ -9268,19 +9268,42 @@ body.tf-standalone-mode #app {
   color: #fbbf24;
 }
 
+#wfPane-payroll #wfSlipDisiplinRow .wf-pr-row-top {
+  align-items: flex-start;
+  gap: 8px;
+}
+
+#wfPane-payroll #wfSlipDisiplinRow .wf-pr-row-val {
+  flex: 0 0 auto;
+  max-width: none;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: nowrap;
+  padding-top: 1px;
+}
+
 #wfPane-payroll .wf-pr-disiplin-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: auto;
-  min-width: 54px;
-  max-width: 92px;
-  height: clamp(22px, 3dvh, 25px);
-  padding: 1px 6px;
+  min-width: 0;
+  max-width: none;
+  height: auto;
+  min-height: 24px;
+  padding: 3px 9px;
   border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  font-family: inherit;
   font-size: clamp(10.5px, 2.8vw, 12px);
   font-weight: 800;
+  line-height: 1.15;
   text-align: center;
   letter-spacing: 0.2px;
-  flex: 0 1 auto;
+  white-space: nowrap;
+  flex: 0 0 auto;
   cursor: pointer;
+  box-sizing: border-box;
 }
 
 #wfPane-payroll .wf-pr-disiplin-box.is-fail {
@@ -9644,7 +9667,9 @@ body.tf-standalone-mode #app {
 }
 
 #wfPane-payroll .wf-tier-rate {
-  flex-shrink: 0;
+  flex: 0 0 auto;
+  max-width: none;
+  overflow: visible;
   white-space: nowrap;
   font-size: clamp(11px, 2.9vw, 12.5px);
   font-weight: 700;
@@ -10872,8 +10897,34 @@ body.app-locked #app {
   border-radius:8px;min-width:0;
 }
 .dp-hero-stat-btn:hover span{color:#bbf7d0}
-@media (max-width:440px){
-  .dp-hero-stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+@media (max-width:480px){
+  .dp-hero{padding:12px;border-radius:14px;margin-bottom:10px}
+  .dp-hero-top{flex-wrap:nowrap;align-items:flex-start;gap:8px}
+  .dp-hero-top > div:first-child{min-width:0;flex:1 1 auto}
+  .dp-hero-controls{gap:6px;flex:0 0 auto}
+  .dp-month-select{
+    min-height:36px;max-width:116px;padding:0 7px;border-radius:10px;font-size:11px;
+  }
+  .dp-hero-refresh{
+    min-width:36px;min-height:36px;padding:0 8px;border-radius:10px;font-size:15px;
+  }
+  .dp-hero-lbl{font-size:11px}
+  .dp-hero-val{font-size:22px;margin:2px 0 2px;letter-spacing:-.3px}
+  .dp-hero-sub{font-size:10.5px;line-height:1.3}
+  .dp-hero-stats{
+    grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;
+    margin-top:10px;padding-top:9px;
+  }
+  .dp-hero-stat span{font-size:9.5px;letter-spacing:-.1px}
+  .dp-hero-stat b{font-size:11px;margin-top:1px;letter-spacing:-.2px}
+}
+@media (max-width:360px){
+  .dp-hero{padding:10px}
+  .dp-month-select{max-width:102px;font-size:10.5px;padding:0 5px}
+  .dp-hero-val{font-size:20px}
+  .dp-hero-stats{gap:4px}
+  .dp-hero-stat span{font-size:9px}
+  .dp-hero-stat b{font-size:10.5px}
 }
 
 /* 4-KPI colorful Mas Cim grid */

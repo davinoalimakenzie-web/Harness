@@ -25,7 +25,7 @@
      dibungkus CORS-proxy lama (diurai kembali ke URL Yahoo-nya,
      CORS-proxy publik tidak pernah dihubungi dari ruang);
    - endpoint lokal /api/market, /api/quote, /api/alerts*,
-     /api/push/*, /api/reminders/* (dilayani server action ruang);
+     /api/push/*, /api/reminders/*, /api/maps/* (dilayani server action ruang);
    - endpoint sesi diingat ruang /api/alima-session/status (GET)
      dan /api/alima-session/forget (POST): server action ruang
      menyimpan refresh token sesi pemilik/admin server-side sesudah
@@ -82,7 +82,7 @@
       return null;
     }
     if (u.origin === w.location.origin &&
-        /^\/api\/(market|quote|alerts|push|reminders|alima-session)(\/|$|\?)/.test(u.pathname)) {
+        /^\/api\/(market|quote|alerts|push|reminders|alima-session|maps)(\/|$|\?)/.test(u.pathname)) {
       return u.pathname + u.search;
     }
     return null;

@@ -382,30 +382,74 @@
     var force = !!(opts && opts.force);
     var silent = !!(opts && opts.silent);
     if (_mapsFetching) return;
+    if (force) _mapsErrorLatched = false;
     if (!force && _mapsErrorLatched) return;
     _mapsFetching = true;
     setMapsRefreshBusy(true);
     if (force) setMapsQuotaNotice('', '');
 
     var reqUrl = '/api/maps/place-stats' + (force ? '?force=1' : '');
-    fetch(reqUrl, { method: 'GET', headers: { Accept: 'application/json' } })
+    var ctrl = (typeof AbortController === 'function') ? new AbortController() : null;
+    var settled = false;
+    var timer = null;
+
+    function finish() {
+      if (timer) { clearTimeout(timer); timer = null; }
+      _mapsFetching = false;
+      setMapsRefreshBusy(false);
+    }
+
+    function showMapsErr(msg, helpUrl, latch) {
+      if (latch) _mapsErrorLatched = true;
+      if (!silent || helpUrl) setMapsQuotaNotice(msg, helpUrl || '');
+      if (!silent && w.App && w.App.toast) w.App.toast(msg);
+    }
+
+    var timeoutPromise = new Promise(function (_, reject) {
+      timer = setTimeout(function () {
+        if (ctrl) { try { ctrl.abort(); } catch (eA) {} }
+        var err = new Error('timeout');
+        err.name = 'AbortError';
+        reject(err);
+      }, 12000);
+    });
+
+    var fetchOpts = { method: 'GET', headers: { Accept: 'application/json' }, cache: 'no-store' };
+    if (ctrl) fetchOpts.signal = ctrl.signal;
+
+    Promise.race([fetch(reqUrl, fetchOpts), timeoutPromise])
       .then(function (resp) {
-        return resp.json().catch(function () { return null; }).then(function (data) {
-          return { status: resp.status, ok: resp.ok, data: data };
+        var ct = (resp.headers && typeof resp.headers.get === 'function') ? String(resp.headers.get('content-type') || '') : '';
+        return resp.text().then(function (raw) {
+          var data = null;
+          if (raw && (ct.indexOf('application/json') !== -1 || /^\s*\{/.test(raw))) {
+            try { data = JSON.parse(raw); } catch (eJ) { data = null; }
+          }
+          return { status: resp.status, ok: resp.ok, contentType: ct, data: data };
         });
       })
       .then(function (res) {
+        if (settled) return;
+        settled = true;
         if (!res.ok || !res.data || !res.data.ok) {
-          if (res.status === 429 || res.status === 403 || res.status === 400) {
-            _mapsErrorLatched = true;
+          var latch = (res.status === 429 || res.status === 403 || res.status === 400);
+          var errMsg = (res.data && res.data.error) || '';
+          if (!errMsg) {
+            if (!res.data && (res.status === 404 || res.contentType.indexOf('text/html') !== -1)) {
+              errMsg = 'Layanan Google Maps belum tersedia di link ini. Isi nilai After secara manual.';
+            } else if (res.status === 503) {
+              errMsg = 'Kunci Google Maps API belum tersedia di server.';
+            } else if (res.status === 429) {
+              errMsg = 'Kuota Google Maps sementara habis. Coba lagi nanti.';
+            } else if (res.status === 403) {
+              errMsg = 'Akses Google Maps ditolak di server. Cek izin Places API.';
+            } else if (res.status >= 500) {
+              errMsg = 'Server Google Maps sedang bermasalah (HTTP ' + res.status + ').';
+            } else {
+              errMsg = 'Gagal mengambil data Google Maps.';
+            }
           }
-          var errMsg = (res.data && res.data.error) || 'Gagal mengambil data Google Maps.';
-          if (res.data && res.data.quotaExceeded) {
-            setMapsQuotaNotice(errMsg, res.data.helpUrl);
-          } else if (!silent) {
-            setMapsQuotaNotice(errMsg, '');
-          }
-          if (!silent && w.App && w.App.toast) w.App.toast(errMsg);
+          showMapsErr(errMsg, res.data && res.data.helpUrl, latch);
           return;
         }
 
@@ -433,15 +477,16 @@
         }
         if (!silent && TG && typeof TG.haptic === 'function') TG.haptic('success');
       })
-      .catch(function () {
-        if (!silent && w.App && w.App.toast) {
-          w.App.toast('Tidak bisa terhubung ke server Google Maps. Isi manual jika offline.');
-        }
+      .catch(function (err) {
+        if (settled) return;
+        settled = true;
+        var isTimeout = !!(err && err.name === 'AbortError');
+        var msg = isTimeout
+          ? 'Koneksi Google Maps timeout di link ini. Silakan coba lagi atau isi manual.'
+          : 'Tidak bisa terhubung ke server Google Maps di link ini. Isi manual jika offline.';
+        showMapsErr(msg, '', false);
       })
-      .finally(function () {
-        _mapsFetching = false;
-        setMapsRefreshBusy(false);
-      });
+      .then(finish, finish);
   }
 
   function exportAllWorkflow() {
@@ -847,13 +892,13 @@
     if (elDisiplinBox) {
       elDisiplinBox.classList.remove('is-fail', 'is-ok', 'is-pending');
       if (!s.anyTierPossible) {
-        elDisiplinBox.value = 'GAGAL';
+        elDisiplinBox.textContent = 'GAGAL';
         elDisiplinBox.classList.add('is-fail');
       } else if (s.tunjanganSyarat) {
-        elDisiplinBox.value = s.activeTierLabel || 'FULL 15RB';
+        elDisiplinBox.textContent = s.activeTierLabel || 'FULL 15RB';
         elDisiplinBox.classList.add('is-ok');
       } else {
-        elDisiplinBox.value = s.countHadir + '/27 HR';
+        elDisiplinBox.textContent = s.countHadir + '/27 HR';
         elDisiplinBox.classList.add('is-pending');
       }
     }

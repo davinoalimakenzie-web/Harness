@@ -920,6 +920,7 @@ function pickClosestPlace(places, targetLat, targetLng) {
 }
 
 app.get('/api/maps/place-stats', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const apiKey = (process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '').trim();
   if (!apiKey) {
     return res.status(503).json({
@@ -977,6 +978,13 @@ app.get('/api/maps/place-stats', async (req, res) => {
           status: apiStatus || 'RESOURCE_EXHAUSTED',
           error: 'Kuota demo Google Maps sementara habis. Coba lagi nanti atau atur kunci API Anda.',
           helpUrl: MAPS_QUOTA_HELP_URL
+        });
+      }
+      if (upstream.status === 403 || apiStatus === 'PERMISSION_DENIED') {
+        return res.status(403).json({
+          ok: false,
+          status: apiStatus || 'PERMISSION_DENIED',
+          error: 'Akses Google Maps API ditolak (cek izin Places API New & pembatasan kunci di server).'
         });
       }
       return res.status(upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502).json({
