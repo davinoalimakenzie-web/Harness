@@ -607,6 +607,7 @@
      ------------------------------------------------------------ */
   var WF_PREFIX = 'calm_workflow_payroll_';
   var WF_REMIND_KEY = 'calm_wf_remind_last_at';
+  var WF_ANGSURAN_KEY = 'calm_workflow_angsuran_plan';
   var WORKFLOW_VAULT_KEY = 'workflow_data';
   var isPullingWf = false;
   var lastPullWfAt = 0;
@@ -780,7 +781,12 @@
       var rRaw = w.localStorage.getItem(WF_REMIND_KEY);
       if (rRaw) remindLastAt = JSON.parse(rRaw);
     } catch (eR) {}
-    return { months: months, remindLastAt: remindLastAt };
+    var angsuranPlan = null;
+    try {
+      var aRaw = w.localStorage.getItem(WF_ANGSURAN_KEY);
+      if (aRaw) angsuranPlan = JSON.parse(aRaw);
+    } catch (eA) {}
+    return { months: months, remindLastAt: remindLastAt, angsuranPlan: angsuranPlan };
   }
 
   function mergeWorkflow(localW, remoteW) {
@@ -817,8 +823,28 @@
       remoteChanged = true;
     }
 
+    var lAng = (localW.angsuranPlan && typeof localW.angsuranPlan === 'object') ? localW.angsuranPlan : null;
+    var rAng = (remoteW.angsuranPlan && typeof remoteW.angsuranPlan === 'object') ? remoteW.angsuranPlan : null;
+    var mergedAng = lAng;
+    if (lAng && rAng) {
+      var lAngTs = wfTimeMs(lAng.updatedAt);
+      var rAngTs = wfTimeMs(rAng.updatedAt);
+      if (rAngTs > lAngTs) {
+        mergedAng = JSON.parse(JSON.stringify(rAng));
+        if (JSON.stringify(lAng) !== JSON.stringify(mergedAng)) localChanged = true;
+      } else if (lAngTs > rAngTs) {
+        mergedAng = JSON.parse(JSON.stringify(lAng));
+        if (JSON.stringify(rAng) !== JSON.stringify(mergedAng)) remoteChanged = true;
+      }
+    } else if (!lAng && rAng) {
+      mergedAng = JSON.parse(JSON.stringify(rAng));
+      localChanged = true;
+    } else if (lAng && !rAng) {
+      remoteChanged = true;
+    }
+
     return {
-      data: { months: mergedMonths, remindLastAt: mergedRem || null },
+      data: { months: mergedMonths, remindLastAt: mergedRem || null, angsuranPlan: mergedAng || null },
       localChanged: localChanged,
       remoteChanged: remoteChanged
     };
@@ -834,6 +860,9 @@
     });
     if (mergedData.remindLastAt) {
       try { w.localStorage.setItem(WF_REMIND_KEY, JSON.stringify(mergedData.remindLastAt)); } catch (eRemSet) {}
+    }
+    if (mergedData.angsuranPlan && typeof mergedData.angsuranPlan === 'object') {
+      try { w.localStorage.setItem(WF_ANGSURAN_KEY, JSON.stringify(mergedData.angsuranPlan)); } catch (eAngSet) {}
     }
     try {
       if (w.WorkflowUI && typeof w.WorkflowUI.reloadFromStorage === 'function') {
@@ -875,7 +904,7 @@
         if (mergedWf.localChanged) {
           applyMergedWorkflowToLocal(mergedWf.data);
         }
-        if (mergedWf.remoteChanged && Object.keys(mergedWf.data.months || {}).length > 0) {
+        if (mergedWf.remoteChanged && (Object.keys(mergedWf.data.months || {}).length > 0 || mergedWf.data.angsuranPlan)) {
           lastRemoteWorkflow = JSON.parse(JSON.stringify(mergedWf.data));
           scheduleWorkflowPush();
         }
