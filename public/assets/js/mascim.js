@@ -1929,6 +1929,7 @@
   }
 
   function bukaSheetAksiKontak(cleanName, display, telLocal, telIntl, noteTxt, blob, fileName, vcardApiUrl, waUrl, isAuto) {
+    var GC = w.GoogleContacts || null;
     var html = '<div class="mc-save-contact-box">' +
       '<div class="mc-save-contact-header">' +
         '<div class="mc-save-contact-avatar">👤</div>' +
@@ -1937,7 +1938,8 @@
           '<div class="mc-save-contact-tel">' + esc(telLocal) + ' &middot; <span class="mc-badge-intl">+' + esc(telIntl) + '</span></div>' +
         '</div>' +
       '</div>' +
-      '<p class="mc-hint sm">Pilih untuk buka di WhatsApp atau simpan langsung ke Kontak HP:</p>' +
+      '<div id="mcGContactsArea" class="mc-gcontacts-box"></div>' +
+      '<p class="mc-hint sm" style="margin:6px 0 4px;">Atau gunakan opsi cadangan:</p>' +
       '<div class="mc-save-contact-grid">' +
         '<a class="mc-act-contact-btn wa" id="mcActOpenWa" href="' + esc(waUrl) + '" target="_blank" rel="noopener noreferrer">' +
           '<span class="mc-act-icon">💬</span>' +
@@ -1949,8 +1951,8 @@
         '<button type="button" class="mc-act-contact-btn hp" id="mcActSaveHp">' +
           '<span class="mc-act-icon">📱</span>' +
           '<span class="mc-act-text">' +
-            '<b>Simpan ke Kontak HP</b>' +
-            '<small>Buka aplikasi Kontak HP langsung</small>' +
+            '<b>Simpan ke Kontak HP (vCard)</b>' +
+            '<small>Buka aplikasi Kontak perangkat</small>' +
           '</span>' +
         '</button>' +
       '</div>' +
@@ -1963,9 +1965,196 @@
     sheetOrWarn('Simpan Kontak Pelanggan', html, function (body) {
       _contactSheetBusy = false;
       var q = function (sel) { return $(sel, body); };
+      var gcArea = q('#mcGContactsArea');
       var btnHp = q('#mcActSaveHp');
       var btnWa = q('#mcActOpenWa');
       var btnClose = q('#mcActTutupKontak');
+      var gcBusy = false;
+      var gcNotice = '';
+      var gcNoticeType = '';
+      var pendingExisting = null;
+      var payload = {
+        display: display,
+        givenName: cleanName,
+        phoneLocal: telLocal,
+        phoneIntl: telIntl,
+        note: noteTxt
+      };
+
+      function renderGoogleArea() {
+        if (!gcArea) return;
+        if (!GC) {
+          gcArea.innerHTML = '<div class="mc-gcontacts-notice is-warn">Modul Google Contacts belum dimuat.</div>';
+          return;
+        }
+        var st = GC.getState();
+        var noticeHtml = gcNotice
+          ? '<div class="mc-gcontacts-notice ' + (gcNoticeType === 'err' ? 'is-err' : (gcNoticeType === 'ok' ? 'is-ok' : 'is-warn')) + '">' + esc(gcNotice) + '</div>'
+          : '';
+
+        if (!st.signedIn) {
+          gcArea.innerHTML =
+            '<div class="mc-gcontacts-head">' +
+              '<b>Google Contacts</b>' +
+              '<span class="mc-gcontacts-pill">Belum terhubung</span>' +
+            '</div>' +
+            '<p class="mc-gcontacts-desc">Hubungkan akun Google untuk menyimpan kontak pelanggan ini langsung ke Google Contacts Anda.</p>' +
+            '<div class="mc-gcontacts-signin-wrap">' + GC.signInButtonHtml('mcBtnGoogleSignIn') + '</div>' +
+            noticeHtml;
+          var btnSignIn = q('#mcBtnGoogleSignIn');
+          if (btnSignIn) {
+            btnSignIn.disabled = !!st.isSigningIn;
+            btnSignIn.addEventListener('click', function () {
+              gcNotice = '';
+              gcNoticeType = '';
+              GC.signIn().then(function () {
+                pendingExisting = null;
+                renderGoogleArea();
+                toast('Terhubung ke Google Contacts');
+              }).catch(function (err) {
+                var code = err && err.code ? String(err.code) : '';
+                if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+                  gcNotice = 'Login dibatalkan. Silakan coba lagi untuk menghubungkan Google Contacts.';
+                } else if (code === 'auth/popup-blocked') {
+                  gcNotice = 'Popup login diblokir browser. Izinkan popup lalu coba lagi.';
+                } else {
+                  gcNotice = (err && err.message) ? err.message : 'Gagal menghubungkan akun Google.';
+                }
+                gcNoticeType = 'err';
+                renderGoogleArea();
+              });
+            });
+          }
+          return;
+        }
+
+        var emailTxt = (st.user && st.user.email) ? st.user.email : 'Akun Google';
+        var confirmHtml = '';
+        if (pendingExisting) {
+          var existingName = (pendingExisting.names && pendingExisting.names[0] && pendingExisting.names[0].displayName) || display;
+          confirmHtml =
+            '<div class="mc-gcontacts-confirm">' +
+              '<b>Kontak sudah ada di Google Contacts</b>' +
+              '<span>Ditemukan: <em>' + esc(existingName) + '</em>. Perbarui nama &amp; catatan dengan data ini?</span>' +
+              '<div class="mc-gcontacts-confirm-btns">' +
+                '<button type="button" class="mc-ghost-btn sm" id="mcGcCancelUpdate">Batal</button>' +
+                '<button type="button" class="mc-btn-sm is-ok" id="mcGcConfirmUpdate"' + (gcBusy ? ' disabled' : '') + '>' + (gcBusy ? 'Memperbarui...' : 'Perbarui Kontak') + '</button>' +
+              '</div>' +
+            '</div>';
+        }
+
+        gcArea.innerHTML =
+          '<div class="mc-gcontacts-head">' +
+            '<b>Google Contacts</b>' +
+            '<div class="mc-gcontacts-acct">' +
+              '<span class="mc-gcontacts-email" title="' + esc(emailTxt) + '">' + esc(emailTxt) + '</span>' +
+              '<button type="button" class="mc-gcontacts-signout" id="mcBtnGoogleSignOut">Keluar</button>' +
+            '</div>' +
+          '</div>' +
+          confirmHtml +
+          '<button type="button" class="mc-act-contact-btn gcontacts" id="mcActSaveGoogle"' + (gcBusy ? ' disabled' : '') + '>' +
+            '<span class="mc-act-icon">☁️</span>' +
+            '<span class="mc-act-text">' +
+              '<b>' + (gcBusy ? 'Menyimpan ke Google Contacts...' : 'Simpan ke Google Contacts') + '</b>' +
+              '<small>Langsung tersimpan ke akun Google Anda</small>' +
+            '</span>' +
+          '</button>' +
+          noticeHtml;
+
+        var btnOut = q('#mcBtnGoogleSignOut');
+        if (btnOut) {
+          btnOut.addEventListener('click', function () {
+            pendingExisting = null;
+            gcNotice = '';
+            GC.signOut().then(renderGoogleArea);
+          });
+        }
+
+        var btnSaveG = q('#mcActSaveGoogle');
+        if (btnSaveG) {
+          btnSaveG.addEventListener('click', function () {
+            if (gcBusy) return;
+            gcBusy = true;
+            gcNotice = '';
+            gcNoticeType = '';
+            pendingExisting = null;
+            renderGoogleArea();
+
+            GC.searchContactByPhone(telLocal, telIntl)
+              .then(function (existing) {
+                if (existing) {
+                  gcBusy = false;
+                  pendingExisting = existing;
+                  renderGoogleArea();
+                  return;
+                }
+                return GC.createContact(payload).then(function () {
+                  gcBusy = false;
+                  markContactSaved(telLocal, display, cleanName);
+                  toast('Tersimpan ke Google Contacts: ' + display);
+                  if (w.TG && w.TG.haptic) w.TG.haptic('success');
+                  gcNotice = 'Berhasil disimpan ke Google Contacts.';
+                  gcNoticeType = 'ok';
+                  renderGoogleArea();
+                  setTimeout(function () {
+                    if (document.getElementById('mcActSaveGoogle')) tutupSheet();
+                  }, 700);
+                });
+              })
+              .catch(function (err) {
+                gcBusy = false;
+                if (err && err.status === 401) {
+                  gcNotice = 'Sesi berakhir. Silakan Sign in with Google lagi.';
+                } else {
+                  gcNotice = (err && err.message) ? err.message : 'Gagal menyimpan ke Google Contacts.';
+                }
+                gcNoticeType = 'err';
+                renderGoogleArea();
+              });
+          });
+        }
+
+        var btnCancelUp = q('#mcGcCancelUpdate');
+        if (btnCancelUp) {
+          btnCancelUp.addEventListener('click', function () {
+            pendingExisting = null;
+            renderGoogleArea();
+          });
+        }
+
+        var btnConfirmUp = q('#mcGcConfirmUpdate');
+        if (btnConfirmUp) {
+          btnConfirmUp.addEventListener('click', function () {
+            if (gcBusy || !pendingExisting) return;
+            var targetPerson = pendingExisting;
+            gcBusy = true;
+            gcNotice = '';
+            renderGoogleArea();
+            GC.updateContact(targetPerson, payload)
+              .then(function () {
+                gcBusy = false;
+                pendingExisting = null;
+                markContactSaved(telLocal, display, cleanName);
+                toast('Kontak Google diperbarui: ' + display);
+                if (w.TG && w.TG.haptic) w.TG.haptic('success');
+                gcNotice = 'Kontak Google berhasil diperbarui.';
+                gcNoticeType = 'ok';
+                renderGoogleArea();
+                setTimeout(function () {
+                  if (document.getElementById('mcActSaveGoogle')) tutupSheet();
+                }, 700);
+              })
+              .catch(function (err) {
+                gcBusy = false;
+                gcNotice = (err && err.message) ? err.message : 'Gagal memperbarui kontak Google.';
+                gcNoticeType = 'err';
+                renderGoogleArea();
+              });
+          });
+        }
+      }
+
+      renderGoogleArea();
 
       if (btnHp) {
         btnHp.addEventListener('click', function () {

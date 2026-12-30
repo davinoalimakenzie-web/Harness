@@ -1033,6 +1033,34 @@ app.get('/api/maps/place-stats', async (req, res) => {
   }
 });
 
+app.get('/api/firebase-client-config', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const cfgPath = path.join(__dirname, 'firebase-applet-config.json');
+    if (!fs.existsSync(cfgPath)) {
+      return res.status(503).json({ ok: false, error: 'Konfigurasi Google Contacts belum tersedia.' });
+    }
+    const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+    if (!raw || !raw.apiKey || !raw.authDomain || !raw.projectId) {
+      return res.status(503).json({ ok: false, error: 'Konfigurasi Google Contacts tidak lengkap.' });
+    }
+    return res.json({
+      ok: true,
+      config: {
+        apiKey: raw.apiKey,
+        authDomain: raw.authDomain,
+        projectId: raw.projectId,
+        appId: raw.appId || undefined,
+        storageBucket: raw.storageBucket || undefined,
+        messagingSenderId: raw.messagingSenderId || undefined,
+        measurementId: raw.measurementId || undefined
+      }
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: 'Gagal memuat konfigurasi Google Contacts.' });
+  }
+});
+
 app.use('/api', (_req, res) => {
   res.status(404).json({ ok: false, error: 'Endpoint API tidak ditemukan' });
 });
