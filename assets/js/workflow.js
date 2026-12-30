@@ -10,12 +10,14 @@
   var TG = w.TG;
 
   var STORAGE_PREFIX = 'calm_workflow_payroll_';
+  var ANGSURAN_KEY = 'calm_workflow_angsuran_plan';
   var STANDARD_START = '09:00'; // Jam masuk standar 09.00
   var APP_URL = (w.ALIMA_BASE_URL || 'https://app8842237612.tgcloud.ai/') + '?view=workflow';
 
   // State aktif payroll
   var curMonth = ''; // YYYY-MM
   var selectedDate = ''; // YYYY-MM-DD
+  var selectedWeek = 'all'; // 'all' | 1 | 2 | 3 | 4 | 5 | 6
   var disiplinUserToggled = null; // null (otomatis) | 'open' | 'closed'
   var prevAnyTierPossible = null;
   var quickCardManualExpand = false;
@@ -27,6 +29,8 @@
   var _mapsFetching = false;
   var _mapsErrorLatched = false;
   var _mapsAutoTriedMonth = {};
+  var _angModalOpen = false;
+  var angsuranPlan = null;
   var payrollData = {
     mapsBefore: 1160,
     mapsAfter: '',
@@ -510,17 +514,309 @@
       var rRaw = localStorage.getItem(REMIND_LAST_AT_KEY);
       if (rRaw) remindLastAt = JSON.parse(rRaw);
     } catch (eR) {}
-    return { months: months, remindLastAt: remindLastAt };
+    return { months: months, remindLastAt: remindLastAt, angsuranPlan: loadAngsuranPlan() };
   }
 
   function reloadFromStorage() {
     var targetYm = curMonth || todayStr().slice(0, 7);
+    loadAngsuranPlan();
     loadMonthData(targetYm);
     syncFormInputsFromState();
     renderAll();
+    if (_angModalOpen) renderAngsuranModal();
     if (_checkReminderFn) {
       try { _checkReminderFn(); } catch (eRem) {}
     }
+  }
+
+  /* ---------------- Rencana Angsuran Utama (Read-only terhadap Slip) ---------------- */
+  function defaultAngsuranPlan() {
+    return {
+      title: '',
+      monthlyAmount: 0,
+      tenorMonths: 12,
+      startMonth: curMonth || todayStr().slice(0, 7),
+      totalAmountOverride: null,
+      notes: '',
+      manualPaidMonths: {},
+      updatedAt: null
+    };
+  }
+
+  function normalizeAngsuranPlan(raw) {
+    var def = defaultAngsuranPlan();
+    if (!raw || typeof raw !== 'object') return null;
+    var monthly = Math.max(0, parseInt(raw.monthlyAmount, 10) || 0);
+    var tenor = Math.max(1, Math.min(120, parseInt(raw.tenorMonths, 10) || 12));
+    var sm = /^\d{4}-\d{2}$/.test(String(raw.startMonth || '')) ? String(raw.startMonth) : def.startMonth;
+    var ov = (raw.totalAmountOverride === '' || raw.totalAmountOverride == null) ? null : Math.max(0, parseInt(raw.totalAmountOverride, 10) || 0);
+    if (ov === 0) ov = null;
+    var paidMap = {};
+    if (raw.manualPaidMonths && typeof raw.manualPaidMonths === 'object') {
+      Object.keys(raw.manualPaidMonths).forEach(function (k) {
+        if (/^\d{4}-\d{2}$/.test(k) && raw.manualPaidMonths[k]) paidMap[k] = true;
+      });
+    }
+    return {
+      title: String(raw.title || '').slice(0, 80),
+      monthlyAmount: monthly,
+      tenorMonths: tenor,
+      startMonth: sm,
+      totalAmountOverride: ov,
+      notes: String(raw.notes || '').slice(0, 240),
+      manualPaidMonths: paidMap,
+      updatedAt: raw.updatedAt || null
+    };
+  }
+
+  function loadAngsuranPlan() {
+    try {
+      var raw = localStorage.getItem(ANGSURAN_KEY);
+      if (raw) {
+        angsuranPlan = normalizeAngsuranPlan(JSON.parse(raw));
+        return angsuranPlan;
+      }
+    } catch (e) {}
+    angsuranPlan = null;
+    return null;
+  }
+
+  function saveAngsuranPlan(nextPlan) {
+    var clean = normalizeAngsuranPlan(nextPlan);
+    if (!clean) return null;
+    clean.updatedAt = new Date().toISOString();
+    angsuranPlan = clean;
+    try {
+      localStorage.setItem(ANGSURAN_KEY, JSON.stringify(clean));
+    } catch (e) {}
+    try {
+      if (w.Sync && typeof w.Sync.scheduleWorkflowPush === 'function') w.Sync.scheduleWorkflowPush();
+      else if (w.Sync && typeof w.Sync.schedulePush === 'function') w.Sync.schedulePush();
+    } catch (eS) {}
+    return clean;
+  }
+
+  function addMonthsYm(ym, offset) {
+    var p = String(ym || '').split('-');
+    var y = parseInt(p[0], 10);
+    var m = parseInt(p[1], 10);
+    if (!y || !m) return todayStr().slice(0, 7);
+    var total = (y * 12 + (m - 1)) + (offset || 0);
+    var ny = Math.floor(total / 12);
+    var nm = (total % 12) + 1;
+    return ny + '-' + String(nm).padStart(2, '0');
+  }
+
+  function formatMonthShort(ym) {
+    var p = String(ym || '').split('-');
+    var y = parseInt(p[0], 10);
+    var m = parseInt(p[1], 10);
+    var moNames = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    if (!y || !m) return ym || '-';
+    return (moNames[m - 1] || m) + ' ' + y;
+  }
+
+  function getPayrollAngsuranForMonth(ym) {
+    if (ym === curMonth && payrollData) {
+      return Math.max(0, parseInt(payrollData.bonusAngsuran, 10) || 0);
+    }
+    try {
+      var raw = localStorage.getItem(STORAGE_PREFIX + ym);
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        return Math.max(0, parseInt(parsed && parsed.bonusAngsuran, 10) || 0);
+      }
+    } catch (e) {}
+    return 0;
+  }
+
+  function escHtml(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function computeAngsuranSummary(plan) {
+    var p = normalizeAngsuranPlan(plan) || defaultAngsuranPlan();
+    var todayYm = todayStr().slice(0, 7);
+    var rows = [];
+    var totalPaid = 0;
+    var payrollRecordedTotal = 0;
+    var paidCount = 0;
+    var payrollMonthsCount = 0;
+
+    for (var i = 0; i < p.tenorMonths; i++) {
+      var ym = addMonthsYm(p.startMonth, i);
+      var payrollPaid = getPayrollAngsuranForMonth(ym);
+      var isManualPaid = !!(p.manualPaidMonths && p.manualPaidMonths[ym]);
+      var effectivePaid = payrollPaid > 0 ? payrollPaid : (isManualPaid ? p.monthlyAmount : 0);
+      var isPaid = payrollPaid > 0 || isManualPaid;
+      var status = 'belum';
+      if (isPaid) status = payrollPaid > 0 ? 'slip' : 'manual';
+      else if (ym === todayYm) status = 'berjalan';
+      else if (ym < todayYm) status = 'lewat';
+
+      totalPaid += effectivePaid;
+      payrollRecordedTotal += payrollPaid;
+      if (isPaid) paidCount++;
+      if (payrollPaid > 0) payrollMonthsCount++;
+
+      rows.push({
+        index: i + 1,
+        ym: ym,
+        label: formatMonthShort(ym),
+        target: p.monthlyAmount,
+        payrollPaid: payrollPaid,
+        isManualPaid: isManualPaid,
+        effectivePaid: effectivePaid,
+        isPaid: isPaid,
+        status: status
+      });
+    }
+
+    var calcTotal = p.monthlyAmount * p.tenorMonths;
+    var totalBase = (p.totalAmountOverride != null && p.totalAmountOverride > 0) ? p.totalAmountOverride : calcTotal;
+    var remainingAmount = Math.max(0, totalBase - totalPaid);
+    var remainingMonths = Math.max(0, p.tenorMonths - paidCount);
+    var progressPct = totalBase > 0 ? Math.min(100, Math.round((totalPaid / totalBase) * 100)) : 0;
+    var stateLabel = 'Belum Diatur';
+    var stateCls = 'is-empty';
+    if (totalBase > 0 || p.monthlyAmount > 0) {
+      if (remainingAmount <= 0 && totalBase > 0) {
+        stateLabel = 'Lunas';
+        stateCls = 'is-done';
+      } else {
+        stateLabel = 'Aktif';
+        stateCls = 'is-active';
+      }
+    }
+
+    return {
+      plan: p,
+      rows: rows,
+      calcTotal: calcTotal,
+      totalBase: totalBase,
+      totalPaid: totalPaid,
+      payrollRecordedTotal: payrollRecordedTotal,
+      payrollMonthsCount: payrollMonthsCount,
+      paidCount: paidCount,
+      remainingAmount: remainingAmount,
+      remainingMonths: remainingMonths,
+      progressPct: progressPct,
+      stateLabel: stateLabel,
+      stateCls: stateCls,
+      endMonthLabel: rows.length ? rows[rows.length - 1].label : '-'
+    };
+  }
+
+  function renderAngsuranModal() {
+    var body = $('#wfAngModalBody');
+    var sub = $('#wfAngModalSub');
+    if (!body) return;
+    var curPlan = angsuranPlan || defaultAngsuranPlan();
+    var sum = computeAngsuranSummary(curPlan);
+    if (sub) {
+      sub.textContent = (sum.plan.title ? sum.plan.title + ' · ' : '') + 'Tenor ' + sum.plan.tenorMonths + ' bln (' + formatMonthShort(sum.plan.startMonth) + ' – ' + sum.endMonthLabel + ')';
+    }
+
+    var rowsHtml = sum.rows.map(function (r) {
+      var badgeTxt = 'Belum';
+      var badgeCls = 'is-upcoming';
+      if (r.status === 'slip') { badgeTxt = 'Slip Gaji'; badgeCls = 'is-paid'; }
+      else if (r.status === 'manual') { badgeTxt = 'Lunas Manual'; badgeCls = 'is-paid'; }
+      else if (r.status === 'berjalan') { badgeTxt = 'Berjalan'; badgeCls = 'is-current'; }
+      else if (r.status === 'lewat') { badgeTxt = 'Belum Bayar'; badgeCls = 'is-late'; }
+
+      var toggleBtn = r.payrollPaid > 0
+        ? '<span class="wf-ang-tenor-lock" title="Terbaca otomatis dari slip gaji bulan ini">✓ Slip</span>'
+        : '<button type="button" class="wf-ang-tenor-toggle ' + (r.isManualPaid ? 'is-on' : '') + '" data-ang-toggle-ym="' + r.ym + '">' + (r.isManualPaid ? '✓ Lunas' : 'Tandai') + '</button>';
+
+      return '<div class="wf-ang-tenor-row ' + (r.isPaid ? 'is-paid' : (r.status === 'berjalan' ? 'is-current' : '')) + '">' +
+        '<div class="wf-ang-tenor-left">' +
+          '<span class="wf-ang-tenor-idx">#' + r.index + '</span>' +
+          '<div class="wf-ang-tenor-meta">' +
+            '<strong>' + escHtml(r.label) + '</strong>' +
+            '<span>Target ' + rupiah(r.target) + (r.payrollPaid > 0 ? ' · Tercatat ' + rupiah(r.payrollPaid) : '') + '</span>' +
+          '</div>' +
+        '</div>' +
+        '<div class="wf-ang-tenor-right">' +
+          '<span class="wf-ang-badge ' + badgeCls + '">' + badgeTxt + '</span>' +
+          toggleBtn +
+        '</div>' +
+      '</div>';
+    }).join('');
+
+    body.innerHTML =
+      '<div class="wf-ang-summary-top">' +
+        '<div class="wf-ang-status-row">' +
+          '<span class="wf-ang-state ' + sum.stateCls + '">' + escHtml(sum.stateLabel) + '</span>' +
+          '<span class="wf-ang-pct">' + sum.progressPct + '% terbayar</span>' +
+        '</div>' +
+        '<div class="wf-ang-progress"><div class="wf-ang-progress-fill" style="width:' + sum.progressPct + '%"></div></div>' +
+        '<div class="wf-ang-kpi-grid">' +
+          '<div class="wf-ang-kpi"><span>Total Kewajiban</span><b>' + rupiah(sum.totalBase) + '</b></div>' +
+          '<div class="wf-ang-kpi is-ok"><span>Sudah Dibayar</span><b>' + rupiah(sum.totalPaid) + '</b></div>' +
+          '<div class="wf-ang-kpi is-rem"><span>Sisa Angsuran</span><b>' + rupiah(sum.remainingAmount) + '</b></div>' +
+          '<div class="wf-ang-kpi"><span>Sisa Tenor</span><b>' + sum.remainingMonths + ' / ' + sum.plan.tenorMonths + ' bln</b></div>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="wf-ang-section">' +
+        '<div class="wf-ang-sec-title">Rekapitulasi</div>' +
+        '<div class="wf-ang-recap-grid">' +
+          '<div><span>Bulan Terbayar</span><b>' + sum.paidCount + ' dari ' + sum.plan.tenorMonths + ' bulan</b></div>' +
+          '<div><span>Cicilan / Bulan</span><b>' + rupiah(sum.plan.monthlyAmount) + '</b></div>' +
+          '<div><span>Tercatat di Slip</span><b>' + rupiah(sum.payrollRecordedTotal) + ' (' + sum.payrollMonthsCount + ' bln)</b></div>' +
+          '<div><span>Estimasi Selesai</span><b>' + escHtml(sum.endMonthLabel) + '</b></div>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="wf-ang-section">' +
+        '<div class="wf-ang-sec-title">Rincian Angsuran Utama</div>' +
+        '<div class="wf-ang-form-grid">' +
+          '<label class="wf-ang-fld wf-ang-span2"><span>Nama / Keterangan</span><input type="text" id="wfAngTitle" maxlength="80" placeholder="Contoh: Cicilan HP / Pinjaman" value="' + escHtml(sum.plan.title) + '"></label>' +
+          '<label class="wf-ang-fld"><span>Cicilan / Bulan (Rp)</span><input type="number" id="wfAngMonthly" min="0" step="1000" placeholder="0" value="' + (sum.plan.monthlyAmount || '') + '"></label>' +
+          '<label class="wf-ang-fld"><span>Tenor (Bulan)</span><input type="number" id="wfAngTenor" min="1" max="120" step="1" value="' + sum.plan.tenorMonths + '"></label>' +
+          '<label class="wf-ang-fld"><span>Mulai Bulan</span><input type="month" id="wfAngStartMonth" value="' + escHtml(sum.plan.startMonth) + '"></label>' +
+          '<label class="wf-ang-fld"><span>Total Pokok (Opsional)</span><input type="number" id="wfAngTotalOverride" min="0" step="1000" placeholder="' + sum.calcTotal + '" value="' + (sum.plan.totalAmountOverride != null ? sum.plan.totalAmountOverride : '') + '"></label>' +
+          '<label class="wf-ang-fld wf-ang-span2"><span>Catatan (Opsional)</span><input type="text" id="wfAngNotes" maxlength="240" placeholder="Keterangan tambahan..." value="' + escHtml(sum.plan.notes) + '"></label>' +
+        '</div>' +
+        '<button type="button" id="wfAngSaveBtn" class="btn primary block wf-ang-save-btn">Simpan Rincian</button>' +
+        '<p class="wf-ang-hint">Hanya untuk cek dan catat rincian. Tidak mengubah nominal Angsuran di slip gaji.</p>' +
+      '</div>' +
+
+      '<div class="wf-ang-section">' +
+        '<div class="wf-ang-sec-title">Tenor Bulanan (' + sum.plan.tenorMonths + ' bulan)</div>' +
+        '<div class="wf-ang-tenor-list">' + rowsHtml + '</div>' +
+      '</div>';
+  }
+
+  function onAngModalEsc(e) {
+    if (e.key === 'Escape') closeAngsuranModal();
+  }
+
+  function openAngsuranModal() {
+    var modal = $('#wfModalAngsuran');
+    if (!modal) return;
+    loadAngsuranPlan();
+    _angModalOpen = true;
+    renderAngsuranModal();
+    modal.classList.remove('hidden');
+    modal.setAttribute('aria-hidden', 'false');
+    document.addEventListener('keydown', onAngModalEsc);
+    if (TG && typeof TG.haptic === 'function') TG.haptic('select');
+  }
+
+  function closeAngsuranModal() {
+    var modal = $('#wfModalAngsuran');
+    if (!modal) return;
+    _angModalOpen = false;
+    modal.classList.add('hidden');
+    modal.setAttribute('aria-hidden', 'true');
+    document.removeEventListener('keydown', onAngModalEsc);
   }
 
   /* ---------------- Kalkulasi Payroll & Absensi ---------------- */
@@ -743,9 +1039,71 @@
     if (elLibur) elLibur.textContent = s.countLibur + ' Hari';
   }
 
+  function getMonthCalendarWeeks(ym) {
+    var parts = String(ym || '').split('-');
+    var yr = parseInt(parts[0], 10);
+    var mo = parseInt(parts[1], 10);
+    if (!yr || !mo) return [];
+    var totalDays = getDaysInMonth(yr, mo);
+    var dayNames = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+    var weeks = [];
+    var cur = null;
+
+    for (var d = 1; d <= totalDays; d++) {
+      var dow = new Date(yr, mo - 1, d).getDay(); // 0=Min, 1=Sen, ...
+      if (!cur || dow === 1) {
+        if (cur) weeks.push(cur);
+        cur = { week: weeks.length + 1, startDay: d, endDay: d, startDow: dow, endDow: dow };
+      } else {
+        cur.endDay = d;
+        cur.endDow = dow;
+      }
+    }
+    if (cur) weeks.push(cur);
+
+    weeks.forEach(function (wObj) {
+      wObj.label = 'M' + wObj.week;
+      wObj.rangeText = (wObj.startDay === wObj.endDay)
+        ? (dayNames[wObj.startDow] + ' ' + wObj.startDay)
+        : (dayNames[wObj.startDow] + ' ' + wObj.startDay + ' – ' + dayNames[wObj.endDow] + ' ' + wObj.endDay);
+    });
+    return weeks;
+  }
+
+  function renderWeekFilterBar(s) {
+    var btnsWrap = $('#wfWeekBtns');
+    var rangeEl = $('#wfWeekRange');
+    if (!btnsWrap) return;
+
+    var weeks = getMonthCalendarWeeks(curMonth);
+    if (selectedWeek !== 'all' && !weeks.some(function (wk) { return wk.week === selectedWeek; })) {
+      selectedWeek = 'all';
+    }
+
+    var html = '<button type="button" class="wf-week-btn ' + (selectedWeek === 'all' ? 'active' : '') + '" data-wf-week="all" role="tab" aria-selected="' + (selectedWeek === 'all' ? 'true' : 'false') + '">Semua</button>';
+    weeks.forEach(function (wk) {
+      var isAct = selectedWeek === wk.week;
+      html += '<button type="button" class="wf-week-btn ' + (isAct ? 'active' : '') + '" data-wf-week="' + wk.week + '" role="tab" aria-selected="' + (isAct ? 'true' : 'false') + '" title="Minggu ' + wk.week + ' (' + wk.rangeText + ')">' + wk.label + '</button>';
+    });
+    btnsWrap.innerHTML = html;
+
+    if (rangeEl) {
+      if (selectedWeek === 'all') {
+        rangeEl.textContent = 'Semua minggu bulan ini (1–' + (s ? s.totalDays : '') + ')';
+      } else {
+        var activeWk = weeks.filter(function (wk) { return wk.week === selectedWeek; })[0];
+        rangeEl.textContent = activeWk ? ('Minggu ' + activeWk.week + ' · ' + activeWk.rangeText + ' (Sen–Min)') : 'Minggu ' + selectedWeek;
+      }
+    }
+    return weeks;
+  }
+
   function renderAttendanceTable(s) {
     var tbody = $('#wfAttTableBody');
     if (!tbody) return;
+
+    var weeks = renderWeekFilterBar(s) || [];
+    var activeWk = (selectedWeek === 'all') ? null : weeks.filter(function (wk) { return wk.week === selectedWeek; })[0];
 
     var parts = curMonth.split('-');
     var yr = parseInt(parts[0], 10);
@@ -755,10 +1113,13 @@
     var todayKey = todayStr();
 
     var html = '';
+    var rowCount = 0;
     for (var d = 1; d <= s.totalDays; d++) {
+      if (activeWk && (d < activeWk.startDay || d > activeWk.endDay)) continue;
       var dateKey = curMonth + '-' + String(d).padStart(2, '0');
       // Hari yang belum terjadi tidak ditampilkan
       if (dateKey > todayKey) continue;
+      rowCount++;
 
       var dt = new Date(yr, mo - 1, d);
       var dayName = dayNames[dt.getDay()];
@@ -805,6 +1166,13 @@
         '<td class="wf-col-time">' + timeCell + '</td>' +
         '<td class="wf-col-late">' + lateCell + '</td>' +
       '</tr>';
+    }
+
+    if (rowCount === 0) {
+      var emptyMsg = activeWk
+        ? ('Belum ada tanggal yang terjadi pada Minggu ' + activeWk.week + ' (' + activeWk.rangeText + ').')
+        : 'Belum ada tanggal yang terjadi pada bulan ini.';
+      html = '<tr><td colspan="4" class="wf-week-empty">' + emptyMsg + '</td></tr>';
     }
 
     tbody.innerHTML = html;
@@ -1342,6 +1710,7 @@
     // Bulan default: bulan ini (WIB)
     _lastKnownToday = todayStr();
     var defaultYm = _lastKnownToday.slice(0, 7);
+    loadAngsuranPlan();
     loadMonthData(defaultYm);
 
     // Bulan input
@@ -1350,12 +1719,26 @@
       monthInput.value = curMonth;
       monthInput.addEventListener('change', function () {
         if (this.value) {
+          selectedWeek = 'all';
           loadMonthData(this.value);
           renderAll();
           // Update nilai input form sesuai data bulan terpilih
           syncFormInputsFromState();
           TG.haptic('select');
         }
+      });
+    }
+
+    // Filter mingguan (Senin–Minggu) — hanya mengubah tabel absensi
+    var weekBtnsWrap = $('#wfWeekBtns');
+    if (weekBtnsWrap) {
+      weekBtnsWrap.addEventListener('click', function (e) {
+        var btn = e.target.closest('[data-wf-week]');
+        if (!btn) return;
+        var raw = btn.getAttribute('data-wf-week');
+        selectedWeek = (raw === 'all') ? 'all' : Math.max(1, parseInt(raw, 10) || 1);
+        renderAttendanceTable(calculateSummary());
+        if (TG && typeof TG.haptic === 'function') TG.haptic('select');
       });
     }
 
@@ -1422,6 +1805,68 @@
         payrollData.bonusAngsuran = Math.max(0, parseInt(this.value, 10) || 0);
         saveMonthData();
         renderPayrollSlip(calculateSummary());
+        if (_angModalOpen) renderAngsuranModal();
+      });
+    }
+
+    // Tombol Cek Rincian Angsuran & Modal Handler
+    var btnCheckAng = $('#wfBtnCheckAngsuran');
+    if (btnCheckAng) {
+      btnCheckAng.addEventListener('click', openAngsuranModal);
+    }
+    var modalAng = $('#wfModalAngsuran');
+    if (modalAng) {
+      modalAng.addEventListener('click', function (e) {
+        if (e.target.closest('[data-close-wf-ang]')) {
+          closeAngsuranModal();
+          return;
+        }
+        var toggleBtn = e.target.closest('[data-ang-toggle-ym]');
+        if (toggleBtn) {
+          var ym = toggleBtn.getAttribute('data-ang-toggle-ym');
+          if (!ym) return;
+          var basePlan = angsuranPlan ? JSON.parse(JSON.stringify(angsuranPlan)) : defaultAngsuranPlan();
+          basePlan.manualPaidMonths = basePlan.manualPaidMonths || {};
+          if (basePlan.manualPaidMonths[ym]) delete basePlan.manualPaidMonths[ym];
+          else basePlan.manualPaidMonths[ym] = true;
+          saveAngsuranPlan(basePlan);
+          renderAngsuranModal();
+          if (TG && typeof TG.haptic === 'function') TG.haptic('select');
+          return;
+        }
+        if (e.target.closest('#wfAngSaveBtn')) {
+          var titleEl = $('#wfAngTitle');
+          var monthlyEl = $('#wfAngMonthly');
+          var tenorEl = $('#wfAngTenor');
+          var startEl = $('#wfAngStartMonth');
+          var overrideEl = $('#wfAngTotalOverride');
+          var notesEl = $('#wfAngNotes');
+
+          var tenorVal = parseInt(tenorEl && tenorEl.value, 10);
+          if (!tenorVal || tenorVal < 1 || tenorVal > 120) {
+            if (w.App && w.App.toast) w.App.toast('Tenor harus antara 1 sampai 120 bulan.');
+            return;
+          }
+          var startVal = startEl ? String(startEl.value || '').trim() : '';
+          if (!/^\d{4}-\d{2}$/.test(startVal)) {
+            if (w.App && w.App.toast) w.App.toast('Pilih bulan mulai cicilan yang valid.');
+            return;
+          }
+          var existingPaid = (angsuranPlan && angsuranPlan.manualPaidMonths) ? angsuranPlan.manualPaidMonths : {};
+          var ovRaw = overrideEl ? String(overrideEl.value || '').trim() : '';
+          saveAngsuranPlan({
+            title: titleEl ? titleEl.value.trim() : '',
+            monthlyAmount: Math.max(0, parseInt(monthlyEl && monthlyEl.value, 10) || 0),
+            tenorMonths: tenorVal,
+            startMonth: startVal,
+            totalAmountOverride: ovRaw === '' ? null : Math.max(0, parseInt(ovRaw, 10) || 0),
+            notes: notesEl ? notesEl.value.trim() : '',
+            manualPaidMonths: existingPaid
+          });
+          renderAngsuranModal();
+          if (w.App && w.App.toast) w.App.toast('Rincian angsuran disimpan (slip gaji tidak diubah).');
+          if (TG && typeof TG.haptic === 'function') TG.haptic('success');
+        }
       });
     }
 
