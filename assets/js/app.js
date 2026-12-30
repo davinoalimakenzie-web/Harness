@@ -985,7 +985,8 @@
     });
     var dDemo = $('#dDemo');
     if (dDemo) dDemo.addEventListener('click', seedDemo);
-    $('#dClear').addEventListener('click', clearAll);
+    var dClear = $('#dClear');
+    if (dClear) dClear.addEventListener('click', clearAll);
 
     // ---------------- Cadangan otomatis ----------------
     function renderAutoBackup() {
