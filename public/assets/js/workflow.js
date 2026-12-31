@@ -13,6 +13,10 @@
   var ANGSURAN_KEY = 'calm_workflow_angsuran_plan';
   var WIFI_AUTO_KEY = 'calm_workflow_wifi_auto';
   var WIFI_EDGE_URL = 'https://tpolunkalvyrrwodvdov.supabase.co/functions/v1/wifi-checkin';
+  var LOKASI_AUTO_KEY = 'calm_workflow_lokasi_auto_cek'; // per perangkat: tanggal terakhir dicek
+  var TOKO_LAT = -6.8121471; // Intika Gadget, Wergu Kulon
+  var TOKO_LNG = 110.8423637;
+  var TOKO_RADIUS_M = 150;
   var STANDARD_START = '09:00'; // Jam masuk standar 09.00
   var APP_URL = (w.ALIMA_BASE_URL || 'https://app8842237612.tgcloud.ai/') + '?view=workflow';
 
@@ -1730,6 +1734,10 @@
     if (!parsed.lastCheckin || typeof parsed.lastCheckin !== 'object') {
       parsed.lastCheckin = null;
     }
+    if (!parsed.lokasiAuto || typeof parsed.lokasiAuto !== 'object') {
+      parsed.lokasiAuto = { enabled: true, lastStatus: null };
+    }
+    if (typeof parsed.lokasiAuto.enabled !== 'boolean') parsed.lokasiAuto.enabled = true;
     _wifiAuto = parsed;
     if (dirty) saveWifiAuto(parsed, false);
     return parsed;
@@ -1910,6 +1918,126 @@
       });
   }
 
+
+  /* ---------------- Auto-Absen Lokasi Toko (tanpa MacroDroid) ----------------
+     Saat aplikasi dibuka sesudah gerbang PIN + data workflow termuat,
+     sekali per hari per perangkat: minta geolocation, bila dalam radius
+     Intika Gadget panggil webhook wifi-checkin (token dari wifiAuto
+     tersinkron, SSID allowlist). Di luar radius / izin ditolak: diam. */
+  var _lokasiAutoJalan = false;
+
+  function jarakMeter(lat1, lng1, lat2, lng2) {
+    var R = 6371000;
+    var dLat = (lat2 - lat1) * Math.PI / 180;
+    var dLng = (lng2 - lng1) * Math.PI / 180;
+    var a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+      Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
+  }
+
+  function dalamRadiusToko(lat, lng, akurasiM) {
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+    var d = jarakMeter(lat, lng, TOKO_LAT, TOKO_LNG);
+    // Akurasi GPS buruk tidak boleh meloloskan posisi jauh: toleransi
+    // hanya separuh akurasi, maksimal +100m.
+    var toleransi = Math.min(100, Math.max(0, (Number(akurasiM) || 0) / 2));
+    return d <= TOKO_RADIUS_M + toleransi;
+  }
+
+  function catatStatusLokasi(status, detail) {
+    try {
+      var wa = loadWifiAuto();
+      if (!wa.lokasiAuto || typeof wa.lokasiAuto !== 'object') wa.lokasiAuto = { enabled: true };
+      wa.lokasiAuto.lastStatus = {
+        date: todayStr(), status: status,
+        detail: detail || '', at: Date.now()
+      };
+      wa.updatedAt = new Date().toISOString();
+      saveWifiAuto(wa, true);
+    } catch (e) {}
+    if (_wifiModalOpen) renderWifiModal();
+  }
+
+  function tandaiLokasiDicekHariIni() {
+    try { localStorage.setItem(LOKASI_AUTO_KEY, todayStr()); } catch (e) {}
+  }
+
+  function lokasiSudahDicekHariIni() {
+    try { return localStorage.getItem(LOKASI_AUTO_KEY) === todayStr(); } catch (e) { return false; }
+  }
+
+  function jalankanAutoAbsenLokasi() {
+    if (_lokasiAutoJalan) return;
+    var wa = loadWifiAuto();
+    if (!wa.lokasiAuto || wa.lokasiAuto.enabled === false) return;
+    if (lokasiSudahDicekHariIni()) return;
+    if (!w.navigator || !w.navigator.geolocation) return;
+    // Sudah absen/libur hari ini: tidak perlu minta lokasi sama sekali.
+    var entri = getDayEntry(todayStr());
+    if (entri && entri.status && entri.status !== 'none') { tandaiLokasiDicekHariIni(); return; }
+    _lokasiAutoJalan = true;
+    w.navigator.geolocation.getCurrentPosition(function (pos) {
+      _lokasiAutoJalan = false;
+      tandaiLokasiDicekHariIni();
+      var c = (pos && pos.coords) || {};
+      if (!dalamRadiusToko(c.latitude, c.longitude, c.accuracy)) {
+        catatStatusLokasi('di-luar-radius', 'Di luar radius toko, absen tidak dipicu.');
+        return;
+      }
+      var token = getActiveWifiToken();
+      if (!token || typeof w.fetch !== 'function') {
+        catatStatusLokasi('gagal', 'Token webhook belum tersedia.');
+        return;
+      }
+      w.fetch(buildWifiEdgeUrl(token, WIFI_SSIDS[1]), { cache: 'no-store' })
+        .then(function (r) { return r.json().catch(function () { return null; }).then(function (d) { return { ok: r.ok, d: d }; }); })
+        .then(function (res) {
+          var d = res.d || {};
+          if (res.ok && d.ok && d.recorded) {
+            catatStatusLokasi('tercatat', 'Absen otomatis lokasi tercatat.');
+            if (w.App && w.App.toast) w.App.toast('✓ Absen otomatis tercatat (lokasi toko).', 3400, 'ok');
+            if (w.Sync && typeof w.Sync.pullWorkflow === 'function') { try { w.Sync.pullWorkflow(false); } catch (eP) {} }
+          } else if (res.ok && d.ok && d.skipped) {
+            catatStatusLokasi('sudah-absen', 'Hari ini sudah ada absen/libur, tidak ditimpa.');
+            if (w.App && w.App.toast) w.App.toast('Hari ini sudah tercatat absen/libur.', 3000, 'ok');
+          } else {
+            catatStatusLokasi('gagal', 'Webhook menolak/gagal, absen manual tetap bisa.');
+          }
+        })
+        .catch(function () {
+          catatStatusLokasi('gagal', 'Tidak dapat menghubungi webhook, absen manual tetap bisa.');
+        });
+    }, function () {
+      _lokasiAutoJalan = false;
+      tandaiLokasiDicekHariIni();
+      catatStatusLokasi('izin-ditolak', 'Izin lokasi ditolak/tidak tersedia di perangkat ini.');
+    }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 });
+  }
+
+  function jadwalkanAutoAbsenLokasi() {
+    // Sesudah gerbang PIN terbuka + workflow ditarik dari cloud (token
+    // tersinkron terbaru), baru cek lokasi sekali.
+    function mulai() {
+      var pull = (w.Sync && typeof w.Sync.pullWorkflow === 'function')
+        ? Promise.resolve(w.Sync.pullWorkflow(false)).catch(function () {})
+        : Promise.resolve();
+      pull.then(function () { setTimeout(jalankanAutoAbsenLokasi, 600); });
+    }
+    if (w.Gate && typeof w.Gate.whenReady === 'function') {
+      w.Gate.whenReady().then(function (g) {
+        if (g && g.mode && g.mode !== 'pemilik') return;
+        mulai();
+      });
+      w.addEventListener('alima:gate-ready', function () {
+        // Relock dibuka lagi di hari yang sama: penanda per hari mencegah dobel.
+        mulai();
+      });
+    } else {
+      setTimeout(mulai, 1200);
+    }
+  }
+
   function renderWifiModal() {
     var body = $('#wfWifiModalBody');
     if (!body) return;
@@ -2010,6 +2138,20 @@
           '<button type="button" class="btn wf-wifi-btn-test ' + (_wifiTestArmed ? 'is-armed' : '') + '" id="wfBtnTestWifiCheckin">' + escHtml(testBtnLabel) + '</button>' +
           '<button type="button" class="btn wf-wifi-btn-ping" id="wfBtnPingWifiEdge">' + (_wifiEdgeStatus === 'checking' ? 'Mengecek...' : 'Cek Webhook') + '</button>' +
         '</div>' +
+      '</div>' +
+      '<div class="wf-wifi-sec">' +
+        '<div class="wf-wifi-sec-title">Auto Absen Lokasi Toko (Tanpa MacroDroid)</div>' +
+        '<p class="wf-wifi-rule">Buka aplikasi sesampai di Intika Gadget, izinkan lokasi sekali. Bila posisi dalam radius ±150 m toko, absen otomatis tercatat lewat webhook yang sama. Di luar radius atau izin ditolak, aplikasi diam saja. Dicek sekali per hari per perangkat.</p>' +
+        '<div class="wf-wifi-test-row" style="margin-top:8px;">' +
+          '<button type="button" class="btn wf-wifi-btn-ping" id="wfBtnToggleLokasiAuto">' + (wa.lokasiAuto && wa.lokasiAuto.enabled === false ? 'Aktifkan Auto Absen Lokasi' : 'Matikan Auto Absen Lokasi') + '</button>' +
+        '</div>' +
+        '<div class="wf-wifi-notif-note">' + escHtml(
+          (wa.lokasiAuto && wa.lokasiAuto.enabled === false)
+            ? 'Status: nonaktif.'
+            : ('Status: aktif.' + ((wa.lokasiAuto && wa.lokasiAuto.lastStatus)
+              ? (' Terakhir ' + wa.lokasiAuto.lastStatus.date + ': ' + (wa.lokasiAuto.lastStatus.detail || wa.lokasiAuto.lastStatus.status))
+              : ' Belum pernah dicek di perangkat ini.'))
+        ) + '</div>' +
       '</div>' +
       '<div class="wf-wifi-sec">' +
         '<div class="wf-wifi-sec-title">Tautan Otomatis (Token Tersinkron Cloud)</div>' +
@@ -2280,6 +2422,7 @@
     loadMonthData(defaultYm);
     selectedWeek = getDefaultWeekForMonth(defaultYm);
     setTimeout(processWifiCheckinUrlParam, 250);
+    jadwalkanAutoAbsenLokasi();
 
     // Bulan input
     var monthInput = $('#wfMonthPicker');
@@ -2338,6 +2481,19 @@
         var guideBtn = e.target.closest('[data-wf-wifi-guide]');
         if (guideBtn) {
           _wifiGuideTab = guideBtn.getAttribute('data-wf-wifi-guide') || 'macrodroid';
+          renderWifiModal();
+          return;
+        }
+        if (e.target.closest('#wfBtnToggleLokasiAuto')) {
+          var waT = loadWifiAuto();
+          if (!waT.lokasiAuto || typeof waT.lokasiAuto !== 'object') waT.lokasiAuto = { enabled: true };
+          waT.lokasiAuto.enabled = waT.lokasiAuto.enabled === false ? true : false;
+          waT.updatedAt = new Date().toISOString();
+          saveWifiAuto(waT, true);
+          if (waT.lokasiAuto.enabled) {
+            try { localStorage.removeItem(LOKASI_AUTO_KEY); } catch (eL) {}
+            jalankanAutoAbsenLokasi();
+          }
           renderWifiModal();
           return;
         }
@@ -3320,7 +3476,8 @@
     checkReminder: function () { if (_checkReminderFn) _checkReminderFn(); },
     stopAlarm: stopAttendanceAlarmSound,
     exportAll: exportAllWorkflow,
-    reloadFromStorage: reloadFromStorage
+    reloadFromStorage: reloadFromStorage,
+    _ujiLokasi: { jarakMeter: jarakMeter, dalamRadiusToko: dalamRadiusToko, radiusM: TOKO_RADIUS_M }
   };
 
 })(window);
