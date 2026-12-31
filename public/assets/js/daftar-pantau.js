@@ -2513,26 +2513,42 @@
       }).join('') + '</div>' +
       rowsHtml;
   }
+  function syncChatViewportClass(isChat) {
+    var viewEl = w.document.getElementById('view-pantau');
+    if (!viewEl) return;
+    viewEl.classList.toggle('is-chat-tab', !!isChat);
+    if (isChat) {
+      var topbar = w.document.querySelector('.topbar');
+      var topPx = topbar ? Math.max(0, Math.round(topbar.getBoundingClientRect().bottom)) : 62;
+      viewEl.style.setProperty('--dp-chat-top', topPx + 'px');
+    } else {
+      viewEl.style.removeProperty('--dp-chat-top');
+    }
+  }
   function render() {
     var panel = $('#daftarPantauPanel');
     if (!panel) return;
     pasangBannerDukungan();
     if (dukunganMemori) {
+      syncChatViewportClass(false);
       panel.innerHTML = tampilanDukungan();
       pasangAksi(panel);
       return;
     }
     if (state.memuat && !state.admin) {
+      syncChatViewportClass(false);
       panel.innerHTML = '<div class="card"><p class="hint" style="margin-top:0">Membuka sesi admin dari PIN...</p></div>';
       return;
     }
-    if (!state.admin) { renderGate(state.error || ''); return; }
+    if (!state.admin) { syncChatViewportClass(false); renderGate(state.error || ''); return; }
     if (state.memuat && !state.teknisi.length) {
+      syncChatViewportClass(false);
       panel.innerHTML = '<div class="card"><p class="hint" style="margin-top:0">Memuat data teknisi dari server pusat...</p></div>';
       return;
     }
     var akses = state.teknisi.filter(function (t) { return t.id === state.aksesId; })[0];
     if (akses) {
+      syncChatViewportClass(false);
       panel.innerHTML = tampilanAkses(akses);
       pasangAksi(panel);
       var pinInput = $('#dpPinTeknisi');
@@ -2541,6 +2557,7 @@
     }
     var detail = state.teknisi.filter(function (t) { return t.id === state.detailId; })[0];
     if (detail) {
+      syncChatViewportClass(false);
       panel.innerHTML = detailTeknisi(detail);
       pasangAksi(panel);
       return;
@@ -2550,11 +2567,15 @@
     var bodyHtml = navTabsHtml(ot);
 
     if (state.tab === 'pesan') {
+      syncChatViewportClass(true);
       bodyHtml += renderTabChat();
       panel.innerHTML = bodyHtml;
       pasangAksi(panel);
+      var cs = w.document.getElementById('dpChatScroll');
+      if (cs) cs.scrollTop = cs.scrollHeight;
       return;
     }
+    syncChatViewportClass(false);
 
     if (state.tab === 'tempo') {
       bodyHtml += renderTabTempo(ot);

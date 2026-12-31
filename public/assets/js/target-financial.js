@@ -821,14 +821,16 @@
       if (tabBtn) {
         state.activeTab = tabBtn.dataset.tftab;
         render();
-        w.scrollTo(0, 0);
+        var mainAfterTab = host.querySelector('.tf-main');
+        if (mainAfterTab) mainAfterTab.scrollTop = 0;
         return;
       }
       var jumpBtn = target.closest('[data-tftab-jump]');
       if (jumpBtn) {
         state.activeTab = jumpBtn.dataset.tftabJump;
         render();
-        w.scrollTo(0, 0);
+        var mainAfterJump = host.querySelector('.tf-main');
+        if (mainAfterJump) mainAfterJump.scrollTop = 0;
         return;
       }
 

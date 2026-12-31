@@ -7844,7 +7844,27 @@ body.tf-standalone-mode .tabbar {
 }
 body.tf-standalone-mode #app {
   max-width: 1120px;
-  padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px) + 16px);
+  min-height: 0;
+  padding-bottom: 0;
+  overflow: hidden;
+}
+#view-target.active {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 0;
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
+  contain: none;
+  animation: none;
+  transform: none;
+  background: #0b0f17;
 }
 .tf-view {
   padding: 0;
@@ -7866,9 +7886,10 @@ body.tf-standalone-mode #app {
   font-variant-numeric: tabular-nums;
 }
 .tf-header {
-  position: sticky;
-  top: 0;
-  z-index: 35;
+  position: relative;
+  top: auto;
+  flex: 0 0 auto;
+  z-index: 2;
   background: #0b0f17;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   padding: calc(env(safe-area-inset-top, 0px) + 10px) 16px 10px;
@@ -8026,7 +8047,12 @@ body.tf-standalone-mode #app {
   cursor: pointer;
 }
 .tf-main {
-  padding: 16px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  padding: 16px 16px 24px;
 }
 .tf-grid-main {
   display: grid;
@@ -8523,11 +8549,12 @@ body.tf-standalone-mode #app {
   color: #94a3b8;
 }
 .tf-bottom-nav {
-  position: fixed;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  z-index: 40;
+  position: relative;
+  bottom: auto;
+  left: auto;
+  right: auto;
+  flex: 0 0 auto;
+  z-index: 2;
   height: calc(58px + env(safe-area-inset-bottom, 0px));
   padding-bottom: env(safe-area-inset-bottom, 0px);
   background: #0f1520;
@@ -9869,6 +9896,38 @@ body.tf-standalone-mode #app {
   background: rgba(30, 41, 59, 0.65);
   color: #cbd5e1;
 }
+.note-push-help-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+}
+.note-push-help-intro {
+  margin: 0;
+  color: #cbd5e1;
+}
+.note-push-help-card {
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+}
+.note-push-help-card strong {
+  display: block;
+  font-size: 12.5px;
+  color: #fde68a;
+  margin-bottom: 5px;
+}
+.note-push-help-card ol {
+  margin: 0;
+  padding-left: 18px;
+  color: #e2e8f0;
+}
+.note-push-help-card li + li {
+  margin-top: 4px;
+}
 
 /* ===================================================================
    APP LOCK — Kunci PIN & Finger on Display (Hijau Emerald Cyber)
@@ -10781,13 +10840,113 @@ body.app-locked #app {
   color:var(--dp-txt);
   min-height:calc(100dvh - 64px);
   padding:12px 12px calc(env(safe-area-inset-bottom,0px) + 28px);
-  text-transform:none;
+  text-transform:uppercase;
 }
 #view-pantau.dp-theme-mc input,
 #view-pantau.dp-theme-mc textarea,
 #view-pantau.dp-theme-mc select,
 #view-pantau.dp-theme-mc button{
-  text-transform:none;
+  text-transform:uppercase;
+}
+#view-pantau.dp-theme-mc ::placeholder{
+  text-transform:uppercase;
+}
+#view-pantau.dp-theme-mc input[type="password"],
+#view-pantau.dp-theme-mc input[type="email"],
+#view-pantau.dp-theme-mc input[type="url"],
+#view-pantau.dp-theme-mc .dp-pin-input,
+#view-pantau.dp-theme-mc #dpPinTeknisi,
+#view-pantau.dp-theme-mc .dp-no-upper,
+#view-pantau.dp-theme-mc a[href^="http"],
+#view-pantau.dp-theme-mc code,
+#view-pantau.dp-theme-mc pre{
+  text-transform:none !important;
+}
+#view-pantau.dp-theme-mc input[type="password"]::placeholder,
+#view-pantau.dp-theme-mc input[type="email"]::placeholder,
+#view-pantau.dp-theme-mc input[type="url"]::placeholder,
+#view-pantau.dp-theme-mc .dp-pin-input::placeholder,
+#view-pantau.dp-theme-mc #dpPinTeknisi::placeholder{
+  text-transform:uppercase;
+}
+#view-pantau.dp-theme-mc.active.is-chat-tab{
+  position:fixed;
+  left:0;right:0;
+  top:var(--dp-chat-top, 62px);
+  bottom:0;
+  width:100%;
+  max-width:640px;
+  margin:0 auto;
+  padding:10px 10px 0;
+  min-height:0;
+  height:auto;
+  display:flex;
+  flex-direction:column;
+  overflow:hidden;
+  contain:none;
+  animation:none;
+  transform:none;
+  z-index:25;
+}
+#view-pantau.dp-theme-mc.active.is-chat-tab #daftarPantauPanel{
+  display:flex;
+  flex-direction:column;
+  flex:1 1 auto;
+  min-height:0;
+  overflow:hidden;
+}
+#view-pantau.dp-theme-mc.active.is-chat-tab .dp-tabs{
+  flex:0 0 auto;
+  margin-bottom:8px;
+}
+#view-pantau.dp-theme-mc.active.is-chat-tab .dp-chat-shell{
+  flex:1 1 auto;
+  min-height:0;
+  height:auto;
+  display:flex;
+  flex-direction:column;
+  overflow:hidden;
+  border-radius:16px 16px 0 0;
+}
+#view-pantau.dp-theme-mc.active.is-chat-tab .dp-chat-sidebar{
+  flex:1 1 auto;
+  min-height:0;
+  overflow:hidden;
+}
+#view-pantau.dp-theme-mc.active.is-chat-tab .dp-thread-list{
+  flex:1 1 auto;
+  min-height:0;
+  overflow-y:auto;
+  padding-bottom:env(safe-area-inset-bottom,0px);
+}
+#view-pantau.dp-theme-mc.active.is-chat-tab .dp-chat-main{
+  flex:1 1 auto;
+  min-height:0;
+  max-height:none;
+  height:auto;
+  overflow:hidden;
+}
+#view-pantau.dp-theme-mc.active.is-chat-tab .dp-chat-scroll{
+  flex:1 1 auto;
+  min-height:0;
+  overflow-y:auto;
+}
+#view-pantau.dp-theme-mc.active.is-chat-tab .dp-chat-shell.has-active .dp-chat-composer{
+  padding-bottom:calc(10px + env(safe-area-inset-bottom,0px));
+}
+#view-pantau.dp-theme-mc.active.is-chat-tab .dp-chat-dock{
+  flex:0 0 auto;
+  margin-top:8px;
+  border-radius:14px 14px 0 0;
+  padding-bottom:env(safe-area-inset-bottom,0px);
+}
+@media (min-width:860px){
+  #view-pantau.dp-theme-mc.active.is-chat-tab{max-width:1120px}
+  #view-pantau.dp-theme-mc.active.is-chat-tab .dp-chat-shell{
+    display:grid;
+    grid-template-columns:320px minmax(0,1fr);
+    height:auto;
+  }
 }
 #view-pantau.dp-theme-mc .card,
 .dp-card-shell{
@@ -11268,25 +11427,27 @@ body.app-locked #app {
 .dp-lightbox{
   position:fixed;inset:0;z-index:100001;background:rgba(4,8,6,.92);
   display:flex;flex-direction:column;align-items:center;justify-content:center;padding:18px;
+  text-transform:uppercase;
 }
 .dp-lightbox img{max-width:100%;max-height:82dvh;border-radius:12px;object-fit:contain}
 .dp-lightbox button{
   margin-top:14px;min-height:44px;padding:0 24px;border-radius:12px;
   border:1px solid #26302b;background:#1b231f;color:#e8f0ec;font-weight:700;cursor:pointer;
+  text-transform:uppercase;
 }
 
 /* Mode Dukungan Daftar Pantau Bayar (Akses Akun Teknisi) */
 .dp-pinrow{display:flex;gap:8px;align-items:stretch;margin-bottom:10px}
 .dp-pinrow .dp-pin-input{flex:1;margin-bottom:0;text-transform:none}
 .dp-eye{flex:0 0 auto;min-width:48px;border:1px solid var(--dp-line,#26302b);background:var(--dp-card2,#1b231f);color:var(--dp-txt,#e8f0ec);border-radius:12px;padding:0 14px;font-size:18px}
-.dp-dukungan-banner{position:fixed;top:0;left:0;right:0;z-index:9000;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:calc(8px + env(safe-area-inset-top)) 14px 8px;background:#92400e;color:#fff;font-size:13px;font-weight:700;box-shadow:0 2px 12px rgba(0,0,0,.45)}
-.dp-dukungan-banner button{flex:0 0 auto;border:0;border-radius:999px;background:#fff;color:#92400e;font:inherit;font-weight:800;padding:7px 12px}
-.dp-dukungan-head{background:#92400e;color:#fff;border-radius:14px;padding:12px 14px;font-weight:800;margin-bottom:12px}
+.dp-dukungan-banner{position:fixed;top:0;left:0;right:0;z-index:9000;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:calc(8px + env(safe-area-inset-top)) 14px 8px;background:#92400e;color:#fff;font-size:13px;font-weight:700;box-shadow:0 2px 12px rgba(0,0,0,.45);text-transform:uppercase}
+.dp-dukungan-banner button{flex:0 0 auto;border:0;border-radius:999px;background:#fff;color:#92400e;font:inherit;font-weight:800;padding:7px 12px;text-transform:uppercase}
+.dp-dukungan-head{background:#92400e;color:#fff;border-radius:14px;padding:12px 14px;font-weight:800;margin-bottom:12px;text-transform:uppercase}
 .dp-subjudul{margin:16px 0 8px;color:#b9cdc4}
 .dp-vault-row{display:flex;flex-direction:column;gap:2px;border:1px solid var(--dp-line,#26302b);background:var(--dp-card2,#1b231f);border-radius:12px;padding:10px 12px;margin-bottom:8px}
 .dp-vault-row span{color:var(--dp-txt2,#8fa39a);font-size:12.5px;line-height:1.45;overflow-wrap:anywhere}
-.dp-popup-wrap{position:fixed;inset:0;z-index:100000;background:rgba(2,6,12,.76);display:flex;align-items:center;justify-content:center;padding:20px}
-.dp-popup{width:100%;max-width:380px;background:#141a17;border:1px solid #e5484d;border-radius:18px;padding:22px;color:#e8f0ec;box-shadow:0 18px 50px rgba(0,0,0,.55)}
+.dp-popup-wrap{position:fixed;inset:0;z-index:100000;background:rgba(2,6,12,.76);display:flex;align-items:center;justify-content:center;padding:20px;text-transform:uppercase}
+.dp-popup{width:100%;max-width:380px;background:#141a17;border:1px solid #e5484d;border-radius:18px;padding:22px;color:#e8f0ec;box-shadow:0 18px 50px rgba(0,0,0,.55);text-transform:uppercase}
 .dp-popup-ico{font-size:28px;line-height:1;margin-bottom:10px}
 .dp-popup h3{margin:0 0 8px;font-size:20px}
 .dp-popup p{margin:0 0 18px;color:#b9cdc4;font-size:15px;line-height:1.5}
