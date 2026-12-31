@@ -204,6 +204,7 @@
           '<div class="tf-bucket-foot" style="margin-top:8px;">Titik terendah ' + rp(f.minBalance) + ' pada ' + esc(fmtDateId(f.minDate)) +
             ' · Masuk forecast ' + rpCompact(f.totalIn) + ' · Keluar ' + rpCompact(f.totalOut) + '</div>' +
           (evHtml ? '<div style="margin-top:8px;display:grid;gap:4px;">' + evHtml + '</div>' : '') +
+          predictionHtml(txs, cfg, today) +
           '<p class="tf-note-p" style="margin-top:8px;">Asumsi: gajian tgl 5 dari payroll bulan sebelumnya' +
             (f.lastPayroll ? ' (terakhir ' + esc(f.lastPayroll.ym) + ' bersih ' + rp(f.lastPayroll.net) + ')' : ' (belum ada data payroll, pakai rata-rata gaji tercatat)') +
             ', sekolah ' + rpCompact(f.sekolah) + ' tgl 7, popok/susu ' + rpCompact(f.popokSusu) + '/bln mingguan, ' +
@@ -211,6 +212,31 @@
             'Perkiraan dari data tercatat, bukan mutasi saldo.</p>' +
         '</div></div>' +
       '</section>';
+  }
+
+
+  function predictionHtml(txs, cfg, today) {
+    if (!E || typeof E.predict !== 'function') return '';
+    var p = E.predict(txs, { todayStr: today, horizonDays: state.forecastDays, config: cfg, payrollByMonth: readPayrollByMonth() });
+    var mc = p.monteCarlo;
+    var scen = p.scenarios.map(function (s) {
+      return '<div class="tf-pred-row"><span>' + esc(s.name) + '</span><strong class="tf-nums">' + rp(s.endBalance) + '</strong>' +
+        '<small>' + (s.zeroBreachDate ? 'boncos ' + esc(fmtDateId(s.zeroBreachDate)) : 'tidak boncos') + '</small></div>';
+    }).join('');
+    var runwayTxt = p.runwayDays == null ? ('>' + state.forecastDays + ' hari') : (p.runwayDays + ' hari');
+    return '<div class="tf-pred">' +
+      '<div class="tf-pred-head"><span>Prediksi &amp; Skenario</span><small>Monte Carlo ' + mc.paths.toLocaleString('id-ID') + ' jalur · seed tetap</small></div>' +
+      '<div class="tf-pred-grid">' +
+        '<div class="tf-pred-kpi"><small>Runway sampai saldo 0</small><strong>' + runwayTxt + '</strong></div>' +
+        '<div class="tf-pred-kpi"><small>Peluang tidak boncos</small><strong>' + mc.survivePct + '%</strong></div>' +
+        '<div class="tf-pred-kpi"><small>Peluang di atas lantai aman</small><strong>' + mc.aboveFloorPct + '%</strong></div>' +
+      '</div>' +
+      '<div class="tf-pred-scen">' + scen + '</div>' +
+      '<div class="tf-pred-band">Rentang saldo akhir P10 ' + rp(mc.p10) + ' · P50 ' + rp(mc.p50) + ' · P90 ' + rp(mc.p90) + '</div>' +
+      '<div class="tf-pred-whatif">' +
+        '<div><small>What-if rekap bon disetujui</small><strong class="tf-nums">' + rp(p.whatIf.approved.endBalance) + '</strong><span>angsuran ' + rpCompact(p.whatIf.angsuran) + '/bln</span></div>' +
+        '<div><small>What-if ditolak / potong habis</small><strong class="tf-nums">' + rp(p.whatIf.rejected.endBalance) + '</strong><span>bon terakhir ' + rpCompact(p.whatIf.bon) + '</span></div>' +
+      '</div></div>';
   }
 
   /* ---------------- Tab 1: Beranda ---------------- */
