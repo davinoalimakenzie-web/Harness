@@ -264,7 +264,7 @@ Deno.serve(async (req: Request) => {
     {
       method: 'PATCH',
       headers: { Prefer: 'return=minimal' },
-      body: JSON.stringify({ isi: updatedWf, updated_at: nowIso }),
+      body: JSON.stringify({ isi: updatedWf }),
     }
   );
   if (!patchRes.ok) {
