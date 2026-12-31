@@ -17,7 +17,8 @@
     selectedYM: (S && S.todayStr) ? S.todayStr().slice(0, 7) : new Date().toISOString().slice(0, 7),
     searchOpen: false,
     searchQuery: '',
-    historyFilter: 'all' // 'all' | 'in' | 'out'
+    historyFilter: 'all', // 'all' | 'in' | 'out'
+    forecastDays: 30 // 30 | 90
   };
 
   function hostEl() { return document.getElementById('view-target'); }
@@ -127,6 +128,101 @@
             '</div>'
           : '') +
       '</header>';
+  }
+
+
+  /* ---------------- Forecast 30/90 Hari + Tanggal Boncos ---------------- */
+  function readPayrollByMonth() {
+    var out = {};
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (k && k.indexOf('calm_workflow_payroll_') === 0) {
+          var ym = k.slice('calm_workflow_payroll_'.length);
+          if (/^\d{4}-\d{2}$/.test(ym)) out[ym] = JSON.parse(localStorage.getItem(k) || 'null');
+        }
+      }
+    } catch (e) {}
+    return out;
+  }
+  function fmtDateId(ds) {
+    if (!ds) return '—';
+    var a = ds.split('-');
+    var d = new Date(Date.UTC(+a[0], +a[1] - 1, +a[2]));
+    return d.toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  }
+  function renderForecastCard() {
+    if (!E || typeof E.forecast !== 'function') return '';
+    var txs = (S && S.Tx && S.Tx.active) ? S.Tx.active() : [];
+    var cfg = (S && S.TargetConfig && S.TargetConfig.get) ? S.TargetConfig.get() : {};
+    var today = (S && S.todayStr) ? S.todayStr() : new Date().toISOString().slice(0, 10);
+    var f = E.forecast(txs, { todayStr: today, horizonDays: state.forecastDays, config: cfg, payrollByMonth: readPayrollByMonth() });
+
+    // Grafik garis saldo + lantai aman + garis nol
+    var W = 320, H = 96, PAD = 6;
+    var vals = f.series.map(function (x) { return x.balance; }).concat([f.floor, 0]);
+    var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
+    if (hi === lo) hi = lo + 1;
+    function X(i) { return (PAD + i * (W - 2 * PAD) / Math.max(1, f.series.length - 1)).toFixed(1); }
+    function Y(v) { return (H - PAD - (v - lo) * (H - 2 * PAD) / (hi - lo)).toFixed(1); }
+    var pts = f.series.map(function (x, i) { return X(i) + ',' + Y(x.balance); }).join(' ');
+    var breachIdx = f.floorBreachDate ? f.series.findIndex(function (x) { return x.date === f.floorBreachDate; }) : -1;
+    var chart = '<svg viewBox="0 0 ' + W + ' ' + H + '" style="width:100%;height:auto;display:block;" role="img" aria-label="Grafik forecast saldo">' +
+      '<line x1="' + PAD + '" y1="' + Y(f.floor) + '" x2="' + (W - PAD) + '" y2="' + Y(f.floor) + '" stroke="#f59e0b" stroke-width="1" stroke-dasharray="4 3"/>' +
+      '<line x1="' + PAD + '" y1="' + Y(0) + '" x2="' + (W - PAD) + '" y2="' + Y(0) + '" stroke="#ef4444" stroke-width="1" stroke-dasharray="2 3"/>' +
+      '<polyline points="' + pts + '" fill="none" stroke="#8b5cf6" stroke-width="2.2" stroke-linejoin="round"/>' +
+      (breachIdx > 0 ? '<circle cx="' + X(breachIdx) + '" cy="' + Y(f.series[breachIdx].balance) + '" r="3.5" fill="#ef4444"/>' : '') +
+      '</svg>' +
+      '<div class="tf-inline-subs" style="justify-content:space-between;"><span>' + esc(fmtDateId(f.todayStr)) + '</span>' +
+      '<span style="color:#f59e0b;">- - Lantai aman ' + rpCompact(f.floor) + '</span>' +
+      '<span>' + esc(fmtDateId(f.series[f.series.length - 1].date)) + '</span></div>';
+
+    function stat(label, value, tone) {
+      return '<div class="tf-card tf-mini-bucket"><strong>' + label + '</strong>' +
+        '<div class="tf-mini-val tf-nums' + (tone ? ' tf-tone-' + tone : '') + '">' + value + '</div></div>';
+    }
+    var floorTxt = f.floorBreachDate
+      ? (f.floorBreachDate === f.todayStr ? 'Sudah di bawah lantai' : fmtDateId(f.floorBreachDate))
+      : 'Aman ' + f.horizonDays + ' hari';
+    var zeroTxt = f.zeroBreachDate
+      ? (f.zeroBreachDate === f.todayStr ? 'Saldo tercatat minus' : fmtDateId(f.zeroBreachDate))
+      : 'Tidak boncos';
+    var evHtml = f.events.slice(0, 6).map(function (ev) {
+      return '<div class="tf-inline-subs" style="justify-content:space-between;">' +
+        '<span>' + esc(fmtDateId(ev.date)) + ' · ' + esc(ev.label) + '</span>' +
+        '<span class="tf-nums" style="color:' + (ev.amount >= 0 ? '#10b981' : '#ef4444') + ';">' +
+        (ev.amount >= 0 ? '+' : '−') + rp(Math.abs(ev.amount)).replace('-', '') + '</span></div>';
+    }).join('');
+
+    return '' +
+      '<section class="tf-section">' +
+        '<div class="tf-sec-head"><div>' +
+          '<h2>Forecast ' + f.horizonDays + ' Hari &amp; Tanggal Boncos</h2>' +
+          '<p class="tf-sec-sub">Saldo per hari · Payroll, sekolah, popok/susu, bon &amp; rata-rata variabel 3 bulan · Baca-saja</p>' +
+        '</div>' +
+        '<div style="display:flex;gap:6px;">' +
+          [30, 90].map(function (d) {
+            return '<button type="button" class="tf-mini-btn' + (state.forecastDays === d ? ' tf-mini-primary' : '') +
+              '" data-tf-forecast="' + d + '">' + d + ' hari</button>';
+          }).join('') +
+        '</div></div>' +
+        '<div class="tf-stack"><div class="tf-card">' + chart +
+          '<div class="tf-split-2" style="margin-top:10px;">' +
+            stat('Saldo tercatat hari ini', rp(f.startBalance), f.startBalance < 0 ? 'danger' : 'ok') +
+            stat('Saldo akhir ' + f.horizonDays + ' hari', rp(f.endBalance), f.endBalance < f.floor ? 'danger' : 'ok') +
+            stat('Tembus lantai aman', esc(floorTxt), f.floorBreachDate ? 'danger' : 'ok') +
+            stat('Tanggal boncos (saldo &lt; 0)', esc(zeroTxt), f.zeroBreachDate ? 'danger' : 'ok') +
+          '</div>' +
+          '<div class="tf-bucket-foot" style="margin-top:8px;">Titik terendah ' + rp(f.minBalance) + ' pada ' + esc(fmtDateId(f.minDate)) +
+            ' · Masuk forecast ' + rpCompact(f.totalIn) + ' · Keluar ' + rpCompact(f.totalOut) + '</div>' +
+          (evHtml ? '<div style="margin-top:8px;display:grid;gap:4px;">' + evHtml + '</div>' : '') +
+          '<p class="tf-note-p" style="margin-top:8px;">Asumsi: gajian tgl 5 dari payroll bulan sebelumnya' +
+            (f.lastPayroll ? ' (terakhir ' + esc(f.lastPayroll.ym) + ' bersih ' + rp(f.lastPayroll.net) + ')' : ' (belum ada data payroll, pakai rata-rata gaji tercatat)') +
+            ', sekolah ' + rpCompact(f.sekolah) + ' tgl 7, popok/susu ' + rpCompact(f.popokSusu) + '/bln mingguan, ' +
+            'pemasukan berulang non-gaji ' + rpCompact(f.recurringIn) + '/bln, variabel ' + rpCompact(f.variabelPerDay) + '/hari. ' +
+            'Perkiraan dari data tercatat, bukan mutasi saldo.</p>' +
+        '</div></div>' +
+      '</section>';
   }
 
   /* ---------------- Tab 1: Beranda ---------------- */
@@ -393,7 +489,7 @@
 
     return '' +
       '<div class="tf-grid-main">' +
-        '<div class="tf-col">' + incomeHtml + bucketsHtml + '</div>' +
+        '<div class="tf-col">' + renderForecastCard() + incomeHtml + bucketsHtml + '</div>' +
         '<div class="tf-col">' +
           '<section class="tf-section">' +
             '<div class="tf-sec-head">' +
@@ -791,6 +887,13 @@
       }
       if (target.closest('#tfNextMonth')) {
         state.selectedYM = E.shiftYM(state.selectedYM, 1);
+        render();
+        return;
+      }
+
+      var fcBtn = target.closest('[data-tf-forecast]');
+      if (fcBtn) {
+        state.forecastDays = parseInt(fcBtn.dataset.tfForecast, 10) === 90 ? 90 : 30;
         render();
         return;
       }

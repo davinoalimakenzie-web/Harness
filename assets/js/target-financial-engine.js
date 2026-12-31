@@ -600,6 +600,159 @@
     };
   }
 
+
+  /* ---------------- Forecast 30/90 Hari + Tanggal Boncos (read-only) ----------------
+     Saldo per hari dari: saldo tercatat Cashflow (in-out s.d. hari ini),
+     payroll tgl 5 (data Workflow bulan sebelumnya, rumus sama; bulan
+     berikutnya memakai bersih terakhir yang diketahui), pemasukan berulang
+     non-gaji rata-rata 3 bulan lengkap terakhir (tgl 15), sekolah tgl 7,
+     popok/susu mingguan, dan pengeluaran variabel rata-rata harian
+     3 bulan terakhir (di luar pos Anak, diganti sekolah+popok tetap).
+     Tidak mengubah data apa pun. */
+  function parseDateUTC(ds) {
+    var a = String(ds || '').split('-');
+    return Date.UTC(parseInt(a[0], 10) || 2026, (parseInt(a[1], 10) || 1) - 1, parseInt(a[2], 10) || 1);
+  }
+  function fmtDateUTC(ms) {
+    var d = new Date(ms);
+    return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0');
+  }
+  function payrollNet(ym, data, todayStr) {
+    if (!data || typeof data !== 'object' || !data.days) return null;
+    var totalDays = daysInMonth(ym);
+    var hadir = 0, terlambat = 0, libur = 0, menit = 0;
+    for (var d = 1; d <= totalDays; d++) {
+      var item = data.days[ym + '-' + String(d).padStart(2, '0')];
+      if (!item || !item.status || item.status === 'none') continue;
+      if (item.status === 'libur') { libur++; continue; }
+      hadir++;
+      var t = String(item.time || '09:00').split(':');
+      var tMin = (parseInt(t[0], 10) || 9) * 60 + (parseInt(t[1], 10) || 0);
+      if (tMin > 540) { terlambat++; menit += tMin - 540; }
+    }
+    if (!hadir && !libur) return null;
+    var maps = Math.max(0, parseInt(data.bonusMapsCount, 10) || 0) * 1000;
+    var unitCount = Math.max(0, parseInt(data.bonusUnitCount, 10) || 0);
+    var unit = unitCount >= 350 ? unitCount * 2000 : unitCount * 1000;
+    var curYM = String(todayStr || '').slice(0, 7);
+    var maxHadir = ym < curYM ? hadir : Math.max(hadir, totalDays - libur);
+    var rate = 0;
+    if (hadir >= 27 && maxHadir >= 27) {
+      rate = (libur === 0 && terlambat === 0) ? 15000 : (terlambat === 0 ? 10000 : (libur === 0 ? 10000 : 5000));
+    }
+    var gross = hadir * 135000 + maps + unit + rate * hadir;
+    var bon = Math.max(0, parseInt(data.bonusBon, 10) || 0);
+    var angsuran = Math.max(0, parseInt(data.bonusAngsuran, 10) || 0);
+    var net = gross - terlambat * 15000 - Math.round(menit / 60 * 14000) - bon - angsuran;
+    return { ym: ym, hadir: hadir, terlambat: terlambat, unitCount: unitCount, gross: gross, bon: bon, angsuran: angsuran, net: net };
+  }
+
+  function forecast(txs, opts) {
+    opts = opts || {};
+    var todayStr = opts.todayStr || (w.Store && w.Store.todayStr ? w.Store.todayStr() : new Date().toISOString().slice(0, 10));
+    var horizon = Math.max(7, Math.min(180, parseInt(opts.horizonDays, 10) || 30));
+    var cfg = opts.config || {};
+    var sekolah = Math.max(0, Math.round(Number(cfg.forecastSekolah != null ? cfg.forecastSekolah : 600000)) || 0);
+    var popok = Math.max(0, Math.round(Number(cfg.forecastPopokSusu != null ? cfg.forecastPopokSusu : 360000)) || 0);
+    var floor = Math.max(0, Math.round(Number(cfg.forecastFloor != null ? cfg.forecastFloor : 1460000)) || 0);
+    var payrollByMonth = opts.payrollByMonth || {};
+
+    var classified = [];
+    (txs || []).forEach(function (tx) {
+      var c = classifyTx(tx);
+      if (c && c.date && c.date <= todayStr) classified.push(c);
+    });
+    var startBalance = 0;
+    classified.forEach(function (c) { startBalance += c.kind === 'in' ? c.amount : -c.amount; });
+
+    // Rata-rata 3 bulan lengkap terakhir sebelum bulan berjalan
+    var curYM = todayStr.slice(0, 7);
+    var months = [shiftYM(curYM, -3), shiftYM(curYM, -2), shiftYM(curYM, -1)];
+    var monthDays = months.reduce(function (a, ym) { return a + daysInMonth(ym); }, 0);
+    var nonGajiIn = 0, gajiIn = 0, variabelOut = 0, monthsWithData = 0;
+    months.forEach(function (ym) {
+      var has = false;
+      classified.forEach(function (c) {
+        if (c.ym !== ym) return;
+        has = true;
+        if (c.kind === 'in') {
+          if (c.subKey === 'Gaji Intika') gajiIn += c.amount; else nonGajiIn += c.amount;
+        } else if (c.bucket !== 'kebutuhan_anak') {
+          variabelOut += c.amount;
+        }
+      });
+      if (has) monthsWithData++;
+    });
+    var divisorMonths = Math.max(1, monthsWithData);
+    var recurringIn = Math.round(nonGajiIn / divisorMonths);
+    var gajiAvg = Math.round(gajiIn / divisorMonths);
+    var variabelPerDay = Math.round(variabelOut / Math.max(1, monthDays));
+
+    // Payroll terakhir yang diketahui (untuk bulan-bulan sesudahnya)
+    var lastPayroll = null;
+    Object.keys(payrollByMonth).sort().forEach(function (ym) {
+      var pn = payrollNet(ym, payrollByMonth[ym], todayStr);
+      if (pn) lastPayroll = pn;
+    });
+
+    var eventsByDate = {};
+    function addEvent(date, label, amount) {
+      if (!amount) return;
+      (eventsByDate[date] = eventsByDate[date] || []).push({ label: label, amount: amount });
+    }
+    var startMs = parseDateUTC(todayStr);
+    var endMs = startMs + horizon * 86400000;
+    var ymCursor = curYM;
+    for (var i = 0; i < 8; i++) {
+      var ym = shiftYM(ymCursor, i);
+      // Gajian tgl 5: payroll bulan sebelumnya
+      var prevYM = shiftYM(ym, -1);
+      var pn = payrollNet(prevYM, payrollByMonth[prevYM], todayStr) || lastPayroll;
+      var payAmt = pn ? pn.net : gajiAvg;
+      var payLabel = pn ? ('Payroll ' + prevYM + (pn.bon ? ' (bon ' + fmtNum(pn.bon) + ')' : '')) : 'Gaji (rata-rata tercatat)';
+      addEvent(ym + '-05', payLabel, payAmt);
+      addEvent(ym + '-07', 'Sekolah 2 anak', -sekolah);
+      addEvent(ym + '-15', 'Pemasukan berulang non-gaji', recurringIn);
+      [8, 15, 22, 28].forEach(function (day) {
+        addEvent(ym + '-' + String(day).padStart(2, '0'), 'Popok/susu Theo', -Math.round(popok / 4));
+      });
+    }
+
+    var series = [], events = [];
+    var balance = startBalance, totalIn = 0, totalOut = 0;
+    var floorBreach = balance < floor ? todayStr : null;
+    var zeroBreach = balance < 0 ? todayStr : null;
+    var minBalance = balance, minDate = todayStr;
+    series.push({ date: todayStr, balance: balance, events: [] });
+    for (var d2 = 1; d2 <= horizon; d2++) {
+      var date = fmtDateUTC(startMs + d2 * 86400000);
+      var dayEvents = eventsByDate[date] || [];
+      var delta = -variabelPerDay;
+      dayEvents.forEach(function (ev) {
+        delta += ev.amount;
+        if (ev.amount > 0) totalIn += ev.amount; else totalOut += -ev.amount;
+        events.push({ date: date, label: ev.label, amount: ev.amount });
+      });
+      totalOut += variabelPerDay;
+      balance += delta;
+      if (!floorBreach && balance < floor) floorBreach = date;
+      if (!zeroBreach && balance < 0) zeroBreach = date;
+      if (balance < minBalance) { minBalance = balance; minDate = date; }
+      series.push({ date: date, balance: balance, events: dayEvents });
+    }
+    return {
+      todayStr: todayStr, horizonDays: horizon, floor: floor,
+      startBalance: startBalance, endBalance: balance,
+      minBalance: minBalance, minDate: minDate,
+      floorBreachDate: floorBreach, zeroBreachDate: zeroBreach,
+      totalIn: totalIn, totalOut: totalOut,
+      recurringIn: recurringIn, gajiAvg: gajiAvg, variabelPerDay: variabelPerDay,
+      sekolah: sekolah, popokSusu: popok,
+      lastPayroll: lastPayroll, series: series, events: events,
+      basisMonths: months, monthsWithData: monthsWithData
+    };
+  }
+
   function fmtNum(n) {
     return Math.round(Number(n) || 0).toLocaleString('id-ID');
   }
@@ -611,6 +764,8 @@
     remainingDaysInfo: remainingDaysInfo,
     normalizeRatios: normalizeRatios,
     analyze: analyze,
+    forecast: forecast,
+    payrollNet: payrollNet,
     fmtNum: fmtNum
   };
 })(window);
