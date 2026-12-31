@@ -389,7 +389,7 @@
     '<div class="tf-kv-row"><span>Sisa / tingkat menabung</span><strong class="tf-nums">'+((rep.health||{}).savingsRate||0)+'%</strong></div>'+
     '<div class="tf-kv-row"><span>Limit Out Harian hari ini</span><strong class="tf-nums">'+rp(rep.month.buckets.harian.dailyLimitToday)+'/hari</strong></div>'+
     '<div class="tf-kv-row"><span>Potensi hemat dari bocor</span><strong class="tf-nums tf-ok">'+rp((rep.health||{}).totalCut)+'/bulan</strong></div>'+
-    ((rep.leaks||[])[0]?'<div class="tf-sim-notice tf-sim-warn">Bocor utama: '+esc(rep.leaks[0].title)+' — '+esc(rep.leaks[0].detail)+'</div>':'')+
+    ((rep.health||{}).totalOut>rep.month.income.total&&rep.month.income.total>0?'<div class="tf-sim-notice tf-sim-warn">Pengeluaran tercatat melebihi pemasukan tercatat. Lengkapi pencatatan pemasukan & saldo awal dulu agar skor dan batas kategori akurat, jangan pakai persen pemasukan tercatat mentah-mentah.</div>':'')+((rep.leaks||[])[0]?'<div class="tf-sim-notice tf-sim-warn">Bocor utama: '+esc(rep.leaks[0].title)+' — '+esc(rep.leaks[0].detail)+'</div>':'')+
     '<button type="button" class="tf-cta-btn" data-tftab-jump="bocor" style="margin-top:10px;">Lihat Kebocoran & Batas Kategori</button></div></section>';
     return healthCard + '' +
       '<div class="tf-grid-main">' +
