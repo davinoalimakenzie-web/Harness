@@ -603,6 +603,7 @@
     var hintEl = w.document.getElementById('notePushHint');
     var btnEnable = w.document.getElementById('btnNotePushEnable');
     var btnTest = w.document.getElementById('btnNotePushTest');
+    var btnHelp = w.document.getElementById('btnNotePushHelp');
     if (!statusEl || !btnEnable) return;
 
     var st = getState();
@@ -651,10 +652,16 @@
     } else if (st.permission === 'denied') {
       bar.classList.add('is-warn');
       statusEl.textContent = 'Izin notifikasi diblokir';
-      if (hintEl) hintEl.textContent = 'Aktifkan izin notifikasi di pengaturan browser/HP supaya alarm muncul.';
-      btnEnable.textContent = 'Diblokir';
-      btnEnable.disabled = true;
+      if (hintEl) {
+        hintEl.textContent = st.isTelegram
+          ? 'Ketuk Cek Ulang untuk hubungkan alarm ke Bot Telegram, atau lihat Panduan izin browser.'
+          : 'Aktifkan izin notifikasi di pengaturan browser/HP, lalu ketuk Cek Ulang.';
+      }
+      btnEnable.textContent = 'Cek Ulang';
+      btnEnable.disabled = false;
+      btnEnable.dataset.mode = 'recheck';
       if (btnTest) btnTest.classList.add('hidden');
+      if (btnHelp) btnHelp.classList.remove('hidden');
     } else {
       statusEl.textContent = 'Alarm latar belum aktif';
       if (hintEl) {
@@ -664,25 +671,151 @@
       }
       btnEnable.textContent = 'Aktifkan';
       btnEnable.disabled = false;
+      btnEnable.dataset.mode = 'enable';
       if (btnTest) btnTest.classList.add('hidden');
+      if (btnHelp) btnHelp.classList.add('hidden');
     }
+    if (st.permission !== 'denied' && btnHelp) {
+      btnHelp.classList.add('hidden');
+    }
+    if (st.permission !== 'denied' && btnEnable && btnEnable.dataset.mode === 'recheck') {
+      btnEnable.dataset.mode = 'enable';
+    }
+  }
+
+  function openPermissionHelp() {
+    var isTg = !!(w.TG && w.TG.isTelegram);
+    var html =
+      '<div class="note-push-help-sheet">' +
+        '<p class="note-push-help-intro">' +
+          (isTg
+            ? 'Di dalam Telegram Mini App, browser bawaan sering memblokir izin notifikasi web. Alarm tetap bisa masuk melalui chat <b>Bot Telegram</b>.'
+            : 'Browser tidak dapat memunculkan ulang dialog izin secara otomatis setelah diblokir. Ikuti langkah singkat di bawah ini lalu ketuk <b>Cek Ulang</b>.') +
+        '</p>' +
+        '<div class="note-push-help-card">' +
+          '<strong>1. Android (Chrome / Edge)</strong>' +
+          '<ol>' +
+            '<li>Ketuk ikon gembok / setelan di sebelah alamat situs.</li>' +
+            '<li>Pilih <b>Izin</b> → <b>Notifikasi</b> → ubah ke <b>Izinkan</b>.</li>' +
+            '<li>Kembali ke aplikasi ini lalu ketuk <b>Cek Ulang</b>.</li>' +
+          '</ol>' +
+        '</div>' +
+        '<div class="note-push-help-card">' +
+          '<strong>2. Telegram Mini App</strong>' +
+          '<ol>' +
+            '<li>Pastikan Anda sudah mengirim <b>/start</b> ke Bot Telegram aplikasi sekali.</li>' +
+            '<li>Ketuk tombol <b>Cek Ulang</b> agar ID chat otomatis terhubung ke alarm.</li>' +
+            '<li>Pastikan notifikasi chat bot tidak di-mute di Telegram.</li>' +
+          '</ol>' +
+        '</div>' +
+        '<div class="note-push-help-card">' +
+          '<strong>3. iPhone / iPad (Safari)</strong>' +
+          '<ol>' +
+            '<li>Tambahkan aplikasi ke Layar Utama (<i>Share → Add to Home Screen</i>).</li>' +
+            '<li>Buka dari ikon di Layar Utama, lalu aktifkan izin melalui <b>Pengaturan HP → Notifikasi</b>.</li>' +
+          '</ol>' +
+        '</div>' +
+        '<button type="button" class="btn primary block" id="btnNotePushHelpRecheck" style="margin-top:12px">Cek Ulang Sekarang</button>' +
+      '</div>';
+
+    if (w.App && typeof w.App.sheet === 'function') {
+      w.App.sheet('Panduan Buka Izin Notifikasi', html);
+      setTimeout(function () {
+        var rBtn = w.document.getElementById('btnNotePushHelpRecheck');
+        if (rBtn) {
+          rBtn.addEventListener('click', function () {
+            rBtn.disabled = true;
+            rBtn.textContent = 'Memeriksa...';
+            recheckPermission().then(function (res) {
+              updatePushBarUI();
+              if (w.App && w.App.closeSheet) w.App.closeSheet();
+              if (w.App && w.App.toast) {
+                if (res && res.ok) w.App.toast(res.message || '✓ Alarm latar belakang aktif!', 2800, 'ok');
+                else w.App.toast((res && res.error) || 'Izin masih diblokir. Cek pengaturan perangkat lalu coba lagi.', 3200);
+              }
+            });
+          });
+        }
+      }, 40);
+    } else if (w.App && w.App.toast) {
+      w.App.toast('Buka Setelan Situs → Notifikasi → Izinkan, lalu ketuk Cek Ulang.', 3800);
+    }
+  }
+
+  function recheckPermission() {
+    state.lastError = '';
+    var newPerm = (typeof w.Notification !== 'undefined' && w.Notification.permission)
+      ? w.Notification.permission
+      : state.permission;
+    state.permission = newPerm;
+    emitChange();
+
+    var tgId = getTelegramChatId();
+    var isTg = !!(w.TG && w.TG.isTelegram);
+
+    return fetchConfig().then(function () {
+      // Jika user sudah membuka izin browser, lanjut aktifkan Web Push
+      if (state.permission === 'granted') {
+        return enable().then(function (res) {
+          if (res && res.ok) {
+            return { ok: true, channel: res.channel || 'push', message: '✓ Izin aktif! Alarm latar belakang siap.' };
+          }
+          return { ok: false, error: (res && res.error) || 'Gagal mengaktifkan push. Coba lagi sebentar.' };
+        });
+      }
+      // Jika masih diblokir namun berada di Telegram / punya Chat ID, coba sambungkan ke Bot Telegram
+      if (tgId && state.apiAvailable) {
+        return postSubscription(null).then(function () {
+          return doSyncNow();
+        }).then(function () {
+          if (state.telegramBotEnabled && state.hasTelegramChatId) {
+            return { ok: true, channel: 'telegram', message: '✓ Alarm terhubung ke Bot Telegram!' };
+          }
+          return {
+            ok: false,
+            error: state.telegramBotEnabled
+              ? 'ID Telegram belum terhubung. Kirim /start ke bot lalu buka ulang Mini App.'
+              : 'Izin browser diblokir & Bot Telegram belum terbaca di server ini.'
+          };
+        });
+      }
+      if (isTg && !state.apiAvailable) {
+        return {
+          ok: false,
+          error: 'Link Mini App ini belum terhubung ke server notifikasi. Buka lewat link server aplikasi untuk alarm Telegram.'
+        };
+      }
+      return {
+        ok: false,
+        error: 'Izin notifikasi masih diblokir. Ketuk Panduan untuk cara membukanya.'
+      };
+    });
   }
 
   function bindPushBarUI() {
     var btnEnable = w.document.getElementById('btnNotePushEnable');
     var btnTest = w.document.getElementById('btnNotePushTest');
+    var btnHelp = w.document.getElementById('btnNotePushHelp');
     if (btnEnable && !btnEnable._pushBound) {
       btnEnable._pushBound = true;
       btnEnable.addEventListener('click', function () {
+        var mode = btnEnable.dataset.mode || 'enable';
         btnEnable.disabled = true;
         btnEnable.textContent = 'Proses...';
-        enable().then(function (res) {
+        var task = mode === 'recheck' ? recheckPermission() : enable();
+        task.then(function (res) {
           updatePushBarUI();
           if (w.App && w.App.toast) {
-            if (res && res.ok) w.App.toast('✓ Alarm latar belakang aktif!', 2600, 'ok');
-            else w.App.toast((res && res.error) || 'Izin notifikasi belum aktif.', 3000);
+            if (res && res.ok) w.App.toast(res.message || '✓ Alarm latar belakang aktif!', 2600, 'ok');
+            else w.App.toast((res && res.error) || 'Izin notifikasi belum aktif.', 3200);
           }
         });
+      });
+    }
+    if (btnHelp && !btnHelp._pushBound) {
+      btnHelp._pushBound = true;
+      btnHelp.addEventListener('click', function () {
+        openPermissionHelp();
       });
     }
     if (btnTest && !btnTest._pushBound) {
@@ -735,10 +868,21 @@
       });
     });
 
-    // Tarik pending actions setiap kali Mini App kembali aktif
+    // Tarik pending actions & cek ulang izin notifikasi setiap kali Mini App kembali aktif
     if (w.document) {
       w.document.addEventListener('visibilitychange', function () {
-        if (!w.document.hidden && state.apiAvailable) {
+        if (w.document.hidden) return;
+        var prevPerm = state.permission;
+        if (typeof w.Notification !== 'undefined' && w.Notification.permission) {
+          state.permission = w.Notification.permission;
+        }
+        if (prevPerm !== state.permission) {
+          emitChange();
+          if (state.permission === 'granted' && state.apiAvailable) {
+            registerSW();
+          }
+        }
+        if (state.apiAvailable) {
           doSyncNow();
         }
       });
@@ -750,6 +894,8 @@
     enable: enable,
     disable: disable,
     test: test,
+    recheckPermission: recheckPermission,
+    openPermissionHelp: openPermissionHelp,
     syncNow: syncNow,
     fetchWifiConfig: fetchWifiConfig,
     getDeviceId: getDeviceId,
