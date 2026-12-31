@@ -11,6 +11,8 @@
 
   var STORAGE_PREFIX = 'calm_workflow_payroll_';
   var ANGSURAN_KEY = 'calm_workflow_angsuran_plan';
+  var WIFI_AUTO_KEY = 'calm_workflow_wifi_auto';
+  var WIFI_EDGE_URL = 'https://tpolunkalvyrrwodvdov.supabase.co/functions/v1/wifi-checkin';
   var STANDARD_START = '09:00'; // Jam masuk standar 09.00
   var APP_URL = (w.ALIMA_BASE_URL || 'https://app8842237612.tgcloud.ai/') + '?view=workflow';
 
@@ -514,16 +516,23 @@
       var rRaw = localStorage.getItem(REMIND_LAST_AT_KEY);
       if (rRaw) remindLastAt = JSON.parse(rRaw);
     } catch (eR) {}
-    return { months: months, remindLastAt: remindLastAt, angsuranPlan: loadAngsuranPlan() };
+    return {
+      months: months,
+      remindLastAt: remindLastAt,
+      angsuranPlan: loadAngsuranPlan(),
+      wifiAuto: loadWifiAuto()
+    };
   }
 
   function reloadFromStorage() {
     var targetYm = curMonth || todayStr().slice(0, 7);
     loadAngsuranPlan();
+    loadWifiAuto();
     loadMonthData(targetYm);
     syncFormInputsFromState();
     renderAll();
     if (_angModalOpen) renderAngsuranModal();
+    if (_wifiModalOpen) renderWifiModal();
     if (_checkReminderFn) {
       try { _checkReminderFn(); } catch (eRem) {}
     }
@@ -1647,6 +1656,118 @@
     TG.haptic('select');
   }
 
+  /* ---------------- Auto-Absen Wi-Fi Kantor (Supabase + Telegram Direct + Server) ---------------- */
+  var WIFI_SSIDS = ['INTIKA PHONEPART', 'INTIKA PHONEPART_5G'];
+  var _wifiModalOpen = false;
+  var _wifiAuto = null;
+  var _wifiConfig = null;
+  var _wifiServerOnline = false;
+  var _wifiEdgeStatus = 'unknown'; // 'unknown' | 'checking' | 'online' | 'missing' | 'error'
+  var _wifiEdgeMessage = '';
+  var _wifiEdgeTgEnabled = false;
+  var _wifiSelectedSsid = WIFI_SSIDS[1]; // Default 5G
+  var _wifiLinkMode = 'edge'; // 'edge' (Supabase webhook permanen) | 'direct' (Telegram auto-open)
+  var _wifiGuideTab = 'macrodroid';
+  var _wifiRegenConfirmTimer = null;
+  var _wifiRegenArmed = false;
+  var _wifiTestConfirmTimer = null;
+  var _wifiTestArmed = false;
+
+  function genWifiToken() {
+    var bytes = new Uint8Array(24);
+    if (w.crypto && typeof w.crypto.getRandomValues === 'function') {
+      w.crypto.getRandomValues(bytes);
+    } else {
+      for (var i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+    }
+    var out = '';
+    for (var j = 0; j < bytes.length; j++) {
+      out += ('0' + bytes[j].toString(16)).slice(-2);
+    }
+    return out;
+  }
+
+  function matchOfficeSsidClient(raw) {
+    if (typeof raw !== 'string') return '';
+    var cleaned = raw.trim().replace(/^["']|["']$/g, '').trim().toLowerCase();
+    for (var i = 0; i < WIFI_SSIDS.length; i++) {
+      if (WIFI_SSIDS[i].toLowerCase() === cleaned) return WIFI_SSIDS[i];
+    }
+    return '';
+  }
+
+  function tokensEqualClient(a, b) {
+    var sa = String(a || '');
+    var sb = String(b || '');
+    if (!sa || !sb || sa.length !== sb.length) return false;
+    var diff = 0;
+    for (var i = 0; i < sa.length; i++) {
+      diff |= sa.charCodeAt(i) ^ sb.charCodeAt(i);
+    }
+    return diff === 0;
+  }
+
+  function scheduleWorkflowCloudSync() {
+    try {
+      if (w.Sync && typeof w.Sync.scheduleWorkflowPush === 'function') w.Sync.scheduleWorkflowPush();
+      else if (w.Sync && typeof w.Sync.schedulePush === 'function') w.Sync.schedulePush();
+    } catch (eWfSync) {}
+  }
+
+  function loadWifiAuto() {
+    var parsed = null;
+    try {
+      var raw = localStorage.getItem(WIFI_AUTO_KEY);
+      if (raw) parsed = JSON.parse(raw);
+    } catch (e) {}
+    if (!parsed || typeof parsed !== 'object') parsed = {};
+    var dirty = false;
+    if (typeof parsed.token !== 'string' || parsed.token.length < 16) {
+      parsed.token = genWifiToken();
+      parsed.updatedAt = new Date().toISOString();
+      dirty = true;
+    }
+    if (!parsed.lastCheckin || typeof parsed.lastCheckin !== 'object') {
+      parsed.lastCheckin = null;
+    }
+    _wifiAuto = parsed;
+    if (dirty) saveWifiAuto(parsed, false);
+    return parsed;
+  }
+
+  function saveWifiAuto(data, pushCloud) {
+    if (!data || typeof data !== 'object') return;
+    _wifiAuto = data;
+    try {
+      localStorage.setItem(WIFI_AUTO_KEY, JSON.stringify(data));
+    } catch (e) {}
+    if (pushCloud !== false) scheduleWorkflowCloudSync();
+  }
+
+  function getActiveWifiToken() {
+    if (!_wifiAuto || !_wifiAuto.token) loadWifiAuto();
+    return (_wifiAuto && _wifiAuto.token) || '';
+  }
+
+  function evaluateWifiNowWib() {
+    var wib = nowWIB();
+    var parts = String(wib.timeStr || '09:00').split(':');
+    var hh = parseInt(parts[0], 10);
+    var mm = parseInt(parts[1], 10);
+    if (!Number.isFinite(hh)) hh = wib.hours || 0;
+    if (!Number.isFinite(mm)) mm = 0;
+    var totalMin = hh * 60 + mm;
+    if (totalMin <= 540) {
+      return { date: wib.dateStr, status: 'masuk', time: '09:00', lateMin: 0 };
+    }
+    return {
+      date: wib.dateStr,
+      status: 'terlambat',
+      time: String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0'),
+      lateMin: Math.max(1, totalMin - 540)
+    };
+  }
+
   function applyWifiCheckin(rec, opts) {
     if (!rec || typeof rec !== 'object') return { applied: false, skipped: true };
     var dt = String(rec.date || '');
@@ -1654,44 +1775,58 @@
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dt) || (st !== 'masuk' && st !== 'terlambat')) {
       return { applied: false, skipped: true };
     }
+    var safeSsid = matchOfficeSsidClient(rec.ssid || '') || String(rec.ssid || '');
     var existing = getDayEntry(dt);
     if (existing && existing.status && existing.status !== 'none') {
       if (dt === todayStr()) {
         markAttendanceCompletedCleanup(dt, existing.status);
       }
-      return { applied: false, skipped: true, reason: 'already_attended' };
+      return { applied: false, skipped: true, reason: 'already_attended', existing: existing };
     }
-    applyAttendance(st, dt, rec.time || (st === 'masuk' ? '09:00' : '09:15'), {
+    var finalTime = rec.time || (st === 'masuk' ? '09:00' : '09:15');
+    var lateMin = st === 'terlambat' ? Math.max(1, parseTimeMinutes(finalTime) - 540) : 0;
+    applyAttendance(st, dt, finalTime, {
       source: 'wifi',
-      ssid: rec.ssid || ''
+      ssid: safeSsid
     });
+    var wa = loadWifiAuto();
+    wa.lastCheckin = {
+      date: dt,
+      status: st,
+      time: st === 'masuk' ? '09:00' : finalTime,
+      lateMin: lateMin,
+      ssid: safeSsid,
+      source: 'wifi',
+      at: rec.at || Date.now()
+    };
+    wa.updatedAt = new Date().toISOString();
+    saveWifiAuto(wa, true);
+
     if ((!opts || !opts.silent) && w.App && typeof w.App.toast === 'function') {
       var msg = st === 'terlambat'
-        ? ('⏱ Absen Wi-Fi tercatat: Telat (' + (rec.time || '') + ')')
-        : ('✓ Absen Wi-Fi tercatat: Masuk (09:00)');
-      w.App.toast(msg, 3200, st === 'masuk' ? 'ok' : undefined);
+        ? ('⏱ Absen Wi-Fi tercatat: Telat (' + finalTime + ') · ' + safeSsid)
+        : ('✓ Absen Wi-Fi tercatat: Masuk (09:00) · ' + safeSsid);
+      w.App.toast(msg, 3400, st === 'masuk' ? 'ok' : undefined);
     }
     if (_wifiModalOpen) renderWifiModal();
-    return { applied: true, date: dt, status: st };
+    return { applied: true, date: dt, status: st, time: finalTime, lateMin: lateMin, ssid: safeSsid };
   }
 
-  /* ---------------- Modal Pengaturan Auto-Absen Wi-Fi Kantor ---------------- */
-  var WIFI_SSIDS = ['INTIKA PHONEPART', 'INTIKA PHONEPART_5G'];
-  var _wifiModalOpen = false;
-  var _wifiConfig = null;
-  var _wifiLoading = false;
-  var _wifiError = '';
-  var _wifiSelectedSsid = WIFI_SSIDS[1]; // Default 5G
-  var _wifiGuideTab = 'macrodroid';
-  var _wifiRegenConfirmTimer = null;
-  var _wifiRegenArmed = false;
-
-  function buildWifiWebhookUrl(token, ssid) {
-    var origin = (typeof window !== 'undefined' && window.location && window.location.origin)
-      ? window.location.origin
-      : '';
+  function buildWifiEdgeUrl(token, ssid) {
     if (!token) return '';
-    return origin + '/api/workflow/wifi-checkin?token=' + encodeURIComponent(token) + '&ssid=' + encodeURIComponent(ssid || WIFI_SSIDS[0]);
+    return WIFI_EDGE_URL + '?token=' + encodeURIComponent(token) + '&ssid=' + encodeURIComponent(ssid || WIFI_SSIDS[0]);
+  }
+
+  function buildWifiDirectUrl(token, ssid) {
+    if (!token) return '';
+    var base = String(w.ALIMA_BASE_URL || (typeof window !== 'undefined' && window.location ? window.location.origin + '/' : '')).replace(/\/$/, '');
+    return base + '/?wifi_checkin=1&view=workflow&token=' + encodeURIComponent(token) + '&ssid=' + encodeURIComponent(ssid || WIFI_SSIDS[0]);
+  }
+
+  function getSelectedWifiUrl(token, ssid) {
+    return _wifiLinkMode === 'direct'
+      ? buildWifiDirectUrl(token, ssid)
+      : buildWifiEdgeUrl(token, ssid);
   }
 
   function copyWifiText(text, okMsg) {
@@ -1735,17 +1870,65 @@
     return m + 'm';
   }
 
+  function checkWifiEdgeHealth(manual) {
+    if (typeof w.fetch !== 'function') return;
+    _wifiEdgeStatus = 'checking';
+    _wifiEdgeMessage = 'Memeriksa status webhook Supabase...';
+    if (_wifiModalOpen) renderWifiModal();
+
+    w.fetch(WIFI_EDGE_URL + '?ping=1', { cache: 'no-store' })
+      .then(function (r) {
+        if (r.status === 404) {
+          _wifiEdgeStatus = 'missing';
+          _wifiEdgeMessage = 'Fungsi Supabase wifi-checkin belum dideploy (1× deploy). Pakai tab Link Langsung sementara waktu.';
+          if (manual && w.App && w.App.toast) w.App.toast('Webhook Supabase belum aktif (404). Gunakan tab Link Langsung dulu.', 3200);
+          return null;
+        }
+        return r.json().catch(function () { return null; }).then(function (d) {
+          if (r.ok && d && d.ok) {
+            _wifiEdgeStatus = 'online';
+            _wifiEdgeTgEnabled = !!d.telegramEnabled;
+            _wifiEdgeMessage = _wifiEdgeTgEnabled
+              ? 'Webhook Supabase aktif & siap + konfirmasi Bot Telegram ON.'
+              : 'Webhook Supabase aktif & siap menerima check-in otomatis 24 jam.';
+            if (manual && w.App && w.App.toast) w.App.toast('✓ Webhook Supabase aktif & siap dipakai!', 2800, 'ok');
+          } else {
+            _wifiEdgeStatus = 'error';
+            _wifiEdgeMessage = (d && d.error) || ('Webhook merespons HTTP ' + r.status + '.');
+            if (manual && w.App && w.App.toast) w.App.toast(_wifiEdgeMessage, 3000);
+          }
+          return null;
+        });
+      })
+      .catch(function () {
+        _wifiEdgeStatus = 'error';
+        _wifiEdgeMessage = 'Tidak dapat menghubungi webhook Supabase. Periksa koneksi internet HP.';
+        if (manual && w.App && w.App.toast) w.App.toast('Gagal menghubungi webhook Supabase.', 2800);
+      })
+      .then(function () {
+        if (_wifiModalOpen) renderWifiModal();
+      });
+  }
+
   function renderWifiModal() {
     var body = $('#wfWifiModalBody');
     if (!body) return;
 
-    var cfg = _wifiConfig;
-    var last = (cfg && cfg.lastWifiCheckin) || (w.PushMgr && w.PushMgr.getState && w.PushMgr.getState().lastWifiCheckin) || null;
-    var hasPush = !!(cfg && cfg.hasSubscription);
-    var hasTg = !!(cfg && cfg.telegramBotEnabled && cfg.hasTelegramChatId);
-    var notifStatus = (hasPush && hasTg)
-      ? 'Konfirmasi aktif via Web Push + Telegram.'
-      : (hasTg ? 'Konfirmasi aktif via Bot Telegram.' : (hasPush ? 'Konfirmasi aktif via Web Push.' : 'Aktifkan izin notifikasi di tab Noted agar konfirmasi Push/Telegram terkirim.'));
+    var wa = loadWifiAuto();
+    var token = wa.token || '';
+    var last = wa.lastCheckin
+      || (_wifiConfig && _wifiConfig.lastWifiCheckin)
+      || (w.PushMgr && w.PushMgr.getState && w.PushMgr.getState().lastWifiCheckin)
+      || null;
+
+    var edgeBadgeCls = _wifiEdgeStatus === 'online'
+      ? 'is-ok'
+      : (_wifiEdgeStatus === 'missing' ? 'is-warn' : (_wifiEdgeStatus === 'error' ? 'is-err' : ''));
+    var edgeBadgeTxt = _wifiEdgeStatus === 'online'
+      ? 'Webhook Supabase: Aktif'
+      : (_wifiEdgeStatus === 'checking'
+        ? 'Webhook Supabase: Mengecek...'
+        : (_wifiEdgeStatus === 'missing' ? 'Webhook Supabase: Belum Deploy' : 'Webhook Supabase: Belum Dicek'));
 
     var lastHtml = '';
     if (last && last.date) {
@@ -1760,71 +1943,93 @@
       lastHtml = '<div class="wf-wifi-last-empty">Belum ada absen otomatis Wi-Fi yang tercatat.</div>';
     }
 
-    var token = (cfg && cfg.wifiToken) || '';
-    var selectedUrl = token ? buildWifiWebhookUrl(token, _wifiSelectedSsid) : '';
+    var todayKey = todayStr();
+    var todayEntry = getDayEntry(todayKey);
+    var todayAttended = !!(todayEntry && todayEntry.status && todayEntry.status !== 'none');
+    var testBtnLabel = todayAttended
+      ? ('Hari Ini Sudah Tercatat (' + todayEntry.status.toUpperCase() + ')')
+      : (_wifiTestArmed ? 'Konfirmasi: Uji Check-In Hari Ini' : 'Uji Check-In Wi-Fi Sekarang');
 
-    var webhookSection = '';
-    if (_wifiLoading && !token) {
-      webhookSection = '<div class="wf-wifi-loading">Memuat tautan webhook pribadi...</div>';
-    } else if (_wifiError && !token) {
-      webhookSection = '<div class="wf-wifi-err">' + escHtml(_wifiError) + '</div>';
-    } else if (token) {
-      webhookSection =
-        '<div class="wf-wifi-ssid-tabs">' +
-          WIFI_SSIDS.map(function (s) {
-            return '<button type="button" class="wf-wifi-ssid-tab ' + (_wifiSelectedSsid === s ? 'active' : '') + '" data-wf-wifi-ssid="' + escHtml(s) + '">' + escHtml(s) + '</button>';
-          }).join('') +
-        '</div>' +
-        '<textarea class="wf-wifi-url-box" id="wfWifiUrlBox" readonly rows="3" aria-label="URL Webhook Wi-Fi">' + escHtml(selectedUrl) + '</textarea>' +
-        '<div class="wf-wifi-actions">' +
-          '<button type="button" class="btn primary wf-wifi-btn-copy" id="wfBtnCopyWifiUrl">Salin URL</button>' +
-          '<button type="button" class="btn wf-wifi-btn-regen ' + (_wifiRegenArmed ? 'is-armed' : '') + '" id="wfBtnRegenWifiToken">' +
-            (_wifiRegenArmed ? 'Yakin? Ganti Token' : 'Ganti Token') +
-          '</button>' +
-        '</div>';
-    }
+    var selectedUrl = getSelectedWifiUrl(token, _wifiSelectedSsid);
+    var modeHint = _wifiLinkMode === 'edge'
+      ? 'Dipakai dengan aksi HTTP GET latar belakang (tidak perlu membuka aplikasi). Memerlukan 1× deploy fungsi Supabase wifi-checkin.'
+      : 'Langsung siap dipakai di Telegram tanpa deploy server! Gunakan aksi Open URL / Buka Tautan di MacroDroid, Tasker, atau iOS Shortcuts.';
 
     var guideText = '';
     if (_wifiGuideTab === 'macrodroid') {
-      guideText =
-        '<ol class="wf-wifi-steps">' +
-          '<li><b>Trigger</b>: Connectivity → WiFi State Change → Connected → pilih <code>INTIKA PHONEPART</code> &amp; <code>INTIKA PHONEPART_5G</code>.</li>' +
-          '<li><b>Action</b>: Applications → HTTP Request → metode <b>GET</b> → tempel URL webhook di atas.</li>' +
-          '<li>Jika memakai 2 SSID, cukup tambahkan 2 aksi HTTP GET (atau 2 macro terpisah untuk masing-masing SSID).</li>' +
-        '</ol>';
+      guideText = _wifiLinkMode === 'edge'
+        ? '<ol class="wf-wifi-steps">' +
+            '<li><b>Trigger</b>: Connectivity → WiFi State Change → Connected → pilih <code>INTIKA PHONEPART</code> &amp; <code>INTIKA PHONEPART_5G</code>.</li>' +
+            '<li><b>Action</b>: Applications → <b>HTTP Request</b> → Method <b>GET</b> → tempel URL Webhook Permanen di atas.</li>' +
+          '</ol>'
+        : '<ol class="wf-wifi-steps">' +
+            '<li><b>Trigger</b>: Connectivity → WiFi State Change → Connected → pilih <code>INTIKA PHONEPART</code> &amp; <code>INTIKA PHONEPART_5G</code>.</li>' +
+            '<li><b>Action</b>: Applications → <b>Open Website / Launch URL</b> → tempel Link Langsung di atas (otomatis catat absen &amp; matikan alarm).</li>' +
+          '</ol>';
     } else if (_wifiGuideTab === 'tasker') {
-      guideText =
-        '<ol class="wf-wifi-steps">' +
-          '<li><b>Profile</b>: State → Net → Wifi Connected → isi SSID <code>INTIKA PHONEPART/INTIKA PHONEPART_5G</code>.</li>' +
-          '<li><b>Task</b>: Net → HTTP Request → Method <b>GET</b> → tempel URL webhook di atas.</li>' +
-          '<li>Opsional: buat 1 task untuk tiap jaringan agar SSID tercatat akurat.</li>' +
-        '</ol>';
+      guideText = _wifiLinkMode === 'edge'
+        ? '<ol class="wf-wifi-steps">' +
+            '<li><b>Profile</b>: State → Net → Wifi Connected → isi SSID <code>INTIKA PHONEPART/INTIKA PHONEPART_5G</code>.</li>' +
+            '<li><b>Task</b>: Net → <b>HTTP Request</b> → Method <b>GET</b> → tempel URL Webhook Permanen di atas.</li>' +
+          '</ol>'
+        : '<ol class="wf-wifi-steps">' +
+            '<li><b>Profile</b>: State → Net → Wifi Connected → isi SSID <code>INTIKA PHONEPART/INTIKA PHONEPART_5G</code>.</li>' +
+            '<li><b>Task</b>: Net → <b>Browse URL</b> → tempel Link Langsung di atas.</li>' +
+          '</ol>';
     } else {
-      guideText =
-        '<ol class="wf-wifi-steps">' +
-          '<li>Buka aplikasi <b>Shortcuts</b> → tab <b>Automation</b> → buat <b>Wi-Fi</b> → pilih <code>INTIKA PHONEPART</code> (ulangi untuk <code>INTIKA PHONEPART_5G</code>).</li>' +
-          '<li>Pilih opsi <b>Run Immediately</b> dan matikan <i>Notify When Run</i>.</li>' +
-          '<li>Tambahkan aksi <b>Get Contents of URL</b> dengan metode <b>GET</b> lalu tempel URL webhook di atas.</li>' +
-        '</ol>';
+      guideText = _wifiLinkMode === 'edge'
+        ? '<ol class="wf-wifi-steps">' +
+            '<li>Buka <b>Shortcuts → Automation</b> → <b>Wi-Fi</b> → pilih <code>INTIKA PHONEPART</code> (ulangi untuk <code>INTIKA PHONEPART_5G</code>).</li>' +
+            '<li>Pilih <b>Run Immediately</b> → tambahkan aksi <b>Get Contents of URL (GET)</b> → tempel URL Webhook Permanen di atas.</li>' +
+          '</ol>'
+        : '<ol class="wf-wifi-steps">' +
+            '<li>Buka <b>Shortcuts → Automation</b> → <b>Wi-Fi</b> → pilih <code>INTIKA PHONEPART</code> (ulangi untuk <code>INTIKA PHONEPART_5G</code>).</li>' +
+            '<li>Pilih <b>Run Immediately</b> → tambahkan aksi <b>Open URLs</b> → tempel Link Langsung di atas.</li>' +
+          '</ol>';
     }
 
     body.innerHTML =
       '<div class="wf-wifi-sec">' +
-        '<div class="wf-wifi-sec-title">Jaringan Kantor Resmi</div>' +
-        '<div class="wf-wifi-ssid-chips">' +
+        '<div class="wf-wifi-sec-title">Status Sinkronisasi &amp; Jaringan Resmi</div>' +
+        '<div class="wf-wifi-status-row">' +
+          '<span class="wf-wifi-status-pill ' + edgeBadgeCls + '">' + escHtml(edgeBadgeTxt) + '</span>' +
+          '<span class="wf-wifi-status-pill is-ok">Link Langsung: Siap</span>' +
+          (_wifiServerOnline ? '<span class="wf-wifi-status-pill is-ok">Server Push: Aktif</span>' : '') +
+        '</div>' +
+        (_wifiEdgeMessage ? '<div class="wf-wifi-notif-note">' + escHtml(_wifiEdgeMessage) + '</div>' : '') +
+        '<div class="wf-wifi-ssid-chips" style="margin-top:8px;">' +
           '<span class="wf-wifi-chip">INTIKA PHONEPART</span>' +
           '<span class="wf-wifi-chip">INTIKA PHONEPART_5G</span>' +
         '</div>' +
         '<p class="wf-wifi-rule">≤ 09:00 WIB otomatis <b>Masuk (09:00)</b> · &gt; 09:00 WIB otomatis <b>Telat</b> mengikuti jam tersambung. Jika hari ini sudah ada absen/libur, pemicu otomatis diabaikan. Alarm berhenti otomatis begitu absen tercatat.</p>' +
       '</div>' +
       '<div class="wf-wifi-sec">' +
-        '<div class="wf-wifi-sec-title">Check-In Wi-Fi Terakhir</div>' +
+        '<div class="wf-wifi-sec-title">Check-In Wi-Fi Terakhir &amp; Uji Coba</div>' +
         lastHtml +
-        '<div class="wf-wifi-notif-note">' + escHtml(notifStatus) + '</div>' +
+        '<div class="wf-wifi-test-row">' +
+          '<button type="button" class="btn wf-wifi-btn-test ' + (_wifiTestArmed ? 'is-armed' : '') + '" id="wfBtnTestWifiCheckin">' + escHtml(testBtnLabel) + '</button>' +
+          '<button type="button" class="btn wf-wifi-btn-ping" id="wfBtnPingWifiEdge">' + (_wifiEdgeStatus === 'checking' ? 'Mengecek...' : 'Cek Webhook') + '</button>' +
+        '</div>' +
       '</div>' +
       '<div class="wf-wifi-sec">' +
-        '<div class="wf-wifi-sec-title">Webhook Pribadi (MacroDroid / Tasker / Shortcuts)</div>' +
-        webhookSection +
+        '<div class="wf-wifi-sec-title">Tautan Otomatis (Token Tersinkron Cloud)</div>' +
+        '<div class="wf-wifi-mode-tabs">' +
+          '<button type="button" class="wf-wifi-mode-tab ' + (_wifiLinkMode === 'edge' ? 'active' : '') + '" data-wf-wifi-mode="edge">Webhook Permanen</button>' +
+          '<button type="button" class="wf-wifi-mode-tab ' + (_wifiLinkMode === 'direct' ? 'active' : '') + '" data-wf-wifi-mode="direct">Link Langsung</button>' +
+        '</div>' +
+        '<div class="wf-wifi-ssid-tabs">' +
+          WIFI_SSIDS.map(function (s) {
+            return '<button type="button" class="wf-wifi-ssid-tab ' + (_wifiSelectedSsid === s ? 'active' : '') + '" data-wf-wifi-ssid="' + escHtml(s) + '">' + escHtml(s) + '</button>';
+          }).join('') +
+        '</div>' +
+        '<textarea class="wf-wifi-url-box" id="wfWifiUrlBox" readonly rows="3" aria-label="URL Auto-Absen Wi-Fi">' + escHtml(selectedUrl) + '</textarea>' +
+        '<div class="wf-wifi-mode-hint">' + escHtml(modeHint) + '</div>' +
+        '<div class="wf-wifi-actions">' +
+          '<button type="button" class="btn primary wf-wifi-btn-copy" id="wfBtnCopyWifiUrl">Salin URL</button>' +
+          '<button type="button" class="btn wf-wifi-btn-regen ' + (_wifiRegenArmed ? 'is-armed' : '') + '" id="wfBtnRegenWifiToken">' +
+            (_wifiRegenArmed ? 'Yakin? Ganti Token' : 'Ganti Token') +
+          '</button>' +
+        '</div>' +
       '</div>' +
       '<div class="wf-wifi-sec">' +
         '<div class="wf-wifi-sec-title">Panduan Singkat Pemasangan</div>' +
@@ -1837,30 +2042,101 @@
       '</div>';
   }
 
-  function loadWifiConfig(action) {
-    if (!w.PushMgr || typeof w.PushMgr.fetchWifiConfig !== 'function') {
-      _wifiError = 'Modul koneksi server belum siap. Muat ulang halaman.';
-      _wifiLoading = false;
-      renderWifiModal();
+  function regenerateWifiToken() {
+    var wa = loadWifiAuto();
+    wa.token = genWifiToken();
+    wa.updatedAt = new Date().toISOString();
+    saveWifiAuto(wa, true);
+    if (w.PushMgr && typeof w.PushMgr.fetchWifiConfig === 'function' && _wifiServerOnline) {
+      w.PushMgr.fetchWifiConfig('regenerate').then(function (res) {
+        if (res && res.ok) {
+          _wifiConfig = res;
+          if (_wifiModalOpen) renderWifiModal();
+        }
+      });
+    }
+    if (w.App && w.App.toast) {
+      w.App.toast('Token Wi-Fi diperbarui & disinkronkan. Perbarui tautan di otomasi HP Anda.', 3200, 'ok');
+    }
+    renderWifiModal();
+  }
+
+  function syncLocalServerWifiOpportunistic() {
+    if (!w.PushMgr || typeof w.PushMgr.fetchWifiConfig !== 'function') return;
+    w.PushMgr.fetchWifiConfig('get').then(function (res) {
+      if (res && res.ok) {
+        _wifiServerOnline = true;
+        _wifiConfig = res;
+        if (res.lastWifiCheckin) applyWifiCheckin(res.lastWifiCheckin, { silent: true });
+      } else {
+        _wifiServerOnline = false;
+      }
+      if (_wifiModalOpen) renderWifiModal();
+    });
+  }
+
+  function processWifiCheckinUrlParam() {
+    if (typeof window === 'undefined' || !window.location) return;
+    var sp = new URLSearchParams(window.location.search || '');
+    var hash = String(window.location.hash || '');
+    var hp = null;
+    if (hash.indexOf('wifi_checkin=') >= 0) {
+      var qIdx = hash.indexOf('?');
+      hp = new URLSearchParams(qIdx >= 0 ? hash.slice(qIdx + 1) : hash.replace(/^#/, ''));
+    }
+    var flag = sp.get('wifi_checkin') || (hp && hp.get('wifi_checkin'));
+    if (flag !== '1' && flag !== 'true') return;
+
+    var rawToken = String(sp.get('token') || (hp && hp.get('token')) || '').trim();
+    var rawSsid = String(sp.get('ssid') || (hp && hp.get('ssid')) || '').trim();
+
+    // Bersihkan parameter dari URL agar refresh tidak memicu ulang
+    try {
+      sp.delete('wifi_checkin');
+      sp.delete('token');
+      sp.delete('ssid');
+      var cleanSearch = sp.toString();
+      var cleanUrl = window.location.pathname + (cleanSearch ? '?' + cleanSearch : '') + window.location.hash;
+      window.history.replaceState({}, '', cleanUrl);
+    } catch (eHist) {}
+
+    var safeSsid = matchOfficeSsidClient(rawSsid);
+    if (!safeSsid) {
+      if (w.App && w.App.toast) w.App.toast('Auto-absen Wi-Fi ditolak: SSID bukan jaringan kantor resmi.', 3400);
       return;
     }
-    _wifiLoading = true;
-    _wifiError = '';
-    renderWifiModal();
-    w.PushMgr.fetchWifiConfig(action || 'get').then(function (res) {
-      _wifiLoading = false;
-      if (res && res.ok) {
-        _wifiConfig = res;
-        _wifiError = '';
-        if (res.lastWifiCheckin) applyWifiCheckin(res.lastWifiCheckin, { silent: true });
-        if (action === 'regenerate' && w.App && w.App.toast) {
-          w.App.toast('Token webhook Wi-Fi diperbarui. Perbarui URL di aplikasi otomasi HP Anda.', 3200, 'ok');
-        }
-      } else {
-        _wifiError = (res && res.error) || 'Gagal memuat konfigurasi Wi-Fi kantor.';
+
+    function executeCheck() {
+      var wa = loadWifiAuto();
+      if (!rawToken || !tokensEqualClient(wa.token, rawToken)) {
+        if (w.App && w.App.toast) w.App.toast('Token auto-absen Wi-Fi tidak cocok. Salin ulang tautan dari menu Wi-Fi Kantor.', 3800);
+        return;
       }
-      renderWifiModal();
-    });
+      var check = evaluateWifiNowWib();
+      var res = applyWifiCheckin({
+        date: check.date,
+        status: check.status,
+        time: check.time,
+        lateMin: check.lateMin,
+        ssid: safeSsid,
+        at: Date.now()
+      }, { silent: false });
+      if (res && res.skipped && w.App && w.App.toast) {
+        w.App.toast('Hari ini sudah ada absen/libur — pemicu Wi-Fi diabaikan.', 3200);
+      }
+      if (w.App && typeof w.App.go === 'function') w.App.go('workflow');
+      setWorkflowTab('absensi');
+    }
+
+    var localWa = loadWifiAuto();
+    if (tokensEqualClient(localWa.token, rawToken)) {
+      executeCheck();
+    } else if (w.Sync && typeof w.Sync.pullWorkflow === 'function') {
+      // Coba tarik workflow_data terbaru dari Supabase jika HP/browser baru pertama buka tautan
+      Promise.resolve(w.Sync.pullWorkflow(true)).then(executeCheck, executeCheck);
+    } else {
+      executeCheck();
+    }
   }
 
   function openWifiModal() {
@@ -1868,10 +2144,13 @@
     if (!modal) return;
     _wifiModalOpen = true;
     _wifiRegenArmed = false;
+    _wifiTestArmed = false;
+    loadWifiAuto();
     modal.classList.remove('hidden');
     modal.setAttribute('aria-hidden', 'false');
     renderWifiModal();
-    loadWifiConfig('get');
+    if (_wifiEdgeStatus === 'unknown') checkWifiEdgeHealth(false);
+    syncLocalServerWifiOpportunistic();
     if (w.PushMgr && typeof w.PushMgr.syncNow === 'function') {
       try { w.PushMgr.syncNow({ immediate: true }); } catch (eSw) {}
     }
@@ -1883,9 +2162,14 @@
     if (!modal) return;
     _wifiModalOpen = false;
     _wifiRegenArmed = false;
+    _wifiTestArmed = false;
     if (_wifiRegenConfirmTimer) {
       clearTimeout(_wifiRegenConfirmTimer);
       _wifiRegenConfirmTimer = null;
+    }
+    if (_wifiTestConfirmTimer) {
+      clearTimeout(_wifiTestConfirmTimer);
+      _wifiTestConfirmTimer = null;
     }
     modal.classList.add('hidden');
     modal.setAttribute('aria-hidden', 'true');
@@ -1992,8 +2276,10 @@
     _lastKnownToday = todayStr();
     var defaultYm = _lastKnownToday.slice(0, 7);
     loadAngsuranPlan();
+    loadWifiAuto();
     loadMonthData(defaultYm);
     selectedWeek = getDefaultWeekForMonth(defaultYm);
+    setTimeout(processWifiCheckinUrlParam, 250);
 
     // Bulan input
     var monthInput = $('#wfMonthPicker');
@@ -2037,6 +2323,12 @@
           closeWifiModal();
           return;
         }
+        var modeBtn = e.target.closest('[data-wf-wifi-mode]');
+        if (modeBtn) {
+          _wifiLinkMode = modeBtn.getAttribute('data-wf-wifi-mode') === 'direct' ? 'direct' : 'edge';
+          renderWifiModal();
+          return;
+        }
         var ssidBtn = e.target.closest('[data-wf-wifi-ssid]');
         if (ssidBtn) {
           _wifiSelectedSsid = ssidBtn.getAttribute('data-wf-wifi-ssid') || WIFI_SSIDS[0];
@@ -2049,10 +2341,48 @@
           renderWifiModal();
           return;
         }
+        if (e.target.closest('#wfBtnPingWifiEdge')) {
+          checkWifiEdgeHealth(true);
+          return;
+        }
+        if (e.target.closest('#wfBtnTestWifiCheckin')) {
+          var tKey = todayStr();
+          var tEnt = getDayEntry(tKey);
+          if (tEnt && tEnt.status && tEnt.status !== 'none') {
+            markAttendanceCompletedCleanup(tKey, tEnt.status);
+            if (w.App && w.App.toast) {
+              w.App.toast('✓ Pengaman aktif: hari ini sudah ' + tEnt.status + ', alarm berhenti & tidak ditimpa.', 3200, 'ok');
+            }
+            return;
+          }
+          if (!_wifiTestArmed) {
+            _wifiTestArmed = true;
+            renderWifiModal();
+            if (_wifiTestConfirmTimer) clearTimeout(_wifiTestConfirmTimer);
+            _wifiTestConfirmTimer = setTimeout(function () {
+              _wifiTestArmed = false;
+              if (_wifiModalOpen) renderWifiModal();
+            }, 5000);
+          } else {
+            _wifiTestArmed = false;
+            if (_wifiTestConfirmTimer) { clearTimeout(_wifiTestConfirmTimer); _wifiTestConfirmTimer = null; }
+            var chk = evaluateWifiNowWib();
+            applyWifiCheckin({
+              date: chk.date,
+              status: chk.status,
+              time: chk.time,
+              lateMin: chk.lateMin,
+              ssid: _wifiSelectedSsid,
+              at: Date.now()
+            }, { silent: false });
+          }
+          return;
+        }
         if (e.target.closest('#wfBtnCopyWifiUrl')) {
-          var tok = _wifiConfig && _wifiConfig.wifiToken;
+          var tok = getActiveWifiToken();
           if (tok) {
-            copyWifiText(buildWifiWebhookUrl(tok, _wifiSelectedSsid), 'URL Webhook ' + _wifiSelectedSsid + ' disalin!');
+            var lbl = _wifiLinkMode === 'direct' ? 'Link Langsung ' : 'Webhook ';
+            copyWifiText(getSelectedWifiUrl(tok, _wifiSelectedSsid), lbl + _wifiSelectedSsid + ' disalin!');
           }
           return;
         }
@@ -2068,7 +2398,7 @@
           } else {
             _wifiRegenArmed = false;
             if (_wifiRegenConfirmTimer) { clearTimeout(_wifiRegenConfirmTimer); _wifiRegenConfirmTimer = null; }
-            loadWifiConfig('regenerate');
+            regenerateWifiToken();
           }
         }
       });
