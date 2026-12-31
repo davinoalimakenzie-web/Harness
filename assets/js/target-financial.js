@@ -13,7 +13,7 @@
   var TG = w.TG;
 
   var state = {
-    activeTab: 'beranda',
+    activeTab: 'beranda', // 'beranda' | 'alokasi' | 'target' | 'riwayat' | 'profil'
     selectedYM: (S && S.todayStr) ? S.todayStr().slice(0, 7) : new Date().toISOString().slice(0, 7),
     searchOpen: false,
     searchQuery: '',
@@ -98,7 +98,15 @@
               '<span>Sistem Target Tertutup (Closed-Loop)</span>' +
             '</div>' +
           '</div>' +
-          '<div class="tf-header-actions"></div>' +
+          '<div class="tf-header-actions">' +
+            '<button type="button" class="tf-icon-btn tf-notif-btn" id="tfBtnAlerts" aria-label="Peringatan Sistem" title="Peringatan & Simulasi">' +
+              '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>' +
+              (activeAlertsCount > 0 ? '<span class="tf-alert-badge">' + activeAlertsCount + '</span>' : '') +
+            '</button>' +
+            '<button type="button" class="tf-icon-btn' + (state.searchOpen ? ' active' : '') + '" id="tfBtnSearchToggle" aria-label="Cari Transaksi" title="Cari Transaksi">' +
+              '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>' +
+            '</button>' +
+          '</div>' +
         '</div>' +
         '<div class="tf-period-bar">' +
           '<div class="tf-month-nav">' +
@@ -383,17 +391,9 @@
         '<div class="tf-bucket-foot" style="margin-top:8px;">Satu pintu pencatatan transaksi hanya lewat menu Cashflow Alima.</div>' +
       '</div>';
 
-    var healthCard='<section class="tf-section"><div class="tf-card"><div class="tf-sec-head tight"><div><h2>Skor Kesehatan Keuangan</h2><p class="tf-sec-sub">Sinkron otomatis Cashflow Alima · '+esc((rep.health||{}).label||'')+'</p></div><strong class="tf-nums" style="font-size:32px;color:#fbbf24;">'+((rep.health||{}).score||0)+'/100</strong></div>'+
-    '<div class="tf-kv-row"><span>Pemasukan bulan ini</span><strong class="tf-nums tf-ok">'+rp(rep.month.income.total)+'</strong></div>'+
-    '<div class="tf-kv-row"><span>Pengeluaran bulan ini</span><strong class="tf-nums tf-danger">'+rp((rep.health||{}).totalOut)+'</strong></div>'+
-    '<div class="tf-kv-row"><span>Sisa / tingkat menabung</span><strong class="tf-nums">'+((rep.health||{}).savingsRate||0)+'%</strong></div>'+
-    '<div class="tf-kv-row"><span>Limit Out Harian hari ini</span><strong class="tf-nums">'+rp(rep.month.buckets.harian.dailyLimitToday)+'/hari</strong></div>'+
-    '<div class="tf-kv-row"><span>Potensi hemat dari bocor</span><strong class="tf-nums tf-ok">'+rp((rep.health||{}).totalCut)+'/bulan</strong></div>'+
-    ((rep.health||{}).totalOut>rep.month.income.total&&rep.month.income.total>0?'<div class="tf-sim-notice tf-sim-warn">Pengeluaran tercatat melebihi pemasukan tercatat. Lengkapi pencatatan pemasukan & saldo awal dulu agar skor dan batas kategori akurat, jangan pakai persen pemasukan tercatat mentah-mentah.</div>':'')+((rep.leaks||[])[0]?'<div class="tf-sim-notice tf-sim-warn">Bocor utama: '+esc(rep.leaks[0].title)+' — '+esc(rep.leaks[0].detail)+'</div>':'')+
-    '<button type="button" class="tf-cta-btn" data-tftab-jump="bocor" style="margin-top:10px;">Lihat Kebocoran & Batas Kategori</button></div></section>';
-    return renderManageBeranda(rep) + healthCard + '' +
+    return '' +
       '<div class="tf-grid-main">' +
-        '<div class="tf-col">' + bucketsHtml + '</div>' +
+        '<div class="tf-col">' + incomeHtml + bucketsHtml + '</div>' +
         '<div class="tf-col">' +
           '<section class="tf-section">' +
             '<div class="tf-sec-head">' +
@@ -410,117 +410,7 @@
       '</div>';
   }
 
-
-
-  /* ===== MANAGE PLAN: Mode Bertahan (Cashflow + Payroll, tanpa input dobel) ===== */
-  function payrollMonth(ym){
-    try{var raw=localStorage.getItem('calm_workflow_payroll_'+ym);return raw?JSON.parse(raw):null;}catch(e){return null;}
-  }
-  function payrollSummary(ym){
-    var d=payrollMonth(ym); if(!d) return null;
-    var days=d.days||{},hadir=0,late=0,libur=0,lateMin=0;
-    Object.keys(days).forEach(function(k){var it=days[k];if(!it||!it.status||it.status==='none')return;
-      if(it.status==='libur'){libur++;return;} hadir++;
-      var t=String(it.time||'09:00').split(':'),mins=(+t[0])*60+(+t[1]||0);
-      if(mins>540){late++;lateMin+=mins-540;}});
-    var gaji=hadir*135000;
-    var maps=Math.max(0,parseInt(d.bonusMapsCount,10)||0)*1000;
-    var unit=Math.max(0,parseInt(d.bonusUnitCount,10)||0);
-    var bonusUnit=unit>=350?unit*2000:unit*1000;
-    var rate=0;
-    if(hadir>=27) rate=(libur===0&&late===0)?15000:(late===0?10000:(libur===0?10000:5000));
-    var disiplin=rate*hadir;
-    var denda=late*15000, potJam=Math.round(lateMin/60*14000);
-    var bon=Math.max(0,parseInt(d.bonusBon,10)||0), ang=Math.max(0,parseInt(d.bonusAngsuran,10)||0);
-    var kotor=gaji+maps+bonusUnit+disiplin;
-    return {ym:ym,hadir:hadir,late:late,libur:libur,lateMin:lateMin,gaji:gaji,maps:maps,unit:unit,bonusUnit:bonusUnit,disiplin:disiplin,denda:denda,potJam:potJam,bon:bon,angsuran:ang,kotor:kotor,bersih:kotor-denda-potJam-bon-ang};
-  }
-  function managePlan(rep){
-    var ym=state.selectedYM, prev=E.shiftYM(ym,-1);
-    var pay=payrollSummary(ym), payPrev=payrollSummary(prev);
-    var txs=(S&&S.Tx&&S.Tx.active)?S.Tx.active():[];
-    function sumTx(pred){return txs.reduce(function(a,t){return pred(t)?a+Math.abs(Number(t.amount)||0):a;},0);}
-    function isOut(t){return t.type==='out'||t.kind==='out'||Number(t.amount)<0;}
-    function ymOf(t){return String(t.date||t.tanggal||'').slice(0,7);}
-    function hay(t){return ((t.group||'')+' '+(t.sub||'')+' '+(t.note||'')).toLowerCase();}
-    var sewa=sumTx(function(t){return !isOut(t)&&ymOf(t)===ym&&hay(t).indexOf('jasa sewa')>=0;});
-    var sewaAll=sumTx(function(t){return !isOut(t)&&hay(t).indexOf('jasa sewa')>=0;});
-    var popok=sumTx(function(t){return isOut(t)&&ymOf(t)===ym&&/popok|pampes|susu/.test(hay(t))&&hay(t).indexOf('dapur')<0;});
-    var pribadi=sumTx(function(t){return isOut(t)&&ymOf(t)===ym&&/out ali|tak terduga/.test(hay(t));});
-    var sekolah=600000, popokPatokan=360000, angsuran=500000;
-    var tetap=sekolah+popokPatokan+angsuran;
-    var bonTotal=5000000;
-    return {pay:pay,payPrev:payPrev,sewa:sewa,sewaAll:sewaAll,popok:popok,pribadi:pribadi,sekolah:sekolah,popokPatokan:popokPatokan,angsuran:angsuran,tetap:tetap,bonTotal:bonTotal,bonBulan:Math.ceil(bonTotal/angsuran)};
-  }
-  function kv(k,v,cls){return '<div class="tf-kv-row"><span>'+k+'</span><strong class="tf-nums '+(cls||'')+'">'+v+'</strong></div>';}
-  function renderManageBeranda(rep){
-    var mp=managePlan(rep), pay=mp.payPrev||mp.pay;
-    var score=(rep.health||{}).score||0;
-    return '<section class="tf-section"><div class="tf-card" style="border:1px solid #f59e0b;">'+
-    '<div class="tf-sec-head tight"><div><h2>🔥 MODE BERTAHAN — Super Tegas</h2><p class="tf-sec-sub">Target pertama: putus lingkaran bon, bukan saham. Sinkron Cashflow + Payroll otomatis.</p></div><strong class="tf-nums" style="font-size:28px;color:#fbbf24;">'+score+'/100</strong></div>'+
-    (pay?kv('Payroll '+pay.ym+': kotor',rp(pay.kotor))+kv('Bon terpotong','-'+rp(pay.bon),'tf-danger')+kv('Terlambat '+pay.late+' hari (denda+jam)','-'+rp(pay.denda+pay.potJam),'tf-danger')+kv('Unit '+pay.unit+'/350 · bonus',rp(pay.bonusUnit))+kv('Perkiraan terima bersih',rp(pay.bersih),pay.bersih<0?'tf-danger':'tf-ok'):'<p class="tf-note-p">Data payroll bulan ini belum terbaca. Buka Workflow → Payroll sekali agar tersinkron.</p>')+
-    '<div class="tf-sim-notice tf-sim-warn">STOP bon baru kecuali popok/susu & sekolah. Garapan pagi hanya kalau tidak bikin terlambat — potongan terlambat bisa lebih besar dari untung garapan.</div>'+
-    '<div class="tf-subhead">Kebutuhan tetap diamankan dulu tiap uang masuk</div>'+
-    kv('Sekolah 2 anak (minggu pertama)',rp(mp.sekolah))+kv('Popok + susu Theo (patokan)',rp(mp.popokPatokan))+kv('Angsuran rekap bon (rencana)',rp(mp.angsuran))+kv('Total wajib diamankan',rp(mp.tetap),'tf-danger')+
-    kv('Popok/susu tercatat bulan ini',rp(mp.popok))+kv('Out pribadi + tak terduga bulan ini',rp(mp.pribadi),mp.pribadi>400000?'tf-danger':'')+
-    '<div class="tf-subhead">Batas mingguan pribadi: Rp100.000/minggu</div><p class="tf-note-p">Lewat batas = stop, bukan bon. Kebutuhan anak tidak ditekan membabi buta, yang ditekan pengeluaran pribadi tak terencana.</p>'+
-    '<button type="button" class="tf-cta-btn" data-tftab-jump="rencana">Lihat Rencana Putus Bon</button></div></section>';
-  }
-  function renderManageRencana(rep){
-    var mp=managePlan(rep);
-    return '<div class="tf-stack">'+
-    '<div class="tf-card"><div class="tf-sec-head tight"><div><h2>Rencana Putus Lingkaran Bon</h2><p class="tf-sec-sub">Pengajuan rekap belum diajukan — kamu ajukan sendiri ke bos</p></div></div>'+
-    '<div class="tf-subhead">Skenario A — Rekap disetujui (target)</div>'+
-    kv('Total rekap bon',rp(mp.bonTotal))+kv('Angsuran tetap',rp(mp.angsuran)+'/bulan')+kv('Lunas dalam',mp.bonBulan+' bulan')+
-    '<p class="tf-note-p">Gaji diterima utuh dikurangi angsuran tetap. Sekolah minggu pertama dibayar dari gaji, bukan bon. Selama angsuran jalan: NOL bon baru di luar angsuran, kecuali darurat anak.</p>'+
-    '<div class="tf-subhead">Skenario B — Ditolak (cadangan)</div>'+
-    '<p class="tf-note-p">Minta potongan bon maksimal separo gaji bersih, atau angsuran Rp750.000/bulan. Yang dilarang: gaji dipotong habis lalu bon lagi — itu lingkaran yang sama.</p>'+
-    '<div class="tf-subhead">Urutan tiap uang masuk</div>'+
-    '<p class="tf-note-p">1. Sekolah Rp500.000–700.000. 2. Popok/susu Theo Rp360.000. 3. Angsuran bon Rp500.000. 4. Dana napas menuju Rp1.000.000. 5. Baru pengeluaran lain.</p></div>'+
-    '<div class="tf-card"><div class="tf-sec-head tight"><div><h2>Target Payroll Bulan Ini</h2><p class="tf-sec-sub">Uang tercepat tanpa modal: tepat waktu + unit 350</p></div></div>'+
-    (mp.pay?kv('Hadir bulan ini',mp.pay.hadir+' hari')+kv('Terlambat',mp.pay.late+' hari',mp.pay.late>0?'tf-danger':'tf-ok')+kv('Unit',mp.pay.unit+' / 350')+kv('Bonus unit sekarang',rp(mp.pay.bonusUnit))+kv('Bonus bila 350 tercapai',rp(700000),'tf-ok'):'<p class="tf-note-p">Buka Workflow → Payroll agar data bulan ini terbaca.</p>')+
-    '<p class="tf-note-p">Unit 340 = Rp340.000, unit 350 = Rp700.000. Sepuluh unit terakhir nilainya Rp360.000. Kejar. Terlambat: garapan sesudah jam kerja, persiapan malam, tidur cukup.</p></div>'+
-    '<div class="tf-card"><div class="tf-sec-head tight"><div><h2>Tambah Pemasukan & Urutan Modal</h2><p class="tf-sec-sub">Aplikasi sewa bulanan dikejar terus</p></div></div>'+
-    kv('Jasa Sewa Aplikasi bulan ini',rp(mp.sewa),'tf-ok')+kv('Total Jasa Sewa tercatat',rp(mp.sewaAll))+
-    '<p class="tf-note-p">1. Aplikasi sewa: 1 teknisi Rp35.000–49.000/bulan berulang. Ini prioritas pemasukan. 2. Modal usaha hanya yang langsung menghasilkan / stok cepat berputar, tercatat dari Cashflow Mas Cim. 3. Dana napas Rp1.000.000. 4. Saham SESUDAH bon terkendali + dana napas aman. Saham pakai uang bulan depan = tekanan, bukan investasi.</p></div>'+
-    '<div class="tf-card"><div class="tf-sec-head tight"><div><h2>Rencana 7 Hari</h2><p class="tf-sec-sub">Tegas, realistis</p></div></div>'+
-    '<p class="tf-note-p">Hari 1: ajukan rekap bon ke bos saat santai. Hari 2–7: tepat waktu tiap hari, batas pribadi Rp100.000/minggu, tiap pemasukan servis/sewa langsung sisihkan sekolah + popok/susu dulu. Akhir minggu review 10 menit di sini.</p></div></div>';
-  }
-
-  function renderBocor(rep){
-    var h=rep.health||{categories:[]};
-    var cats=(h.categories||[]).map(function(c){
-      var w=Math.min(100,c.pctIncome*2);
-      return '<div class="tf-card"><div class="tf-bucket-head"><strong>'+esc(c.name)+'</strong><span class="tf-nums">'+rp(c.amount)+' ('+c.pctIncome+'%)</span></div>'+
-      '<div class="tf-inline-subs"><span>'+c.count+' transaksi</span><span>·</span><span>Rata-rata '+rp(c.avg)+'</span><span>·</span><span>Potong 20% hemat '+rp(c.suggestedCut)+'</span></div>'+
-      '<div class="tf-prog-track"><div class="tf-prog-fill tf-fill-violet" style="width:'+w+'%"></div></div></div>';
-    }).join('')||'<div class="tf-card">Belum ada pengeluaran bulan ini.</div>';
-    var leaks=(rep.leaks||[]).map(function(l){return '<div class="tf-card"><div class="tf-bucket-head"><strong>'+esc(l.title)+'</strong><span class="tf-nums tf-danger">'+rp(l.amount)+'</span></div><p class="tf-note-p">'+esc(l.detail)+'</p><div class="tf-bucket-foot tf-tone-'+l.tone+'">Potensi hemat: '+rp(l.cut)+'</div></div>';}).join('')||'<div class="tf-card">Tidak ada kebocoran mencolok bulan ini. Pertahankan.</div>';
-    return '<div class="tf-stack"><div class="tf-sec-head"><div><h2>Kebocoran Terdeteksi Otomatis</h2><p class="tf-sec-sub">Dari transaksi Cashflow Alima, tanpa input dobel</p></div></div>'+leaks+
-    '<div class="tf-sec-head"><div><h2>Kategori Terbesar & Batasnya</h2><p class="tf-sec-sub">Amplop digital: kategori lewat batas, berhenti dulu</p></div></div>'+cats+'</div>';
-  }
-  function renderRencana(rep){
-    var sim=rep.investSim||{}; var b=rep.month.buckets;
-    var steps=(rep.weeklyPlan||[]).map(function(x,i){return '<p class="tf-note-p"><b>Langkah '+(i+1)+'.</b> '+esc(x)+'</p>';}).join('');
-    return renderManageRencana(rep) + '<div class="tf-stack">'+
-    '<div class="tf-card"><div class="tf-sec-head tight"><div><h2>Rencana 7 Hari Keluar dari Boros</h2><p class="tf-sec-sub">Zero-based + pay yourself first + amplop digital</p></div></div>'+steps+'</div>'+
-    '<div class="tf-card"><div class="tf-sec-head tight"><div><h2>Kalau Bocor Dipotong Jadi Tabungan/Investasi</h2><p class="tf-sec-sub">'+esc(sim.note||'')+'</p></div></div>'+
-    '<div class="tf-kv-row"><span>Potensi hemat per bulan</span><strong class="tf-nums tf-ok">'+rp(sim.monthlyCut)+'</strong></div>'+
-    '<div class="tf-kv-row"><span>1 tahun (simulasi 6%)</span><strong class="tf-nums">'+rp(sim.y1)+'</strong></div>'+
-    '<div class="tf-kv-row"><span>3 tahun</span><strong class="tf-nums">'+rp(sim.y3)+'</strong></div>'+
-    '<div class="tf-kv-row"><span>5 tahun</span><strong class="tf-nums">'+rp(sim.y5)+'</strong></div></div>'+
-    '<div class="tf-card"><div class="tf-sec-head tight"><div><h2>Urutan Fondasi yang Benar</h2><p class="tf-sec-sub">Adaptasi Indonesia, penghasilan tidak tetap</p></div></div>'+
-    '<p class="tf-note-p">1. Pisahkan uang usaha & rumah. Gaji diri dari bulan sepi, bukan bulan ramai.</p>'+
-    '<p class="tf-note-p">2. Dana Kas 5% darurat + 5% sedekah tetap jalan tiap pemasukan (pay yourself first).</p>'+
-    '<p class="tf-note-p">3. Dana darurat bertahap: 1x, lalu 3-6x pengeluaran wajib. Keluarga + penghasilan tidak tetap arahkan 9-12x.</p>'+
-    '<p class="tf-note-p">4. Sinking fund untuk Lebaran, sekolah, pajak/servis motor, alat kerja. Setoran = (target-terkumpul) / bulan tersisa.</p>'+
-    '<p class="tf-note-p">5. Utang: bayar minimum semua, ekstra fokus satu. Bunga tertinggi dulu (avalanche), utang kecil 1-2 bulan boleh didahulukan (snowball).</p>'+
-    '<p class="tf-note-p">6. Investasi hanya sesudah fondasi aman, legal & logis, bukan modal sparepart.</p>'+
-    '<p class="tf-note-p">Pagar: kebutuhan fleksibel, cicilan usahakan ≤30% pemasukan, tabungan/investasi arah 20%, sosial 10% (panduan OJK/BKKBN).</p></div>'+
-    '</div>';
-  }
-
-  /* ---------------- Tab 2: Alokasi (lama, tidak dipakai) ---------------- */
+  /* ---------------- Tab 2: Alokasi ---------------- */
   function renderAlokasi(rep) {
     var m = rep.month;
     var b = m.buckets;
@@ -725,10 +615,11 @@
   /* ---------------- Bottom Navigation ---------------- */
   function renderBottomNav() {
     var tabs = [
-      { id: 'beranda', label: 'Beranda', ico: '🏠' },
-      { id: 'bocor', label: 'Bocor', ico: '🕳️' },
-      { id: 'target', label: 'Target', ico: '🎯' },
-      { id: 'rencana', label: 'Rencana', ico: '🗺️' }
+      { id: 'beranda', label: 'Beranda', ico: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>' },
+      { id: 'alokasi', label: 'Alokasi', ico: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>' },
+      { id: 'target',  label: 'Target',  ico: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>' },
+      { id: 'riwayat', label: 'Riwayat', ico: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>' },
+      { id: 'profil',  label: 'Profil',  ico: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>' }
     ];
     return '<nav class="tf-bottom-nav" aria-label="Navigasi Target Financial">' +
       tabs.map(function (t) {
@@ -866,9 +757,10 @@
     if (!host) return;
     var rep = getReport();
     var bodyHtml = '';
-    if (state.activeTab === 'bocor') bodyHtml = renderBocor(rep);
+    if (state.activeTab === 'alokasi') bodyHtml = renderAlokasi(rep);
     else if (state.activeTab === 'target') bodyHtml = renderTargetTab(rep);
-    else if (state.activeTab === 'rencana') bodyHtml = renderRencana(rep);
+    else if (state.activeTab === 'riwayat') bodyHtml = renderRiwayat(rep);
+    else if (state.activeTab === 'profil') bodyHtml = renderProfil(rep);
     else bodyHtml = renderBeranda(rep);
 
     host.innerHTML =

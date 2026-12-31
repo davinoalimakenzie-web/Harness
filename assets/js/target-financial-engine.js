@@ -572,49 +572,6 @@
       };
     });
 
-
-    // --- Deteksi kebocoran otomatis dari transaksi asli ---
-    var catMap={}, smallCount=0, smallAmt=0, subCount=0, subAmt=0, weekendAmt=0, weekendCount=0, totalOutMonth=0;
-    var subKw=/langganan|netflix|spotify|youtube|premium|icloud|google one|chatgpt|openai|canva|hosting|domain|server|vpn|disney|vidio|wetv|iqiyi/i;
-    classified.forEach(function(c){
-      if(c.kind!=='out'||c.ym!==selectedYM) return;
-      totalOutMonth+=c.amount;
-      var key=(c.tx.group||'Lainnya')+(c.tx.sub?' · '+c.tx.sub:'');
-      if(!catMap[key]) catMap[key]={name:key,amount:0,count:0,bucket:c.bucket};
-      catMap[key].amount+=c.amount; catMap[key].count++;
-      if(c.amount<=50000){smallCount++;smallAmt+=c.amount;}
-      var hay=((c.tx.group||'')+' '+(c.tx.sub||'')+' '+(c.tx.note||''));
-      if(subKw.test(hay)){subCount++;subAmt+=c.amount;}
-      var d=new Date(c.date+'T00:00:00Z'); if(d.getUTCDay()===0||d.getUTCDay()===6){weekendAmt+=c.amount;weekendCount++;}
-    });
-    var cats=Object.keys(catMap).map(function(k){return catMap[k];}).sort(function(a,b){return b.amount-a.amount;});
-    cats.forEach(function(c){c.pctIncome=current.income.total?Math.round(c.amount*100/current.income.total):0;c.avg=c.count?Math.round(c.amount/c.count):0;c.suggestedCut=Math.round(c.amount*0.2);});
-    var prevOut=prev.opsSpent, outChangePct=prevOut?Math.round((totalOutMonth-prevOut)*100/prevOut):0;
-    var leaks=[];
-    if(cats[0]) leaks.push({id:'top-cat',title:'Kategori terbesar: '+cats[0].name,amount:cats[0].amount,detail:cats[0].count+' transaksi, '+cats[0].pctIncome+'% pemasukan bulan ini. Potong 20% saja hemat '+fmtNum(cats[0].suggestedCut)+'.',cut:cats[0].suggestedCut,tone:cats[0].pctIncome>=30?'danger':'warn'});
-    if(smallCount>=8) leaks.push({id:'small',title:'Bocor kecil berulang',amount:smallAmt,detail:smallCount+' pengeluaran ≤Rp50.000. Kecil-kecil kalau sering jadi besar. Tahan 1 dari 3 transaksi kecil.',cut:Math.round(smallAmt/3),tone:'warn'});
-    if(current.buckets.takTerduga.spent>0) leaks.push({id:'unexpected',title:'Pengeluaran tak terduga / belum terpetakan',amount:current.buckets.takTerduga.spent,detail:current.buckets.takTerduga.count+' transaksi di luar pos utama. Beri kategori jelas agar bisa dibatasi.',cut:Math.round(current.buckets.takTerduga.spent*0.3),tone:current.buckets.takTerduga.bumperOverflow>0?'danger':'warn'});
-    if(subAmt>0) leaks.push({id:'subs',title:'Langganan terdeteksi',amount:subAmt,detail:subCount+' transaksi berbau langganan. Audit: yang tidak dipakai 30 hari, berhenti.',cut:subAmt,tone:'warn'});
-    if(weekendAmt>0&&totalOutMonth&&weekendAmt/totalOutMonth>0.4) leaks.push({id:'weekend',title:'Pengeluaran akhir pekan tinggi',amount:weekendAmt,detail:Math.round(weekendAmt*100/totalOutMonth)+'% pengeluaran bulan ini jatuh Sabtu-Minggu ('+weekendCount+' transaksi). Buat batas weekend.',cut:Math.round(weekendAmt*0.2),tone:'warn'});
-    if(outChangePct>=20) leaks.push({id:'spike',title:'Pengeluaran naik '+outChangePct+'% dari bulan lalu',amount:totalOutMonth-prevOut,detail:'Naik Rp '+fmtNum(totalOutMonth-prevOut)+' dibanding bulan sebelumnya. Cek kategori terbesar dulu.',cut:Math.round((totalOutMonth-prevOut)*0.5),tone:'danger'});
-    if(current.buckets.harian.isOverMonth) leaks.push({id:'harian-over',title:'Out Harian melewati pagu',amount:Math.abs(current.buckets.harian.remaining),detail:'Sudah '+current.buckets.harian.pct+'% dari pagu '+current.buckets.harian.ratio+'%. Stop belanja non-pokok sampai bulan berganti.',cut:Math.abs(current.buckets.harian.remaining),tone:'danger'});
-    leaks.sort(function(a,b){return b.cut-a.cut;});
-    var totalCut=leaks.reduce(function(a,l){return a+(l.cut||0);},0);
-    var savingsRate=current.income.total?Math.round((current.income.total-totalOutMonth)*100/current.income.total):0;
-    var score=50;
-    if(current.income.total>0){score+=Math.max(-30,Math.min(30,savingsRate)); if(current.buckets.harian.isOverMonth)score-=15; if(current.buckets.takTerduga.bumperOverflow>0)score-=10; if(smallCount>=15)score-=5; if(current.income.lockKasWajib>0)score+=5;}
-    score=Math.max(0,Math.min(100,Math.round(score)));
-    var health={score:score,label:score>=75?'Sehat':score>=55?'Cukup, masih bocor':score>=35?'Rawan bocor':'Darurat bocor',savingsRate:savingsRate,totalOut:totalOutMonth,outChangePct:outChangePct,smallCount:smallCount,smallAmt:smallAmt,subAmt:subAmt,subCount:subCount,categories:cats.slice(0,8),totalCut:totalCut};
-    var weeklyPlan=[
-      'Hari 1-2: catat semua pengeluaran, jangan hapus yang kecil. Target: tidak ada pengeluaran tanpa kategori.',
-      'Hari 3: audit langganan & pengeluaran berulang. Berhenti yang tidak dipakai 30 hari.',
-      'Hari 4-5: pakai limit harian Rp '+fmtNum(current.buckets.harian.dailyLimitToday)+' untuk Out Harian. Lewat limit, tunda belanja non-pokok besok.',
-      'Hari 6: potong kategori terbesar 20% minggu ini, pindahkan hematnya ke Dana Darurat dulu (pay yourself first).',
-      'Hari 7: review 10 menit. Bila dana darurat belum 1x pengeluaran bulanan, investasi ditunda, fokus fondasi.'
-    ];
-    function fv(monthly,years,annual){var r=annual/12,n=years*12;return r?Math.round(monthly*((Math.pow(1+r,n)-1)/r)):monthly*n;}
-    var investSim={monthlyCut:totalCut,y1:fv(totalCut,1,0.06),y3:fv(totalCut,3,0.06),y5:fv(totalCut,5,0.06),note:'Simulasi ilustrasi 6%/tahun, bukan jaminan hasil. Fondasi dulu: dana darurat, utang berbunga tinggi, baru investasi.'};
-
     return {
       selectedYM: selectedYM,
       prevYM: prevYM,
@@ -628,10 +585,6 @@
       targets: targetCards,
       alerts: alerts,
       history: monthTxs,
-      health: health,
-      leaks: leaks,
-      weeklyPlan: weeklyPlan,
-      investSim: investSim,
       simulations: {
         prevDeficitAmount: prevDeficitAmount,
         coveredByHarian: coveredByHarian,
