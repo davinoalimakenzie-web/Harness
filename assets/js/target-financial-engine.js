@@ -656,6 +656,10 @@
     var popok = Math.max(0, Math.round(Number(cfg.forecastPopokSusu != null ? cfg.forecastPopokSusu : 360000)) || 0);
     var floor = Math.max(0, Math.round(Number(cfg.forecastFloor != null ? cfg.forecastFloor : 1460000)) || 0);
     var payrollByMonth = opts.payrollByMonth || {};
+    var varFactor = Number(opts.variabelFactor) > 0 ? Number(opts.variabelFactor) : 1;
+    var recFactor = Number(opts.recurringFactor) >= 0 ? Number(opts.recurringFactor) : 1;
+    var firstPayDelta = Math.round(Number(opts.firstPayDelta) || 0);
+    var payDelta = Math.round(Number(opts.payDelta) || 0); var payCount = 0;
 
     var classified = [];
     (txs || []).forEach(function (tx) {
@@ -684,9 +688,9 @@
       if (has) monthsWithData++;
     });
     var divisorMonths = Math.max(1, monthsWithData);
-    var recurringIn = Math.round(nonGajiIn / divisorMonths);
+    var recurringIn = Math.round(nonGajiIn / divisorMonths * recFactor);
     var gajiAvg = Math.round(gajiIn / divisorMonths);
-    var variabelPerDay = Math.round(variabelOut / Math.max(1, monthDays));
+    var variabelPerDay = Math.round(variabelOut / Math.max(1, monthDays) * varFactor);
 
     // Payroll terakhir yang diketahui (untuk bulan-bulan sesudahnya)
     var lastPayroll = null;
@@ -710,7 +714,7 @@
       var pn = payrollNet(prevYM, payrollByMonth[prevYM], todayStr) || lastPayroll;
       var payAmt = pn ? pn.net : gajiAvg;
       var payLabel = pn ? ('Payroll ' + prevYM + (pn.bon ? ' (bon ' + fmtNum(pn.bon) + ')' : '')) : 'Gaji (rata-rata tercatat)';
-      addEvent(ym + '-05', payLabel, payAmt);
+      payCount++; addEvent(ym + '-05', payLabel, payAmt + payDelta + (payCount === 1 ? firstPayDelta : 0));
       addEvent(ym + '-07', 'Sekolah 2 anak', -sekolah);
       addEvent(ym + '-15', 'Pemasukan berulang non-gaji', recurringIn);
       [8, 15, 22, 28].forEach(function (day) {
@@ -753,6 +757,56 @@
     };
   }
 
+
+  /* Prediksi profesional: skenario, what-if bon, runway, Monte Carlo sederhana.
+     Deterministik (seed tetap) agar hasil stabil & bisa diuji. Read-only. */
+  function predict(txs, opts) {
+    opts = opts || {};
+    var base = forecast(txs, opts);
+    function scen(name, vf, rf) {
+      var f = forecast(txs, Object.assign({}, opts, { variabelFactor: vf, recurringFactor: rf }));
+      return { name: name, endBalance: f.endBalance, minBalance: f.minBalance, floorBreachDate: f.floorBreachDate, zeroBreachDate: f.zeroBreachDate };
+    }
+    var scenarios = [scen('Pesimis', 1.2, 0.8), scen('Basis', 1, 1), scen('Optimis', 0.85, 1.15)];
+    var bon = base.lastPayroll ? (base.lastPayroll.bon || 0) : 0;
+    var angsuran = 500000;
+    var approved = forecast(txs, Object.assign({}, opts, { firstPayDelta: bon > angsuran ? bon - angsuran : 0, payDelta: -angsuran }));
+    var rejected = forecast(txs, opts);
+    function runway(f) {
+      if (f.zeroBreachDate) return Math.max(0, Math.round((parseDateUTC(f.zeroBreachDate) - parseDateUTC(f.todayStr)) / 86400000));
+      return null;
+    }
+    // Monte Carlo: jitter harian variabel (normal approx) + guncangan bulanan
+    var seed = 20270101;
+    function rnd() { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; }
+    function gauss() { return (rnd() + rnd() + rnd() + rnd() - 2) / 2; }
+    var paths = 1000, ends = [], survive = 0, aboveFloor = 0;
+    var deltas = [];
+    for (var i = 1; i < base.series.length; i++) deltas.push(base.series[i].balance - base.series[i - 1].balance);
+    for (var p = 0; p < paths; p++) {
+      var bal = base.startBalance, ok = bal >= 0;
+      var shock = gauss() * 0.15;
+      for (var d = 0; d < deltas.length; d++) {
+        var jitter = gauss() * Math.max(10000, base.variabelPerDay * 0.6);
+        bal += deltas[d] * (1 + shock * 0.3) - jitter;
+        if (bal < 0) ok = false;
+      }
+      ends.push(bal); if (ok) survive++; if (bal >= base.floor) aboveFloor++;
+    }
+    ends.sort(function (a, b) { return a - b; });
+    function pct(q) { return Math.round(ends[Math.min(paths - 1, Math.floor(q * paths))]); }
+    return {
+      base: base, scenarios: scenarios,
+      whatIf: {
+        bon: bon, angsuran: angsuran,
+        approved: { endBalance: approved.endBalance, minBalance: approved.minBalance, zeroBreachDate: approved.zeroBreachDate },
+        rejected: { endBalance: rejected.endBalance, minBalance: rejected.minBalance, zeroBreachDate: rejected.zeroBreachDate }
+      },
+      runwayDays: runway(base),
+      monteCarlo: { paths: paths, survivePct: Math.round(survive / paths * 100), aboveFloorPct: Math.round(aboveFloor / paths * 100), p10: pct(0.1), p50: pct(0.5), p90: pct(0.9) }
+    };
+  }
+
   function fmtNum(n) {
     return Math.round(Number(n) || 0).toLocaleString('id-ID');
   }
@@ -765,6 +819,7 @@
     normalizeRatios: normalizeRatios,
     analyze: analyze,
     forecast: forecast,
+    predict: predict,
     payrollNet: payrollNet,
     fmtNum: fmtNum
   };
