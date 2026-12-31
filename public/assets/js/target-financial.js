@@ -13,11 +13,8 @@
   var TG = w.TG;
 
   var state = {
-    activeTab: 'beranda', // 'beranda' | 'alokasi' | 'target' | 'riwayat' | 'profil'
+    activeTab: 'beranda', // 'beranda' | 'alokasi' | 'target' | 'profil'
     selectedYM: (S && S.todayStr) ? S.todayStr().slice(0, 7) : new Date().toISOString().slice(0, 7),
-    searchOpen: false,
-    searchQuery: '',
-    historyFilter: 'all', // 'all' | 'in' | 'out'
     forecastDays: 30 // 30 | 90
   };
 
@@ -104,9 +101,6 @@
               '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>' +
               (activeAlertsCount > 0 ? '<span class="tf-alert-badge">' + activeAlertsCount + '</span>' : '') +
             '</button>' +
-            '<button type="button" class="tf-icon-btn' + (state.searchOpen ? ' active' : '') + '" id="tfBtnSearchToggle" aria-label="Cari Transaksi" title="Cari Transaksi">' +
-              '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>' +
-            '</button>' +
           '</div>' +
         '</div>' +
         '<div class="tf-period-bar">' +
@@ -121,12 +115,6 @@
             '<span>Sisa ' + rep.month.daysInfo.remainingDays + ' hari</span>' +
           '</div>' +
         '</div>' +
-        (state.searchOpen
-          ? '<div class="tf-search-row">' +
-              '<input type="search" id="tfSearchInput" class="tf-search-input" value="' + esc(state.searchQuery) + '" placeholder="Cari transaksi, pos, atau subkategori...">' +
-              (state.searchQuery ? '<button type="button" class="tf-search-clear" id="tfSearchClear">✕</button>' : '') +
-            '</div>'
-          : '') +
       '</header>';
   }
 
@@ -632,48 +620,7 @@
       '</div>';
   }
 
-  /* ---------------- Tab 4: Riwayat ---------------- */
-  function renderRiwayat(rep) {
-    var q = String(state.searchQuery || '').toLowerCase().trim();
-    var list = rep.history.filter(function (item) {
-      if (state.historyFilter !== 'all' && item.type !== state.historyFilter) return false;
-      if (!q) return true;
-      var hay = [item.group, item.sub, item.note, item.routingTag, item.date].join(' ').toLowerCase();
-      return hay.indexOf(q) >= 0;
-    });
-
-    var rows = list.length
-      ? list.map(function (item) {
-          var sign = item.type === 'in' ? '+' : '−';
-          var cls = item.type === 'in' ? 'tf-in' : 'tf-danger';
-          var label = item.sub ? (item.group + ' · ' + item.sub) : item.group;
-          return '' +
-            '<button type="button" class="tf-tx-row" data-tf-txid="' + esc(item.id) + '">' +
-              '<div class="tf-tx-left">' +
-                '<div class="tf-tx-title">' + esc(label) + '</div>' +
-                '<div class="tf-tx-meta">' + esc(item.date) + ' · ' + esc(item.routingTag) + '</div>' +
-                (item.note ? '<div class="tf-tx-note">' + esc(item.note) + '</div>' : '') +
-              '</div>' +
-              '<div class="tf-tx-amt tf-nums ' + cls + '">' + sign + rp(item.amount).replace('-', '') + '</div>' +
-            '</button>';
-        }).join('')
-      : '<div class="tf-card tf-empty-card"><strong>Tidak ada transaksi yang cocok</strong><p>Catat transaksi melalui menu utama Cashflow Alima, lalu lihat analisis &amp; saran di sini.</p></div>';
-
-    return '' +
-      '<div class="tf-stack">' +
-        '<div class="tf-filter-row">' +
-          '<div class="tf-seg-bar">' +
-            '<button type="button" class="tf-seg-btn' + (state.historyFilter === 'all' ? ' active' : '') + '" data-tf-hfilter="all">Semua</button>' +
-            '<button type="button" class="tf-seg-btn' + (state.historyFilter === 'in' ? ' active' : '') + '" data-tf-hfilter="in">Masuk</button>' +
-            '<button type="button" class="tf-seg-btn' + (state.historyFilter === 'out' ? ' active' : '') + '" data-tf-hfilter="out">Keluar</button>' +
-          '</div>' +
-          '<span class="tf-sec-sub">' + list.length + ' transaksi · Baca-saja</span>' +
-        '</div>' +
-        '<div class="tf-card tf-tx-list">' + rows + '</div>' +
-      '</div>';
-  }
-
-  /* ---------------- Tab 5: Profil ---------------- */
+  /* ---------------- Tab 4: Profil ---------------- */
   function renderProfil(rep) {
     var r = rep.ratios;
     return '' +
@@ -714,7 +661,6 @@
       { id: 'beranda', label: 'Beranda', ico: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>' },
       { id: 'alokasi', label: 'Alokasi', ico: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>' },
       { id: 'target',  label: 'Target',  ico: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>' },
-      { id: 'riwayat', label: 'Riwayat', ico: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>' },
       { id: 'profil',  label: 'Profil',  ico: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>' }
     ];
     return '<nav class="tf-bottom-nav" aria-label="Navigasi Target Financial">' +
@@ -848,21 +794,51 @@
   }
 
   /* ---------------- Main Render & Event Wiring ---------------- */
+  var lastRenderedHtml = null;
   function render() {
     var host = hostEl();
     if (!host) return;
+    if (state.activeTab === 'riwayat') state.activeTab = 'beranda';
     var rep = getReport();
     var bodyHtml = '';
     if (state.activeTab === 'alokasi') bodyHtml = renderAlokasi(rep);
     else if (state.activeTab === 'target') bodyHtml = renderTargetTab(rep);
-    else if (state.activeTab === 'riwayat') bodyHtml = renderRiwayat(rep);
     else if (state.activeTab === 'profil') bodyHtml = renderProfil(rep);
     else bodyHtml = renderBeranda(rep);
 
-    host.innerHTML =
+    var nextHtml =
       renderHeader(rep) +
       '<main class="tf-main">' + bodyHtml + '</main>' +
       renderBottomNav();
+    /* Akar bug berkedip + kembali ke atas: render() mengganti seluruh
+       innerHTML sehingga wadah scroll .tf-main hancur dan scrollTop
+       ter-reset 0. Render ini dipanggil sinkronisasi berkala (sync.js
+       tiap pull 30 detik / fokus / kembali aktif) walau data yang
+       tampil tidak berubah. Perbaikan: lewati render bila HTML sama
+       persis, dan bila berubah pulihkan posisi scroll + fokus input. */
+    if (nextHtml === lastRenderedHtml && host.querySelector('.tf-main')) return;
+    var prevMain = host.querySelector('.tf-main');
+    var prevScrollTop = prevMain ? prevMain.scrollTop : 0;
+    var prevScrollLeft = prevMain ? prevMain.scrollLeft : 0;
+    var activeEl = document.activeElement;
+    var focusId = (activeEl && host.contains(activeEl) && activeEl.id) ? activeEl.id : null;
+    var focusVal = focusId && 'value' in activeEl ? activeEl.value : null;
+    var focusPos = focusId && typeof activeEl.selectionStart === 'number' ? activeEl.selectionStart : null;
+    host.innerHTML = nextHtml;
+    lastRenderedHtml = nextHtml;
+    var nextMain = host.querySelector('.tf-main');
+    if (nextMain && (prevScrollTop || prevScrollLeft)) {
+      nextMain.scrollTop = prevScrollTop;
+      nextMain.scrollLeft = prevScrollLeft;
+    }
+    if (focusId) {
+      var nextFocus = document.getElementById(focusId);
+      if (nextFocus) {
+        if (focusVal != null && 'value' in nextFocus && nextFocus.value !== focusVal) nextFocus.value = focusVal;
+        nextFocus.focus();
+        if (focusPos != null) { try { nextFocus.setSelectionRange(focusPos, focusPos); } catch (err) {} }
+      }
+    }
   }
 
   function wireEvents() {
@@ -901,21 +877,6 @@
       // Alerts modal & Search toggle
       if (target.closest('#tfBtnAlerts')) {
         openAlertsSheet();
-        return;
-      }
-      if (target.closest('#tfBtnSearchToggle')) {
-        state.searchOpen = !state.searchOpen;
-        if (!state.searchOpen) state.searchQuery = '';
-        render();
-        if (state.searchOpen) {
-          var inp = document.getElementById('tfSearchInput');
-          if (inp) inp.focus();
-        }
-        return;
-      }
-      if (target.closest('#tfSearchClear')) {
-        state.searchQuery = '';
-        render();
         return;
       }
 
@@ -974,19 +935,6 @@
         return;
       }
 
-      // History filter
-      var hfBtn = target.closest('[data-tf-hfilter]');
-      if (hfBtn) {
-        state.historyFilter = hfBtn.dataset.tfHfilter;
-        render();
-        return;
-      }
-      var txRow = target.closest('[data-tf-txid]');
-      if (txRow) {
-        openReadOnlyTxSheet(txRow.dataset.tfTxid);
-        return;
-      }
-
       // Profil Save & Reset
       if (target.closest('#tfBtnSaveProfile') && S && S.TargetConfig) {
         var ownerName = (document.getElementById('tfProfName') || {}).value || 'Tuan Ali';
@@ -1030,22 +978,6 @@
       }
     });
 
-    host.addEventListener('input', function (e) {
-      if (e.target && e.target.id === 'tfSearchInput') {
-        state.searchQuery = e.target.value || '';
-        if (state.activeTab !== 'riwayat') {
-          state.activeTab = 'riwayat';
-        }
-        var activeElId = e.target.id;
-        var pos = e.target.selectionStart || 0;
-        render();
-        var nextInp = document.getElementById(activeElId);
-        if (nextInp) {
-          nextInp.focus();
-          try { nextInp.setSelectionRange(pos, pos); } catch (err) {}
-        }
-      }
-    });
   }
 
   function init() {
