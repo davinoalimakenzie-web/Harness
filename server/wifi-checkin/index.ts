@@ -9,8 +9,8 @@
 //   TELEGRAM_BOT_TOKEN (opsional, untuk notif konfirmasi ke bot Telegram)
 //   TELEGRAM_CHAT_ID   (opsional, chat ID pemilik penerima konfirmasi)
 //
-// Deploy dengan verify_jwt=false (keamanan dijaga oleh token acak wifiAuto.token
-// di dalam vault.workflow_data + allowlist SSID kantor).
+// Deploy dengan verify_jwt=false (keamanan dijaga oleh token acak di baris vault terpisah
+// wifi_checkin_token (fallback wifiAuto.token lama) + allowlist SSID kantor).
 // Kata sandi Wi-Fi tidak pernah disimpan atau diperiksa di sini.
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
@@ -19,6 +19,7 @@ const TG_BOT_TOKEN = (Deno.env.get('TELEGRAM_BOT_TOKEN') || '').trim();
 const TG_CHAT_ID = (Deno.env.get('TELEGRAM_CHAT_ID') || '').trim();
 
 const WORKFLOW_VAULT_KEY = 'workflow_data';
+const TOKEN_VAULT_KEY = 'wifi_checkin_token'; // baris terpisah, tidak tertimpa sinkron workflow
 const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
 const WORK_START_MINUTES = 9 * 60; // 09:00 WIB
 
@@ -198,7 +199,20 @@ Deno.serve(async (req: Request) => {
   }
 
   const wf = (getRes.data[0] as { isi: Record<string, any> }).isi;
-  const savedToken = typeof wf?.wifiAuto?.token === 'string' ? wf.wifiAuto.token.trim() : '';
+  // Token utama dari baris vault terpisah wifi_checkin_token agar tidak
+  // tertimpa sinkronisasi workflow_data klien lama. Fallback token lama
+  // di workflow_data.wifiAuto hanya bila baris terpisah belum ada.
+  let savedToken = '';
+  const tokenRes = await vaultRest(
+    `/rest/v1/vault?kunci=eq.${encodeURIComponent(TOKEN_VAULT_KEY)}&select=isi&limit=1`
+  );
+  if (tokenRes.ok && Array.isArray(tokenRes.data) && tokenRes.data[0]?.isi) {
+    const isiToken = (tokenRes.data[0] as { isi: Record<string, any> }).isi;
+    if (typeof isiToken?.token === 'string') savedToken = isiToken.token.trim();
+  }
+  if (!savedToken && typeof wf?.wifiAuto?.token === 'string') {
+    savedToken = wf.wifiAuto.token.trim();
+  }
   if (!savedToken || !timingSafeEqualStr(savedToken, rawToken)) {
     return json({ ok: false, error: 'Token webhook Wi-Fi tidak cocok.' }, 403);
   }
