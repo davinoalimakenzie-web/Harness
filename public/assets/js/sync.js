@@ -608,6 +608,7 @@
   var WF_PREFIX = 'calm_workflow_payroll_';
   var WF_REMIND_KEY = 'calm_wf_remind_last_at';
   var WF_ANGSURAN_KEY = 'calm_workflow_angsuran_plan';
+  var WF_WIFI_KEY = 'calm_workflow_wifi_auto';
   var WORKFLOW_VAULT_KEY = 'workflow_data';
   var isPullingWf = false;
   var lastPullWfAt = 0;
@@ -786,7 +787,12 @@
       var aRaw = w.localStorage.getItem(WF_ANGSURAN_KEY);
       if (aRaw) angsuranPlan = JSON.parse(aRaw);
     } catch (eA) {}
-    return { months: months, remindLastAt: remindLastAt, angsuranPlan: angsuranPlan };
+    var wifiAuto = null;
+    try {
+      var wfRaw = w.localStorage.getItem(WF_WIFI_KEY);
+      if (wfRaw) wifiAuto = JSON.parse(wfRaw);
+    } catch (eWf) {}
+    return { months: months, remindLastAt: remindLastAt, angsuranPlan: angsuranPlan, wifiAuto: wifiAuto };
   }
 
   function mergeWorkflow(localW, remoteW) {
@@ -843,8 +849,36 @@
       remoteChanged = true;
     }
 
+    var lWifi = (localW.wifiAuto && typeof localW.wifiAuto === 'object') ? localW.wifiAuto : null;
+    var rWifi = (remoteW.wifiAuto && typeof remoteW.wifiAuto === 'object') ? remoteW.wifiAuto : null;
+    var mergedWifi = lWifi;
+    if (lWifi && rWifi) {
+      var lWifiTs = wfTimeMs(lWifi.updatedAt);
+      var rWifiTs = wfTimeMs(rWifi.updatedAt);
+      if (rWifiTs > lWifiTs) {
+        mergedWifi = JSON.parse(JSON.stringify(rWifi));
+        if (JSON.stringify(lWifi) !== JSON.stringify(mergedWifi)) localChanged = true;
+      } else if (lWifiTs > rWifiTs) {
+        mergedWifi = JSON.parse(JSON.stringify(lWifi));
+        if (JSON.stringify(rWifi) !== JSON.stringify(mergedWifi)) remoteChanged = true;
+      } else if (!lWifi.token && rWifi.token) {
+        mergedWifi = JSON.parse(JSON.stringify(rWifi));
+        localChanged = true;
+      }
+    } else if (!lWifi && rWifi) {
+      mergedWifi = JSON.parse(JSON.stringify(rWifi));
+      localChanged = true;
+    } else if (lWifi && !rWifi) {
+      remoteChanged = true;
+    }
+
     return {
-      data: { months: mergedMonths, remindLastAt: mergedRem || null, angsuranPlan: mergedAng || null },
+      data: {
+        months: mergedMonths,
+        remindLastAt: mergedRem || null,
+        angsuranPlan: mergedAng || null,
+        wifiAuto: mergedWifi || null
+      },
       localChanged: localChanged,
       remoteChanged: remoteChanged
     };
@@ -863,6 +897,9 @@
     }
     if (mergedData.angsuranPlan && typeof mergedData.angsuranPlan === 'object') {
       try { w.localStorage.setItem(WF_ANGSURAN_KEY, JSON.stringify(mergedData.angsuranPlan)); } catch (eAngSet) {}
+    }
+    if (mergedData.wifiAuto && typeof mergedData.wifiAuto === 'object') {
+      try { w.localStorage.setItem(WF_WIFI_KEY, JSON.stringify(mergedData.wifiAuto)); } catch (eWifiSet) {}
     }
     try {
       if (w.WorkflowUI && typeof w.WorkflowUI.reloadFromStorage === 'function') {
