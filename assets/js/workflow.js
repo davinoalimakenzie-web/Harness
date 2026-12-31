@@ -1757,6 +1757,37 @@
     return (_wifiAuto && _wifiAuto.token) || '';
   }
 
+  /* Token webhook disimpan di baris vault terpisah wifi_checkin_token
+     agar tidak tertimpa sinkronisasi workflow_data klien lama.
+     Panel menampilkan token baris terpisah itu; Ganti Token menulisnya. */
+  var _wifiTokenServerJalan = false;
+  function muatTokenWifiServer() {
+    if (_wifiTokenServerJalan) return Promise.resolve('');
+    if (!w.Supa || typeof w.Supa.vaultGet !== 'function') return Promise.resolve('');
+    _wifiTokenServerJalan = true;
+    return w.Supa.vaultGet('wifi_checkin_token').then(function (r) {
+      _wifiTokenServerJalan = false;
+      var tokenServer = (r && r.ok && r.found && r.isi && typeof r.isi.token === 'string')
+        ? r.isi.token.trim() : '';
+      if (tokenServer && tokenServer.length >= 16) {
+        var wa = loadWifiAuto();
+        if (wa.token !== tokenServer) {
+          wa.token = tokenServer;
+          wa.updatedAt = new Date().toISOString();
+          saveWifiAuto(wa, false);
+          if (_wifiModalOpen) renderWifiModal();
+        }
+        return tokenServer;
+      }
+      // Baris terpisah belum ada: tanam token lokal saat ini sekali.
+      var tokenLokal = getActiveWifiToken();
+      if (r && r.ok && !r.found && tokenLokal && typeof w.Supa.vaultPut === 'function') {
+        w.Supa.vaultPut('wifi_checkin_token', { token: tokenLokal, updatedAt: new Date().toISOString() });
+      }
+      return tokenLokal;
+    }).catch(function () { _wifiTokenServerJalan = false; return ''; });
+  }
+
   function evaluateWifiNowWib() {
     var wib = nowWIB();
     var parts = String(wib.timeStr || '09:00').split(':');
@@ -2022,7 +2053,7 @@
       var pull = (w.Sync && typeof w.Sync.pullWorkflow === 'function')
         ? Promise.resolve(w.Sync.pullWorkflow(false)).catch(function () {})
         : Promise.resolve();
-      pull.then(function () { setTimeout(jalankanAutoAbsenLokasi, 600); });
+      pull.then(function () { return muatTokenWifiServer(); }).then(function () { setTimeout(jalankanAutoAbsenLokasi, 600); });
     }
     if (w.Gate && typeof w.Gate.whenReady === 'function') {
       w.Gate.whenReady().then(function (g) {
@@ -2154,7 +2185,7 @@
         ) + '</div>' +
       '</div>' +
       '<div class="wf-wifi-sec">' +
-        '<div class="wf-wifi-sec-title">Tautan Otomatis (Token Tersinkron Cloud)</div>' +
+        '<div class="wf-wifi-sec-title">Tautan Otomatis (Token Terpisah, Tidak Tertimpa Sinkron)</div>' +
         '<div class="wf-wifi-mode-tabs">' +
           '<button type="button" class="wf-wifi-mode-tab ' + (_wifiLinkMode === 'edge' ? 'active' : '') + '" data-wf-wifi-mode="edge">Webhook Permanen</button>' +
           '<button type="button" class="wf-wifi-mode-tab ' + (_wifiLinkMode === 'direct' ? 'active' : '') + '" data-wf-wifi-mode="direct">Link Langsung</button>' +
@@ -2189,6 +2220,10 @@
     wa.token = genWifiToken();
     wa.updatedAt = new Date().toISOString();
     saveWifiAuto(wa, true);
+    // Tulis token baru ke baris vault terpisah (sumber kebenaran webhook).
+    if (w.Supa && typeof w.Supa.vaultPut === 'function') {
+      w.Supa.vaultPut('wifi_checkin_token', { token: wa.token, updatedAt: wa.updatedAt });
+    }
     if (w.PushMgr && typeof w.PushMgr.fetchWifiConfig === 'function' && _wifiServerOnline) {
       w.PushMgr.fetchWifiConfig('regenerate').then(function (res) {
         if (res && res.ok) {
@@ -2291,6 +2326,7 @@
     modal.classList.remove('hidden');
     modal.setAttribute('aria-hidden', 'false');
     renderWifiModal();
+    muatTokenWifiServer();
     if (_wifiEdgeStatus === 'unknown') checkWifiEdgeHealth(false);
     syncLocalServerWifiOpportunistic();
     if (w.PushMgr && typeof w.PushMgr.syncNow === 'function') {
