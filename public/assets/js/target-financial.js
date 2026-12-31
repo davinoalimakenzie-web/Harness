@@ -13,7 +13,7 @@
   var TG = w.TG;
 
   var state = {
-    activeTab: 'beranda', // 'beranda' | 'alokasi' | 'target' | 'riwayat' | 'profil'
+    activeTab: 'beranda',
     selectedYM: (S && S.todayStr) ? S.todayStr().slice(0, 7) : new Date().toISOString().slice(0, 7),
     searchOpen: false,
     searchQuery: '',
@@ -98,15 +98,7 @@
               '<span>Sistem Target Tertutup (Closed-Loop)</span>' +
             '</div>' +
           '</div>' +
-          '<div class="tf-header-actions">' +
-            '<button type="button" class="tf-icon-btn tf-notif-btn" id="tfBtnAlerts" aria-label="Peringatan Sistem" title="Peringatan & Simulasi">' +
-              '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>' +
-              (activeAlertsCount > 0 ? '<span class="tf-alert-badge">' + activeAlertsCount + '</span>' : '') +
-            '</button>' +
-            '<button type="button" class="tf-icon-btn' + (state.searchOpen ? ' active' : '') + '" id="tfBtnSearchToggle" aria-label="Cari Transaksi" title="Cari Transaksi">' +
-              '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>' +
-            '</button>' +
-          '</div>' +
+          '<div class="tf-header-actions"></div>' +
         '</div>' +
         '<div class="tf-period-bar">' +
           '<div class="tf-month-nav">' +
@@ -391,7 +383,15 @@
         '<div class="tf-bucket-foot" style="margin-top:8px;">Satu pintu pencatatan transaksi hanya lewat menu Cashflow Alima.</div>' +
       '</div>';
 
-    return '' +
+    var healthCard='<section class="tf-section"><div class="tf-card"><div class="tf-sec-head tight"><div><h2>Skor Kesehatan Keuangan</h2><p class="tf-sec-sub">Sinkron otomatis Cashflow Alima · '+esc((rep.health||{}).label||'')+'</p></div><strong class="tf-nums" style="font-size:32px;color:#fbbf24;">'+((rep.health||{}).score||0)+'/100</strong></div>'+
+    '<div class="tf-kv-row"><span>Pemasukan bulan ini</span><strong class="tf-nums tf-ok">'+rp(rep.month.income.total)+'</strong></div>'+
+    '<div class="tf-kv-row"><span>Pengeluaran bulan ini</span><strong class="tf-nums tf-danger">'+rp((rep.health||{}).totalOut)+'</strong></div>'+
+    '<div class="tf-kv-row"><span>Sisa / tingkat menabung</span><strong class="tf-nums">'+((rep.health||{}).savingsRate||0)+'%</strong></div>'+
+    '<div class="tf-kv-row"><span>Limit Out Harian hari ini</span><strong class="tf-nums">'+rp(rep.month.buckets.harian.dailyLimitToday)+'/hari</strong></div>'+
+    '<div class="tf-kv-row"><span>Potensi hemat dari bocor</span><strong class="tf-nums tf-ok">'+rp((rep.health||{}).totalCut)+'/bulan</strong></div>'+
+    ((rep.leaks||[])[0]?'<div class="tf-sim-notice tf-sim-warn">Bocor utama: '+esc(rep.leaks[0].title)+' — '+esc(rep.leaks[0].detail)+'</div>':'')+
+    '<button type="button" class="tf-cta-btn" data-tftab-jump="bocor" style="margin-top:10px;">Lihat Kebocoran & Batas Kategori</button></div></section>';
+    return healthCard + '' +
       '<div class="tf-grid-main">' +
         '<div class="tf-col">' + incomeHtml + bucketsHtml + '</div>' +
         '<div class="tf-col">' +
@@ -410,7 +410,41 @@
       '</div>';
   }
 
-  /* ---------------- Tab 2: Alokasi ---------------- */
+
+  function renderBocor(rep){
+    var h=rep.health||{categories:[]};
+    var cats=(h.categories||[]).map(function(c){
+      var w=Math.min(100,c.pctIncome*2);
+      return '<div class="tf-card"><div class="tf-bucket-head"><strong>'+esc(c.name)+'</strong><span class="tf-nums">'+rp(c.amount)+' ('+c.pctIncome+'%)</span></div>'+
+      '<div class="tf-inline-subs"><span>'+c.count+' transaksi</span><span>·</span><span>Rata-rata '+rp(c.avg)+'</span><span>·</span><span>Potong 20% hemat '+rp(c.suggestedCut)+'</span></div>'+
+      '<div class="tf-prog-track"><div class="tf-prog-fill tf-fill-violet" style="width:'+w+'%"></div></div></div>';
+    }).join('')||'<div class="tf-card">Belum ada pengeluaran bulan ini.</div>';
+    var leaks=(rep.leaks||[]).map(function(l){return '<div class="tf-card"><div class="tf-bucket-head"><strong>'+esc(l.title)+'</strong><span class="tf-nums tf-danger">'+rp(l.amount)+'</span></div><p class="tf-note-p">'+esc(l.detail)+'</p><div class="tf-bucket-foot tf-tone-'+l.tone+'">Potensi hemat: '+rp(l.cut)+'</div></div>';}).join('')||'<div class="tf-card">Tidak ada kebocoran mencolok bulan ini. Pertahankan.</div>';
+    return '<div class="tf-stack"><div class="tf-sec-head"><div><h2>Kebocoran Terdeteksi Otomatis</h2><p class="tf-sec-sub">Dari transaksi Cashflow Alima, tanpa input dobel</p></div></div>'+leaks+
+    '<div class="tf-sec-head"><div><h2>Kategori Terbesar & Batasnya</h2><p class="tf-sec-sub">Amplop digital: kategori lewat batas, berhenti dulu</p></div></div>'+cats+'</div>';
+  }
+  function renderRencana(rep){
+    var sim=rep.investSim||{}; var b=rep.month.buckets;
+    var steps=(rep.weeklyPlan||[]).map(function(x,i){return '<p class="tf-note-p"><b>Langkah '+(i+1)+'.</b> '+esc(x)+'</p>';}).join('');
+    return '<div class="tf-stack">'+
+    '<div class="tf-card"><div class="tf-sec-head tight"><div><h2>Rencana 7 Hari Keluar dari Boros</h2><p class="tf-sec-sub">Zero-based + pay yourself first + amplop digital</p></div></div>'+steps+'</div>'+
+    '<div class="tf-card"><div class="tf-sec-head tight"><div><h2>Kalau Bocor Dipotong Jadi Tabungan/Investasi</h2><p class="tf-sec-sub">'+esc(sim.note||'')+'</p></div></div>'+
+    '<div class="tf-kv-row"><span>Potensi hemat per bulan</span><strong class="tf-nums tf-ok">'+rp(sim.monthlyCut)+'</strong></div>'+
+    '<div class="tf-kv-row"><span>1 tahun (simulasi 6%)</span><strong class="tf-nums">'+rp(sim.y1)+'</strong></div>'+
+    '<div class="tf-kv-row"><span>3 tahun</span><strong class="tf-nums">'+rp(sim.y3)+'</strong></div>'+
+    '<div class="tf-kv-row"><span>5 tahun</span><strong class="tf-nums">'+rp(sim.y5)+'</strong></div></div>'+
+    '<div class="tf-card"><div class="tf-sec-head tight"><div><h2>Urutan Fondasi yang Benar</h2><p class="tf-sec-sub">Adaptasi Indonesia, penghasilan tidak tetap</p></div></div>'+
+    '<p class="tf-note-p">1. Pisahkan uang usaha & rumah. Gaji diri dari bulan sepi, bukan bulan ramai.</p>'+
+    '<p class="tf-note-p">2. Dana Kas 5% darurat + 5% sedekah tetap jalan tiap pemasukan (pay yourself first).</p>'+
+    '<p class="tf-note-p">3. Dana darurat bertahap: 1x, lalu 3-6x pengeluaran wajib. Keluarga + penghasilan tidak tetap arahkan 9-12x.</p>'+
+    '<p class="tf-note-p">4. Sinking fund untuk Lebaran, sekolah, pajak/servis motor, alat kerja. Setoran = (target-terkumpul) / bulan tersisa.</p>'+
+    '<p class="tf-note-p">5. Utang: bayar minimum semua, ekstra fokus satu. Bunga tertinggi dulu (avalanche), utang kecil 1-2 bulan boleh didahulukan (snowball).</p>'+
+    '<p class="tf-note-p">6. Investasi hanya sesudah fondasi aman, legal & logis, bukan modal sparepart.</p>'+
+    '<p class="tf-note-p">Pagar: kebutuhan fleksibel, cicilan usahakan ≤30% pemasukan, tabungan/investasi arah 20%, sosial 10% (panduan OJK/BKKBN).</p></div>'+
+    renderProfil(rep)+'</div>';
+  }
+
+  /* ---------------- Tab 2: Alokasi (lama, tidak dipakai) ---------------- */
   function renderAlokasi(rep) {
     var m = rep.month;
     var b = m.buckets;
@@ -615,11 +649,10 @@
   /* ---------------- Bottom Navigation ---------------- */
   function renderBottomNav() {
     var tabs = [
-      { id: 'beranda', label: 'Beranda', ico: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>' },
-      { id: 'alokasi', label: 'Alokasi', ico: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>' },
-      { id: 'target',  label: 'Target',  ico: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>' },
-      { id: 'riwayat', label: 'Riwayat', ico: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>' },
-      { id: 'profil',  label: 'Profil',  ico: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>' }
+      { id: 'beranda', label: 'Beranda', ico: '🏠' },
+      { id: 'bocor', label: 'Bocor', ico: '🕳️' },
+      { id: 'target', label: 'Target', ico: '🎯' },
+      { id: 'rencana', label: 'Rencana', ico: '🗺️' }
     ];
     return '<nav class="tf-bottom-nav" aria-label="Navigasi Target Financial">' +
       tabs.map(function (t) {
@@ -757,10 +790,9 @@
     if (!host) return;
     var rep = getReport();
     var bodyHtml = '';
-    if (state.activeTab === 'alokasi') bodyHtml = renderAlokasi(rep);
+    if (state.activeTab === 'bocor') bodyHtml = renderBocor(rep);
     else if (state.activeTab === 'target') bodyHtml = renderTargetTab(rep);
-    else if (state.activeTab === 'riwayat') bodyHtml = renderRiwayat(rep);
-    else if (state.activeTab === 'profil') bodyHtml = renderProfil(rep);
+    else if (state.activeTab === 'rencana') bodyHtml = renderRencana(rep);
     else bodyHtml = renderBeranda(rep);
 
     host.innerHTML =
