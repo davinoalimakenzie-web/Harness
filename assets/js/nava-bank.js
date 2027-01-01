@@ -324,26 +324,12 @@
   // 2. Setoran otomatis / jalur manapun lainnya TIDAK BOLEH masuk ke Kas Darurat (masuk ke Kas SDH).
   // 3. Peminjaman modal sparepart Mascim keluar dari Kas Darurat.
   // 4. Out manual: Out Darurat dari Kas Darurat, Out Kas SDH via PIN dari Kas SDH.
-  function getBankOwnerPin() {
-    var pin = '1234';
-    try {
-      var raw = w.localStorage ? w.localStorage.getItem('nava_ronce_data_v2') : null;
-      if (raw) {
-        var d = JSON.parse(raw);
-        if (d && Array.isArray(d.users)) {
-          var o = d.users.filter(function (u) { return u && u.role === 'owner'; })[0];
-          if (o && o.pin) pin = String(o.pin).trim();
-        }
-      }
-    } catch (ePin) {}
-    return pin || '1234';
-  }
-
-  function isBankOwnerAuthorized(rec, pinGiven) {
-    if (w.AppLock && typeof w.AppLock.isEnabled === 'function' && w.AppLock.isEnabled()) {
-      return !!(rec && rec.owner_ticket && typeof w.AppLock.verifyOwnerTicket === 'function' && w.AppLock.verifyOwnerTicket(rec.owner_ticket));
-    }
-    return !!(pinGiven && pinGiven === getBankOwnerPin());
+  /* Otorisasi owner satu pintu: tiket sekali pakai dari AppLock
+     (PIN aplikasi/sidik jari). Tidak ada PIN cadangan hardcode. */
+  function isBankOwnerAuthorized(rec) {
+    return !!(rec && rec.owner_ticket && w.AppLock &&
+      typeof w.AppLock.verifyOwnerTicket === 'function' &&
+      w.AppLock.verifyOwnerTicket(rec.owner_ticket));
   }
 
   function add(rec) {
@@ -364,7 +350,6 @@
     var date = String(rec.date || todayStr()).slice(0, 10);
     var note = String(rec.note || '').slice(0, 200);
     var kind = rec.kind === 'wajib' ? 'wajib' : (rec.kind || 'manual');
-    var pinGiven = String(rec.owner_pin != null ? rec.owner_pin : (rec.pin != null ? rec.pin : '')).trim();
 
     // DANA MASUK (INFLOW)
     if (mi > 0) {
@@ -442,7 +427,7 @@
         if (!desc.trim()) {
           throw new Error('Alasan / keterangan wajib diisi');
         }
-        if (!isBankOwnerAuthorized(rec, pinGiven)) {
+        if (!isBankOwnerAuthorized(rec)) {
           throw new Error('Verifikasi PIN Owner / sidik jari gagal! Akses ditolak.');
         }
         var eInSDH = {
@@ -473,7 +458,7 @@
       if (!desc.trim()) {
         throw new Error('Alasan / keterangan wajib diisi');
       }
-      if (!isBankOwnerAuthorized(rec, pinGiven)) {
+      if (!isBankOwnerAuthorized(rec)) {
         throw new Error('Verifikasi PIN Owner / sidik jari gagal! Akses ditolak.');
       }
       if (mo > bd.sdh.available) {

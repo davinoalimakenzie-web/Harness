@@ -4,7 +4,8 @@
    Empat tab: Input, Rekap, Servis HP, Setting.
   Tab Log diganti Kalkulator Servis HP. Setiap Mitra punya link
   akses sendiri (?m=ID) + PIN; akses mitra terbatas pada datanya sendiri.
-   Data tersimpan di localStorage. Auto-seed Davino Alima PIN 1234.
+   Data tersimpan di localStorage. Owner masuk lewat PIN aplikasi
+   (AppLock); PIN mitra hanya hash PBKDF2, tidak pernah plaintext.
    =================================================================== */
 (function (w) {
   'use strict';
@@ -22,8 +23,65 @@
   ];
 
   var AKUN_AWAL = [
-    { id: 'u_davino', name: 'Davino Alima', role: 'owner', pin: '1234' }
+    { id: 'u_davino', name: 'Davino Alima', role: 'owner' }
   ];
+
+  /* ---------- PIN mitra: PBKDF2 + lockout ----------
+     PIN tidak pernah disimpan/ditampilkan plaintext. Mitra baru dan
+     reset PIN mendapat PIN sementara acak yang ditampilkan SEKALI ke
+     owner untuk disampaikan sendiri; sesudah mitra ganti PIN, akun
+     aktif. 5x salah kunci 5 menit, 10x kunci 15 menit. */
+  var PIN_ITER = 310000;
+  var PIN_LEMAH = { '0000':1,'1111':1,'2222':1,'3333':1,'4444':1,'5555':1,'6666':1,'7777':1,'8888':1,'9999':1,'1234':1,'4321':1,'0123':1,'3210':1 };
+  function hexDari(bytes){var o='';for(var i=0;i<bytes.length;i++)o+=('0'+bytes[i].toString(16)).slice(-2);return o;}
+  function saltBaru(){var a=new Uint8Array(16);w.crypto.getRandomValues(a);return hexDari(a);}
+  function pinSementara(){
+    var a=new Uint8Array(2), pin;
+    do { w.crypto.getRandomValues(a); pin=String(1000+(((a[0]<<8)|a[1])%9000)); } while (PIN_LEMAH[pin]);
+    return pin;
+  }
+  function hashPinMitra(salt, pin){
+    if(!(w.crypto&&w.crypto.subtle)) return Promise.reject(new Error('crypto-tidak-tersedia'));
+    return w.crypto.subtle.importKey('raw',new w.TextEncoder().encode('ronce-pin::'+String(pin)),'PBKDF2',false,['deriveBits'])
+      .then(function(k){return w.crypto.subtle.deriveBits({name:'PBKDF2',salt:new w.TextEncoder().encode(String(salt)),iterations:PIN_ITER,hash:'SHA-256'},k,256);})
+      .then(function(b){return 'pbkdf2:'+PIN_ITER+':'+hexDari(new Uint8Array(b));});
+  }
+  function pasangPin(u, pin){
+    var salt=saltBaru();
+    return hashPinMitra(salt,pin).then(function(h){
+      u.pinSalt=salt; u.pinHash=h; delete u.pin;
+      u.gagalPin=0; u.kunciSampai=0; u._u=new Date().toISOString();
+    });
+  }
+  function verifikasiPinMitra(u, pin){
+    if(!u||!u.pinSalt||!u.pinHash) return Promise.resolve(false);
+    return hashPinMitra(u.pinSalt,pin).then(function(h){
+      if(h.length!==String(u.pinHash).length) return false;
+      var d=0; for(var i=0;i<h.length;i++) d|=(h.charCodeAt(i)^String(u.pinHash).charCodeAt(i));
+      return d===0;
+    }).catch(function(){return false;});
+  }
+  /* Migrasi user lama: owner PIN dibuang (AppLock satu pintu);
+     mitra PIN plaintext di-hash; PIN default lemah diganti hash
+     acak tak dikenal + belum aktif, owner wajib Reset PIN. */
+  var _migrasiPinJalan=false;
+  function migrasiPin(){
+    if(_migrasiPinJalan||!Array.isArray(data.users)) return;
+    var kerja=[];
+    data.users.forEach(function(u){
+      if(!u) return;
+      if(u.role==='owner'){ if(u.pin!==undefined){delete u.pin;u._u=new Date().toISOString();kerja.push(Promise.resolve());} return; }
+      if(u.pin!==undefined){
+        var lama=String(u.pin); delete u.pin;
+        if(PIN_LEMAH[lama]){ u.aktif=false; kerja.push(pasangPin(u,pinSementara())); }
+        else kerja.push(pasangPin(u,lama));
+      }
+    });
+    if(!kerja.length) return;
+    _migrasiPinJalan=true;
+    Promise.all(kerja).then(function(){_migrasiPinJalan=false;simpan();})
+      .catch(function(){_migrasiPinJalan=false;});
+  }
 
   /* ---------------- State ---------------- */
 
@@ -143,8 +201,9 @@
     data.users.forEach(function (u) {
       if (u.wa === undefined) u.wa = '';
       if (u.role === 'owner') { u.aktif = true; return; }
-      if (u.aktif === undefined) u.aktif = !!(u.pin && String(u.pin) !== '0000');
+      if (u.aktif === undefined) u.aktif = !!(u.pinHash || (u.pin && !PIN_LEMAH[String(u.pin)]));
     });
+    migrasiPin();
   }
 
   function simpan() {
@@ -229,8 +288,8 @@
       link,
       '',
       'Klik link diatas 👆👆👆',
-      'Lalu masuk menggunakan Pin default 0000,',
-      'Setelah masuk Ubah Pin default untuk aktivasi ya,',
+      'Lalu masuk menggunakan PIN sementara yang kukirim terpisah,',
+      'Setelah masuk ubah PIN itu untuk aktivasi ya,',
       'terimakasih dan selamat bertugas semoga berkah🤲😊👍'
     ].join(NL);
     var wa = waInternasional(u.wa);
@@ -605,7 +664,11 @@
   function pilihUser(id) {
     pilihPin = cariMitra(id);
     if (!pilihPin) return;
-    if (pilihPin.role === 'owner' && w.AppLock && typeof w.AppLock.isEnabled === 'function' && w.AppLock.isEnabled() && typeof w.AppLock.verifyOwner === 'function') {
+    if (pilihPin.role === 'owner') {
+      if (!(w.AppLock && typeof w.AppLock.isEnabled === 'function' && w.AppLock.isEnabled() && typeof w.AppLock.verifyOwner === 'function')) {
+        if (w.App && w.App.toast) w.App.toast('Aktifkan PIN aplikasi dulu (Lainnya > Keamanan) untuk masuk sebagai owner.');
+        return;
+      }
       var targetOwner = pilihPin;
       w.AppLock.verifyOwner({
         title: 'Login Owner Ronce',
@@ -650,20 +713,37 @@
   function ketikPin(k) {
     if (k === 'clear') { pinTempu = ''; pesanPin = ''; updatePinDots(); return; }
     if (k === 'del') { pinTempu = pinTempu.slice(0, -1); updatePinDots(); return; }
+    var u = pilihPin;
+    if (u && u.kunciSampai && u.kunciSampai > Date.now()) {
+      pesanPin = 'Terlalu banyak PIN salah. Coba lagi ' +
+        Math.ceil((u.kunciSampai - Date.now()) / 60000) + ' menit lagi.';
+      pinTempu = ''; updatePinDots();
+      var e0 = $('#roncePinError'); if (e0) e0.textContent = pesanPin;
+      return;
+    }
     pinTempu += k;
     if (pinTempu.length > 4) pinTempu = pinTempu.slice(-4);
     updatePinDots();
     if (pinTempu.length === 4) {
-      if (pinTempu === String((pilihPin || {}).pin)) {
-        sesi = pilihPin;
-        try { w.localStorage.setItem(KUNCI_SESI, sesi.id); } catch (e) {}
-        pinTempu = ''; pesanPin = '';
-        layar = 'app';
-        showApp();
-      } else {
-        pinTempu = ''; pesanPin = 'PIN salah, coba lagi.';
-        updatePinDots();
-      }
+      var pin = pinTempu; pinTempu = '';
+      verifikasiPinMitra(u, pin).then(function (ok) {
+        if (ok) {
+          u.gagalPin = 0; u.kunciSampai = 0;
+          sesi = u;
+          try { w.localStorage.setItem(KUNCI_SESI, sesi.id); } catch (e) {}
+          pesanPin = ''; layar = 'app'; showApp();
+        } else {
+          u.gagalPin = (u.gagalPin || 0) + 1;
+          if (u.gagalPin >= 10) u.kunciSampai = Date.now() + 15 * 60000;
+          else if (u.gagalPin >= 5) u.kunciSampai = Date.now() + 5 * 60000;
+          u._u = new Date().toISOString(); simpan();
+          pesanPin = u.kunciSampai > Date.now()
+            ? 'Terlalu banyak PIN salah. Terkunci ' + Math.ceil((u.kunciSampai - Date.now()) / 60000) + ' menit.'
+            : 'PIN salah, coba lagi.';
+          updatePinDots();
+          var e1 = $('#roncePinError'); if (e1) e1.textContent = pesanPin;
+        }
+      });
     }
   }
 
@@ -1984,7 +2064,7 @@
           +   '<span class="mitra-ava">' + esc(String(u.name || '?').slice(0, 2).toUpperCase()) + '</span>'
           +   '<div class="mitra-id">'
           +     '<div class="mitra-nama">' + esc(u.name) + '</div>'
-          +     '<div class="mitra-meta">' + (u.wa ? 'WA ' + esc(u.wa) : 'No. WA belum diisi') + ' &middot; PIN ' + esc(u.pin || '-') + '</div>'
+          +     '<div class="mitra-meta">' + (u.wa ? 'WA ' + esc(u.wa) : 'No. WA belum diisi') + ' &middot; PIN ' + (u.pinHash ? 'tersimpan aman' : 'belum diatur') + '</div>'
           +   '</div>'
           +   (owner
           ?     '<div style="display:flex;flex-direction:column;align-items:flex-end;gap:5px">'
@@ -1996,6 +2076,7 @@
           + (owner ? ''
               : '<div class="mitra-aksi">'
                 + '<button class="mini-btn" data-rwa="' + esc(u.id) + '">' + (u.wa ? 'Kirim Link' : 'Salin Link') + '</button>'
+                + '<button class="mini-btn" data-rresetpin="' + esc(u.id) + '">Reset PIN</button>'
                 + '<button class="mini-btn danger" data-rdeluser="' + esc(u.id) + '">Hapus</button>'
                 + '</div>')
           + '</div>';
@@ -2533,15 +2614,33 @@
     if (!name) { w.App.toast('Isi nama mitra!'); return; }
     var ada = data.users.some(function (u) { return u.name.toUpperCase() === name; });
     if (ada) { w.App.toast('Nama mitra sudah terdaftar!'); return; }
-    /* Tambah mitra manual: langsung AKTIF dan siap terima tugas tanpa harus kirim link */
-    var u = { id: 'u_' + uid(), name: name, role: 'mitra', pin: '0000', wa: wa, aktif: true };
-    data.users.push(u);
-    catat('Mitra ' + name + ' ditambahkan secara manual (langsung aktif)');
-    simpan();
-    var nm = $('#rsNamaMitra'); if (nm) nm.value = '';
-    var wm = $('#rsWaMitra'); if (wm) wm.value = '';
-    renderSetting();
-    w.App.toast('Mitra ' + name + ' berhasil ditambahkan & langsung aktif');
+    var pin = pinSementara();
+    var u = { id: 'u_' + uid(), name: name, role: 'mitra', wa: wa, aktif: false };
+    pasangPin(u, pin).then(function () {
+      data.users.push(u);
+      catat('Mitra ' + name + ' ditambahkan (menunggu aktivasi PIN)');
+      simpan();
+      var nm = $('#rsNamaMitra'); if (nm) nm.value = '';
+      var wm = $('#rsWaMitra'); if (wm) wm.value = '';
+      renderSetting();
+      w.alert('Mitra ' + name + ' ditambahkan.\n\nPIN sementara: ' + pin +
+        '\n\nCatat/kirim PIN ini ke mitra sekarang — PIN tidak disimpan dan tidak bisa ditampilkan lagi. Mitra wajib menggantinya saat pertama masuk.');
+    }).catch(function () { w.App.toast('Perangkat tidak mendukung enkripsi PIN aman.'); });
+  }
+
+  function resetPinMitra(id) {
+    if (!adalahOwner()) return;
+    var u = cariMitra(id);
+    if (!u || u.role === 'owner') return;
+    if (!w.confirm('Reset PIN ' + u.name + '? PIN lama langsung tidak berlaku.')) return;
+    var pin = pinSementara();
+    pasangPin(u, pin).then(function () {
+      u.aktif = false;
+      catat('PIN mitra ' + u.name + ' direset owner');
+      simpan(); renderSetting();
+      w.alert('PIN sementara baru untuk ' + u.name + ': ' + pin +
+        '\n\nSampaikan sekarang — PIN tidak disimpan dan tidak bisa ditampilkan lagi. Mitra wajib menggantinya saat masuk.');
+    }).catch(function () { w.App.toast('Perangkat tidak mendukung enkripsi PIN aman.'); });
   }
 
   function hapusMitra(id) {
@@ -2562,16 +2661,16 @@
     if (!sesi || sesi.role === 'owner') return;
     var pin = (($('#rsPinBaru') || {}).value || '').replace(/\D/g, '').slice(0, 4);
     if (pin.length !== 4) { w.App.toast('PIN harus 4 digit angka!'); return; }
-    if (pin === '0000') { w.App.toast('PIN tidak boleh 0000 — pilih PIN lain'); return; }
+    if (PIN_LEMAH[pin]) { w.App.toast('PIN terlalu mudah ditebak — pilih PIN lain'); return; }
     var pertamaKali = !sesi.aktif;
-    sesi.pin = pin;
-    sesi.aktif = true;
-    sesi._u = new Date().toISOString();
-    catat('Mitra ' + sesi.name + (pertamaKali ? ' AKTIF (PIN diganti)' : ' ganti PIN'));
-    simpan();
-    var ip = $('#rsPinBaru'); if (ip) ip.value = '';
-    w.App.toast(pertamaKali ? 'PIN tersimpan — akunmu AKTIF!' : 'PIN berhasil diganti');
-    renderAkun();
+    pasangPin(sesi, pin).then(function () {
+      sesi.aktif = true;
+      catat('Mitra ' + sesi.name + (pertamaKali ? ' AKTIF (PIN diganti)' : ' ganti PIN'));
+      simpan();
+      var ip = $('#rsPinBaru'); if (ip) ip.value = '';
+      w.App.toast(pertamaKali ? 'PIN tersimpan — akunmu AKTIF!' : 'PIN berhasil diganti');
+      renderAkun();
+    }).catch(function () { w.App.toast('Perangkat tidak mendukung enkripsi PIN aman.'); });
   }
 
   /* Kartu "Akun Saya" — hanya untuk mitra, menampilkan status aktif/belum + tombol Exit. */
@@ -2585,7 +2684,7 @@
     if (st) {
       st.innerHTML = (sesi.aktif
         ? '<span class="tag ok">AKTIF</span> Akunmu aktif — siap terima tugas.'
-        : '<span class="tag wait">BELUM AKTIF</span> Ganti PIN default (0000) untuk mengaktifkan akun.')
+        : '<span class="tag wait">BELUM AKTIF</span> Ganti PIN sementara dari owner untuk mengaktifkan akun.')
         + '<div style="margin-top:10px;"><button type="button" class="mini-btn danger" data-rexit="1" style="font-size:11px;padding:4px 12px;font-weight:700;cursor:pointer;">Exit Akun</button></div>';
     }
   }
@@ -2733,6 +2832,7 @@
     KH.forEach(function (k) { if (data.hapus[k].length > 300) data.hapus[k] = data.hapus[k].slice(-300); });
     if (data.log.length > 300) data.log.length = 300;
 
+    migrasiPin();
     if (berubah) {
       try { w.localStorage.setItem(KUNCI, JSON.stringify(data)); } catch (e) {}
       if (sesi) {
@@ -2826,7 +2926,9 @@
     try {
       var uidSesi = w.localStorage.getItem(KUNCI_SESI);
       var u = uidSesi ? cariMitra(uidSesi) : null;
-      if (u) { sesi = u; layar = 'app'; }
+      /* Sesi owner tidak dipulihkan otomatis: wajib PIN aplikasi lagi.
+         Sesi mitra di perangkatnya sendiri tetap dipulihkan. */
+      if (u && u.role !== 'owner') { sesi = u; layar = 'app'; }
     } catch (e) {}
     renderLogin();
     if (layar === 'app') showApp();
@@ -3203,6 +3305,8 @@
       }
       var rd = e.target.closest('[data-rdeluser]');
       if (rd) { hapusMitra(rd.dataset.rdeluser); return; }
+      var rrp = e.target.closest('[data-rresetpin]');
+      if (rrp) { resetPinMitra(rrp.dataset.rresetpin); return; }
       var rp = e.target.closest('[data-rpay]');
       if (rp) { bayarPengajuan(rp.dataset.rpay); return; }
       var sg = e.target.closest('[data-rs-set]');
@@ -3222,7 +3326,7 @@
     setMainTab: function (k) { mainTabAktif = k; renderMainTab(); },
     _data: function () { return data; },
     _muat: muat, _simpan: simpan,
-    _doc: doc, _gabung: gabung, _refresh: refresh,
+    _doc: doc, _gabung: gabung, _refresh: refresh, _hashPinMitra: hashPinMitra, _verifikasiPinMitra: verifikasiPinMitra, _pasangPin: pasangPin,
     feeOtomatis: feeOtomatis, hargaPerSet: hargaPerSet,
     saldoMitra: saldoMitra, rekapMitra: rekapMitra,
     dalamPeriode: dalamPeriode,

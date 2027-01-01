@@ -40,8 +40,8 @@
   function def() {
     return {
       rev: 1, updatedAt: '',
-      enabled: true, runNow: false,
-      dryRun: false, humanLike: true,
+      enabled: false, runNow: false,
+      dryRun: true, humanLike: true,
       jedaMin: 60, jedaMax: 180, maxGrupHari: 3,
       accounts: [],
       posters: [],
@@ -63,6 +63,24 @@
   var doc = null;
   var status = null;   // dari daemon: { updatedAt, engine, lastRun, log }
 
+  /* Kredensial FB TIDAK PERNAH disimpan di dokumen ini: dokumen
+     tersinkron ke vault + localStorage. Cookie/password/email login
+     dibuang di setiap muat/gabung/simpan; daemon membaca kredensial
+     dari penyimpanan server sendiri. Akun di sini hanya label. */
+  function bersihkanKredensial(d) {
+    if (!d || typeof d !== 'object') return d;
+    if (Array.isArray(d.accounts)) {
+      d.accounts = d.accounts.map(function (a) {
+        a = (a && typeof a === 'object') ? a : {};
+        return { id: a.id || idBaru(), nama: String(a.nama || 'Akun Facebook'),
+                 method: 'server', credentialSet: !!a.credentialSet,
+                 addedAt: a.addedAt || '' };
+      });
+    }
+    delete d.cookieStr; delete d.cookie; delete d.pass; delete d.password; delete d.email;
+    return d;
+  }
+
   function muat() {
     try {
       var mentah = w.localStorage.getItem(LS);
@@ -83,6 +101,7 @@
       if (doc.skalaHari === undefined) doc.skalaHari = 3;
       if (doc.skalaMaksimal === undefined) doc.skalaMaksimal = 15;
       if (doc.skalaNaik === undefined) doc.skalaNaik = 2;
+      bersihkanKredensial(doc);
       return doc;
     } catch (e) { doc = def(); return doc; }
   }
@@ -93,6 +112,7 @@
 
   function tandai(mut) {
     if (typeof mut === 'function') { try { mut(); } catch (e) {} }
+    bersihkanKredensial(doc);
     doc.telegramReport = true; // Selalu enforce laporan Telegram
     doc.autoSemuaGrup = true;
     doc.rev = (doc.rev || 0) + 1;
@@ -131,6 +151,7 @@
       if (!doc.postedToday || typeof doc.postedToday !== 'object') doc.postedToday = { date: '', count: 0 };
       doc.telegramReport = true;
       doc.autoSemuaGrup = true;
+      bersihkanKredensial(doc);
       simpanLokal();
       return true;
     }
@@ -309,14 +330,14 @@
     var list = '';
     if (accs.length) {
       list = accs.map(function (a) {
-        var metText = a.method === 'cookie' ? '🍪 Sesi Cookies FB (Aman Anti-Checkpoint)' : '🔑 Kredensial Login FB';
+        var metText = '🔐 Kredensial tersimpan di server (tidak di aplikasi ini)';
         return '<div class="item" style="border:1px solid rgba(34,197,94,.25);border-radius:12px;padding:12px;margin-bottom:10px;background:rgba(34,197,94,.04)">' +
           '<div class="row-b" style="align-items:flex-start;gap:8px">' +
             '<div class="tx-icon in" style="background:#1877f2;color:#fff;font-weight:bold;font-size:14px">f</div>' +
             '<div class="item-body grow">' +
               '<div class="row-b" style="align-items:center">' +
                 '<div class="item-title" style="font-weight:700">' + esc(a.nama || a.email || 'Akun Facebook') + '</div>' +
-                '<span class="tag-on" style="font-size:10px">TERHUBUNG</span>' +
+                '<span class="tag-on" style="font-size:10px">LABEL AKUN</span>' +
               '</div>' +
               '<div class="item-sub" style="margin-top:3px">' + metText + '</div>' +
               '<div class="card" style="margin:8px 0 0;padding:8px 10px;background:rgba(0,0,0,.25);border:1px solid rgba(255,255,255,.08)">' +
@@ -345,30 +366,7 @@
             '<label class="field grow"><span class="lbl">Nama / Label Akun</span>' +
               '<input type="text" id="fbAccNama" placeholder="mis. Akun Utama / Toko"></label>' +
           '</div>' +
-          '<div class="field-row" style="margin-bottom:8px">' +
-            '<label class="field grow"><span class="lbl">Metode Login</span>' +
-              '<select id="fbAccMetode" style="background:rgba(9,15,13,.92);color:var(--text,#e9f1ed);border:1px solid var(--line,#2a3a35);border-radius:11px;padding:9px 10px;font:inherit">' +
-                '<option value="cookie">Cookie Sesi FB (Paling Direkomendasikan & Aman)</option>' +
-                '<option value="login">Email / No. HP & Kata Sandi</option>' +
-              '</select>' +
-            '</label>' +
-          '</div>' +
-          '<div id="fbAccCookieSection">' +
-            '<label class="field"><span class="lbl">Cookie String (c_user & xs)</span>' +
-              '<textarea id="fbAccCookie" rows="2" placeholder="Tempel cookie FB di sini (misal: c_user=...; xs=...)"></textarea>' +
-              '<span class="hint" style="margin:2px 0 0">Paling aman: Tanpa kata sandi, tidak memicu checkpoint verifikasi 2FA Facebook saat login server.</span>' +
-            '</label>' +
-          '</div>' +
-          '<div id="fbAccLoginSection" style="display:none">' +
-            '<div class="field-row" style="margin-bottom:8px">' +
-              '<label class="field grow"><span class="lbl">Email atau No. HP</span>' +
-                '<input type="text" id="fbAccEmail" placeholder="email@contoh.com atau 0812..."></label>' +
-            '</div>' +
-            '<div class="field-row">' +
-              '<label class="field grow"><span class="lbl">Kata Sandi Akun</span>' +
-                '<input type="password" id="fbAccPass" placeholder="Kata sandi Facebook"></label>' +
-            '</div>' +
-          '</div>' +
+          '<p class="hint" style="margin:0 0 8px;line-height:1.5">Demi keamanan, cookie dan kata sandi Facebook <b>tidak dimasukkan di aplikasi ini</b> (dokumen ini tersinkron ke cloud). Kredensial dipasang langsung di server daemon. Di sini cukup beri label akun.</p>' +
           '<div class="row-b" style="margin-top:12px;gap:8px">' +
             '<button type="button" class="btn grow" data-act="save-account">Simpan Akun FB</button>' +
             (doc.accounts && doc.accounts.length ? '<button type="button" class="mini-btn" data-act="cancel-acc-form">Batal</button>' : '') +
@@ -514,31 +512,15 @@
       }
       if (act === 'save-account') {
         var nama = ($('#fbAccNama') || {}).value || '';
-        var metode = ($('#fbAccMetode') || {}).value || 'cookie';
-        var cookie = ($('#fbAccCookie') || {}).value || '';
-        var email = ($('#fbAccEmail') || {}).value || '';
-        var pass = ($('#fbAccPass') || {}).value || '';
-        if (metode === 'cookie' && !cookie.trim()) {
-          toast('Masukkan cookie sesi Facebook (c_user & xs)');
-          return;
-        }
-        if (metode === 'login' && (!email.trim() || !pass.trim())) {
-          toast('Masukkan email/no. HP & kata sandi FB');
-          return;
-        }
         var acc = {
           id: idBaru(),
-          nama: nama.trim() || (metode === 'cookie' ? 'Akun FB (Sesi Cookie)' : email.trim()),
-          method: metode,
-          cookieStr: cookie.trim(),
-          email: email.trim(),
-          pass: pass.trim(),
+          nama: nama.trim() || 'Akun Facebook',
+          method: 'server',
+          credentialSet: false,
           addedAt: new Date().toISOString()
         };
-        tandai(function () {
-          doc.accounts = [acc];
-        });
-        toast('Akun Facebook terhubung! Sistem otomatis mendeteksi seluruh grup akun.');
+        tandai(function () { doc.accounts = [acc]; });
+        toast('Label akun tersimpan. Pasang kredensial FB langsung di server daemon ya.');
         return;
       }
       if (act === 'del-account') {
@@ -617,18 +599,6 @@
     // Input angka, file & jam
     root.addEventListener('change', function (e) {
       var t = e.target;
-      if (t.id === 'fbAccMetode') {
-        var cs = $('#fbAccCookieSection');
-        var ls = $('#fbAccLoginSection');
-        if (cs && ls) {
-          if (t.value === 'cookie') {
-            cs.style.display = 'block'; ls.style.display = 'none';
-          } else {
-            cs.style.display = 'none'; ls.style.display = 'block';
-          }
-        }
-        return;
-      }
       if (t.id === 'fbInputFolder' || t.id === 'fbInputFiles') {
         prosesFiles(t.files);
         t.value = '';

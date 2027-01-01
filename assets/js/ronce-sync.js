@@ -128,7 +128,9 @@
         sedangKirim = false;
         return;
       }
-      return w.Supa.vaultPut(KEY, lokal);
+      var bersih = JSON.parse(JSON.stringify(lokal));
+      (bersih.users || []).forEach(function (u) { delete u.pin; });
+      return w.Supa.vaultPut(KEY, bersih);
     }).then(function () {
       sedangKirim = false;
     }).catch(function () { sedangKirim = false; });
