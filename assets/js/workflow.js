@@ -34,7 +34,7 @@
   var _pendingPopupDate = '';
   var _mapsFetching = false;
   var _mapsErrorLatched = false;
-  var _mapsAutoTriedMonth = {};
+  var MAPS_EDGE_URL = 'https://tpolunkalvyrrwodvdov.supabase.co/functions/v1/maps-place-stats';
   var _angModalOpen = false;
   var angsuranPlan = null;
   var payrollData = {
@@ -52,7 +52,7 @@
     thpLockedAmount: 0,
     thpLockedTxId: null,
     thpLockedAt: null,
-    days: {} // 'YYYY-MM-DD': { status: 'masuk'|'terlambat'|'libur'|'none', time: '09:00', lateMin: 0 }
+    days: {} // 'YYYY-MM-DD': { status: 'masuk'|'terlambat'|'libur'|'libur_kantor'|'none', time: '09:00', lateMin: 0 }
   };
 
   function getPrevMonth(ym) {
@@ -388,17 +388,39 @@
     btn.classList.toggle('is-loading', !!busy);
   }
 
+  function fetchMapsEndpoint(url, ctrl) {
+    var fetchOpts = { method: 'GET', headers: { Accept: 'application/json' }, cache: 'no-store' };
+    if (ctrl) fetchOpts.signal = ctrl.signal;
+    return fetch(url, fetchOpts).then(function (resp) {
+      var ct = (resp.headers && typeof resp.headers.get === 'function') ? String(resp.headers.get('content-type') || '') : '';
+      return resp.text().then(function (raw) {
+        var data = null;
+        if (raw && (ct.indexOf('application/json') !== -1 || /^\s*\{/.test(raw))) {
+          try { data = JSON.parse(raw); } catch (eJ) { data = null; }
+        }
+        return { status: resp.status, ok: resp.ok, contentType: ct, data: data };
+      });
+    });
+  }
+
+  function isMapsRouteUnavailable(res) {
+    if (!res) return true;
+    if (res.ok && res.data && res.data.ok) return false;
+    return !res.data && (res.status === 404 || res.status === 405 || res.contentType.indexOf('text/html') !== -1);
+  }
+
   function refreshMapsAfter(opts) {
-    var force = !!(opts && opts.force);
+    var force = !(opts && opts.force === false);
     var silent = !!(opts && opts.silent);
     if (_mapsFetching) return;
-    if (force) _mapsErrorLatched = false;
-    if (!force && _mapsErrorLatched) return;
+    _mapsErrorLatched = false;
     _mapsFetching = true;
     setMapsRefreshBusy(true);
-    if (force) setMapsQuotaNotice('', '');
+    setMapsQuotaNotice('', '');
 
-    var reqUrl = '/api/maps/place-stats' + (force ? '?force=1' : '');
+    var qs = '?force=1&t=' + Date.now();
+    var localUrl = '/api/maps/place-stats' + qs;
+    var edgeUrl = MAPS_EDGE_URL + qs;
     var ctrl = (typeof AbortController === 'function') ? new AbortController() : null;
     var settled = false;
     var timer = null;
@@ -409,8 +431,7 @@
       setMapsRefreshBusy(false);
     }
 
-    function showMapsErr(msg, helpUrl, latch) {
-      if (latch) _mapsErrorLatched = true;
+    function showMapsErr(msg, helpUrl) {
       if (!silent || helpUrl) setMapsQuotaNotice(msg, helpUrl || '');
       if (!silent && w.App && w.App.toast) w.App.toast(msg);
     }
@@ -421,45 +442,48 @@
         var err = new Error('timeout');
         err.name = 'AbortError';
         reject(err);
-      }, 12000);
+      }, 15000);
     });
 
-    var fetchOpts = { method: 'GET', headers: { Accept: 'application/json' }, cache: 'no-store' };
-    if (ctrl) fetchOpts.signal = ctrl.signal;
-
-    Promise.race([fetch(reqUrl, fetchOpts), timeoutPromise])
-      .then(function (resp) {
-        var ct = (resp.headers && typeof resp.headers.get === 'function') ? String(resp.headers.get('content-type') || '') : '';
-        return resp.text().then(function (raw) {
-          var data = null;
-          if (raw && (ct.indexOf('application/json') !== -1 || /^\s*\{/.test(raw))) {
-            try { data = JSON.parse(raw); } catch (eJ) { data = null; }
-          }
-          return { status: resp.status, ok: resp.ok, contentType: ct, data: data };
+    var attemptPromise = fetchMapsEndpoint(localUrl, ctrl)
+      .then(function (localRes) {
+        if (!isMapsRouteUnavailable(localRes)) {
+          return { res: localRes, via: 'local' };
+        }
+        return fetchMapsEndpoint(edgeUrl, ctrl).then(function (edgeRes) {
+          return { res: edgeRes, via: 'edge' };
         });
       })
-      .then(function (res) {
+      .catch(function (err) {
+        if (err && err.name === 'AbortError') throw err;
+        return fetchMapsEndpoint(edgeUrl, ctrl).then(function (edgeRes) {
+          return { res: edgeRes, via: 'edge' };
+        });
+      });
+
+    Promise.race([attemptPromise, timeoutPromise])
+      .then(function (wrap) {
         if (settled) return;
         settled = true;
-        if (!res.ok || !res.data || !res.data.ok) {
-          var latch = (res.status === 429 || res.status === 403 || res.status === 400);
-          var errMsg = (res.data && res.data.error) || '';
+        var res = wrap.res;
+        if (!res || !res.ok || !res.data || !res.data.ok) {
+          var errMsg = (res && res.data && res.data.error) || '';
           if (!errMsg) {
-            if (!res.data && (res.status === 404 || res.contentType.indexOf('text/html') !== -1)) {
-              errMsg = 'Layanan Google Maps belum tersedia di link ini. Isi nilai After secara manual.';
-            } else if (res.status === 503) {
+            if (isMapsRouteUnavailable(res)) {
+              errMsg = 'Endpoint Google Maps belum aktif di link hosting statis ini. Deploy fungsi cloud maps-place-stats atau buka lewat link server aplikasi.';
+            } else if (res && res.status === 503) {
               errMsg = 'Kunci Google Maps API belum tersedia di server.';
-            } else if (res.status === 429) {
+            } else if (res && res.status === 429) {
               errMsg = 'Kuota Google Maps sementara habis. Coba lagi nanti.';
-            } else if (res.status === 403) {
-              errMsg = 'Akses Google Maps ditolak di server. Cek izin Places API.';
-            } else if (res.status >= 500) {
+            } else if (res && res.status === 403) {
+              errMsg = 'Akses Google Maps ditolak di server. Cek izin Places API (New).';
+            } else if (res && res.status >= 500) {
               errMsg = 'Server Google Maps sedang bermasalah (HTTP ' + res.status + ').';
             } else {
               errMsg = 'Gagal mengambil data Google Maps.';
             }
           }
-          showMapsErr(errMsg, res.data && res.data.helpUrl, latch);
+          showMapsErr(errMsg, res && res.data && res.data.helpUrl);
           return;
         }
 
@@ -480,10 +504,11 @@
         saveMonthData();
         syncFormInputsFromState();
         renderPayrollSlip(calculateSummary());
+        renderMapsMetaUI();
         if (!silent && w.App && w.App.toast) {
           var starTxt = d.rating != null ? ' (★ ' + Number(d.rating).toFixed(1).replace('.', ',') + ')' : '';
           var countTxt = d.userRatingCount != null ? Number(d.userRatingCount).toLocaleString('id-ID') : '-';
-          w.App.toast('Maps After diperbarui: ' + countTxt + starTxt);
+          w.App.toast('Maps diperbarui: ' + countTxt + starTxt, 2800, 'ok');
         }
         if (!silent && TG && typeof TG.haptic === 'function') TG.haptic('success');
       })
@@ -492,9 +517,9 @@
         settled = true;
         var isTimeout = !!(err && err.name === 'AbortError');
         var msg = isTimeout
-          ? 'Koneksi Google Maps timeout di link ini. Silakan coba lagi atau isi manual.'
-          : 'Tidak bisa terhubung ke server Google Maps di link ini. Isi manual jika offline.';
-        showMapsErr(msg, '', false);
+          ? 'Koneksi Google Maps timeout. Silakan ketuk refresh lagi.'
+          : 'Tidak bisa terhubung ke layanan Google Maps. Periksa koneksi lalu ketuk refresh lagi.';
+        showMapsErr(msg, '');
       })
       .then(finish, finish);
   }
@@ -843,7 +868,8 @@
 
     var countHadir = 0;
     var countTerlambat = 0;
-    var countLibur = 0;
+    var countLibur = 0;       // libur pribadi (mempengaruhi penalti tier Full)
+    var countLiburKantor = 0; // libur resmi kantor (bebas penalti, tanpa gaji harian)
     var totalMenitLambat = 0;
 
     for (var d = 1; d <= totalDays; d++) {
@@ -855,6 +881,9 @@
 
       if (item.status === 'libur') {
         countLibur++;
+        item.lateMin = 0;
+      } else if (item.status === 'libur_kantor') {
+        countLiburKantor++;
         item.lateMin = 0;
       } else {
         countHadir++;
@@ -887,9 +916,11 @@
       ? (isUnitTierReached ? (bonusUnitCount * 2000) : (bonusUnitCount * 1000))
       : 0;
 
-    // 4. Tunjangan Kedisiplinan (Syarat: Minimal 27 hari kerja)
+    // 4. Tunjangan Kedisiplinan (Syarat: tetap wajib minimal 27 hari hadir; libur resmi kantor bebas penalti libur pribadi)
     var curYM = todayStr().slice(0, 7);
-    var maxPossibleHadir = (curMonth && curMonth < curYM) ? countHadir : Math.max(countHadir, totalDays - countLibur);
+    var maxPossibleHadir = (curMonth && curMonth < curYM)
+      ? countHadir
+      : Math.max(countHadir, totalDays - countLibur - countLiburKantor);
     var tierPossible = {
       full_clean: (countLibur === 0 && countTerlambat === 0 && maxPossibleHadir >= 27),
       min_clean: (maxPossibleHadir >= 27 && countTerlambat === 0),
@@ -946,6 +977,7 @@
       countHadir: countHadir,
       countTerlambat: countTerlambat,
       countLibur: countLibur,
+      countLiburKantor: countLiburKantor,
       maxPossibleHadir: maxPossibleHadir,
       totalMenitLambat: totalMenitLambat,
       totalJamLambat: totalJamLambat,
@@ -996,7 +1028,7 @@
     if (bar) {
       bar.classList.toggle('hidden', visible);
       bar.setAttribute('aria-expanded', visible ? 'true' : 'false');
-      bar.classList.remove('is-masuk', 'is-terlambat', 'is-libur');
+      bar.classList.remove('is-masuk', 'is-terlambat', 'is-libur', 'is-libur_kantor');
 
       var tToday = todayStr();
       var rec = getDayEntry(tToday);
@@ -1013,7 +1045,10 @@
           if (txtEl) txtEl.textContent = 'Sudah Absen Hari Ini: Telat (' + (rec.time || '09:15') + ')' + wifiTag;
         } else if (rec.status === 'libur') {
           if (iconEl) iconEl.textContent = '✕';
-          if (txtEl) txtEl.textContent = 'Sudah Absen Hari Ini: Libur';
+          if (txtEl) txtEl.textContent = 'Sudah Absen Hari Ini: Libur Pribadi';
+        } else if (rec.status === 'libur_kantor') {
+          if (iconEl) iconEl.textContent = '🏢';
+          if (txtEl) txtEl.textContent = 'Libur Resmi Kantor Hari Ini (Bebas Penalti)';
         }
       } else {
         if (iconEl) iconEl.textContent = '⏰';
@@ -1050,7 +1085,9 @@
     if (elHadir) elHadir.textContent = s.countHadir + ' Hari';
     if (elLambat) elLambat.textContent = s.countTerlambat + ' Hari';
     if (elJam) elJam.textContent = durText;
-    if (elLibur) elLibur.textContent = s.countLibur + ' Hari';
+    if (elLibur) {
+      elLibur.textContent = s.countLibur + ' Hari' + (s.countLiburKantor > 0 ? (' (+' + s.countLiburKantor + ' ktr)') : '');
+    }
   }
 
   function getMonthCalendarWeeks(ym) {
@@ -1173,7 +1210,7 @@
 
       var timeCell = '';
       var lateCell = '<span class="wf-time-dash muted">-</span>';
-      if (st === 'libur') {
+      if (st === 'libur' || st === 'libur_kantor') {
         timeCell = '<span class="wf-time-dash">-</span>';
       } else if (st === 'terlambat') {
         var h = Math.floor(lateM / 60);
@@ -1188,13 +1225,15 @@
 
       var chip = '';
       if (st === 'masuk') {
-        chip = '<span class="wf-status-chip wf-chip-masuk">✓ Masuk</span>';
+        chip = '<button type="button" class="wf-status-chip wf-chip-masuk" data-status-dt="' + dateKey + '" title="Ketuk untuk ubah status">✓ Masuk</button>';
       } else if (st === 'terlambat') {
-        chip = '<span class="wf-status-chip wf-chip-late">⏱ Telat</span>';
+        chip = '<button type="button" class="wf-status-chip wf-chip-late" data-status-dt="' + dateKey + '" title="Ketuk untuk ubah status">⏱ Telat</button>';
       } else if (st === 'libur') {
-        chip = '<span class="wf-status-chip wf-chip-off">✕ Libur</span>';
+        chip = '<button type="button" class="wf-status-chip wf-chip-off" data-status-dt="' + dateKey + '" title="Ketuk untuk ubah status">✕ Libur</button>';
+      } else if (st === 'libur_kantor') {
+        chip = '<button type="button" class="wf-status-chip wf-chip-office-off" data-status-dt="' + dateKey + '" title="Libur Resmi Kantor (bebas penalti) — ketuk untuk ubah">🏢 Kantor</button>';
       } else {
-        chip = '<span class="wf-status-chip wf-chip-none">—</span>';
+        chip = '<button type="button" class="wf-status-chip wf-chip-none" data-status-dt="' + dateKey + '" title="Ketuk untuk pilih status">—</button>';
       }
 
       html += '<tr class="' + rowCls + '" data-row-date="' + dateKey + '" title="Ketuk untuk memilih tanggal ini">' +
@@ -1285,12 +1324,15 @@
 
     if (elDisiplinVal) elDisiplinVal.textContent = rupiah(s.tunjanganDisiplin);
     if (elDisiplinSub) {
+      var ktrNote = s.countLiburKantor > 0
+        ? (' · ' + s.countLiburKantor + ' libur kantor (bebas penalti)')
+        : '';
       if (s.tunjanganSyarat && s.anyTierPossible) {
-        elDisiplinSub.innerHTML = '<span class="text-success">✓ ' + s.countHadir + ' hr</span> · ' + s.tierDesc;
+        elDisiplinSub.innerHTML = '<span class="text-success">✓ ' + s.countHadir + ' hr</span> · ' + s.tierDesc + ktrNote;
       } else if (s.anyTierPossible) {
-        elDisiplinSub.innerHTML = '<span class="text-warn">⏳ ' + s.countHadir + '/27 hr</span> · Maks ' + s.maxPossibleHadir + ' hr';
+        elDisiplinSub.innerHTML = '<span class="text-warn">⏳ ' + s.countHadir + '/27 hr</span> · Maks ' + s.maxPossibleHadir + ' hr' + ktrNote;
       } else {
-        elDisiplinSub.innerHTML = '<span class="text-danger">✕ Pasti gagal (maks ' + s.maxPossibleHadir + '/27 hr)</span>';
+        elDisiplinSub.innerHTML = '<span class="text-danger">✕ Pasti gagal (maks ' + s.maxPossibleHadir + '/27 hr)</span>' + ktrNote;
       }
     }
 
@@ -1607,7 +1649,7 @@
       }
       finalTime = tm;
       lateMin = Math.max(1, parseTimeMinutes(tm) - 540);
-    } else if (status === 'libur') {
+    } else if (status === 'libur' || status === 'libur_kantor') {
       finalTime = '';
       lateMin = 0;
     }
@@ -2951,23 +2993,48 @@
       });
     }
 
-    // 3. Tombol Libur
+    // 3. Tombol Libur Pribadi
     var btnQuickOff = $('#wfBtnQuickOff');
     if (btnQuickOff) {
       btnQuickOff.addEventListener('click', function () {
         var dt = selectedDate || todayStr();
         applyAttendance('libur', dt);
-        w.App.toast('Absen Libur tanggal ' + dt.slice(8) + ' tercatat');
+        w.App.toast('Libur Pribadi tanggal ' + dt.slice(8) + ' tercatat');
+      });
+    }
+
+    // 4. Tombol Libur Resmi Kantor (bebas penalti, tanpa gaji harian)
+    var btnQuickOfficeOff = $('#wfBtnQuickOfficeOff');
+    if (btnQuickOfficeOff) {
+      btnQuickOfficeOff.addEventListener('click', function () {
+        var dt = selectedDate || todayStr();
+        applyAttendance('libur_kantor', dt);
+        w.App.toast('Libur Resmi Kantor tanggal ' + dt.slice(8) + ' tercatat (bebas penalti)', 2600, 'ok');
       });
     }
 
     // Delegasi interaksi di tabel absensi:
-    // 1. Klik baris tabel untuk memilih tanggal aktif (target tombol Masuk/Telat/Libur)
-    // 2. Ubah isian jam keterlambatan langsung di baris (status terlambat)
+    // 1. Klik chip status untuk langsung membuka modal pilih status (Masuk/Telat/Libur Pribadi/Libur Kantor)
+    // 2. Klik baris tabel untuk memilih tanggal aktif
+    // 3. Ubah isian jam keterlambatan langsung di baris (status terlambat)
     var tableBody = $('#wfAttTableBody');
     if (tableBody) {
       tableBody.addEventListener('click', function (e) {
         if (e.target.closest('[data-time-dt]')) return;
+        var chipBtn = e.target.closest('[data-status-dt]');
+        if (chipBtn) {
+          e.stopPropagation();
+          var chipDt = chipBtn.dataset.statusDt;
+          selectedDate = chipDt;
+          renderHeaderInfo();
+          renderQuickCardState();
+          $$('.wf-att-row').forEach(function (r) {
+            r.classList.toggle('wf-row-selected', r.dataset.rowDate === selectedDate);
+          });
+          TG.haptic('select');
+          showAttendanceActionPopup(chipDt, { manual: true, withAlarm: false });
+          return;
+        }
         var row = e.target.closest('[data-row-date]');
         if (!row) return;
         selectedDate = row.dataset.rowDate;
@@ -2996,7 +3063,7 @@
         var item = payrollData.days[dt];
         item.time = tm;
         var tMin = parseTimeMinutes(tm);
-        if (item.status !== 'libur') {
+        if (item.status !== 'libur' && item.status !== 'libur_kantor') {
           if (tMin > 540) {
             item.status = 'terlambat';
             item.lateMin = tMin - 540;
@@ -3218,7 +3285,8 @@
         '<div class="wf-remind-btn-group">' +
           '<button type="button" class="wf-remind-btn wf-remind-masuk" id="wfModalBtnMasuk">✓ Masuk Tepat Waktu (09:00)</button>' +
           '<button type="button" class="wf-remind-btn wf-remind-telat" id="wfModalBtnTelat">⏱ Terlambat / Jam Tertentu</button>' +
-          '<button type="button" class="wf-remind-btn wf-remind-libur" id="wfModalBtnLibur">✕ Hari Libur</button>' +
+          '<button type="button" class="wf-remind-btn wf-remind-libur" id="wfModalBtnLibur">✕ Libur Pribadi</button>' +
+          '<button type="button" class="wf-remind-btn wf-remind-office-off" id="wfModalBtnLiburKantor">🏢 Libur Resmi Kantor</button>' +
         '</div>' +
         '<button type="button" class="wf-remind-close" id="wfModalBtnTutup">' + (withAlarm ? '🔕 Tunda 5 Menit' : 'Nanti Saja') + '</button>' +
       '</div>';
@@ -3249,7 +3317,14 @@
       stopAttendanceAlarmSound();
       applyAttendance('libur', dt);
       closeAttendanceModal();
-      w.App.toast('✕ Absen Libur berhasil dicatat! Alarm berhenti.', 2500, 'ok');
+      w.App.toast('✕ Libur Pribadi berhasil dicatat! Alarm berhenti.', 2500, 'ok');
+    });
+
+    overlay.querySelector('#wfModalBtnLiburKantor').addEventListener('click', function () {
+      stopAttendanceAlarmSound();
+      applyAttendance('libur_kantor', dt);
+      closeAttendanceModal();
+      w.App.toast('🏢 Libur Resmi Kantor tercatat (bebas penalti)! Alarm berhenti.', 2600, 'ok');
     });
 
     overlay.querySelector('#wfModalBtnTutup').addEventListener('click', function () {
@@ -3483,11 +3558,7 @@
     if (tabId === 'payroll' && curMonth) {
       syncFormInputsFromState();
       renderPayrollSlip(calculateSummary());
-      var isAfterEmpty = payrollData.mapsAfter === '' || payrollData.mapsAfter == null;
-      if (isAfterEmpty && !_mapsAutoTriedMonth[curMonth] && !_mapsErrorLatched) {
-        _mapsAutoTriedMonth[curMonth] = true;
-        refreshMapsAfter({ force: false, silent: true });
-      }
+      renderMapsMetaUI();
     }
     if ((tabId === 'absensi' || tabId === 'payroll') && w.Sync && typeof w.Sync.pullWorkflow === 'function') {
       try { w.Sync.pullWorkflow(true); } catch (eWfTabPull) {}

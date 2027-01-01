@@ -6610,6 +6610,9 @@ body.mc-bb-rotated-css .mc-bb-filter-bar {
 .wf-row-libur {
   background: rgba(239, 68, 68, 0.05);
 }
+.wf-row-libur_kantor {
+  background: rgba(45, 212, 191, 0.06);
+}
 .wf-col-date {
   white-space: nowrap;
   font-weight: 600;
@@ -6640,9 +6643,11 @@ body.mc-bb-rotated-css .mc-bb-filter-bar {
   padding: 3px 9px;
   font-size: 11.5px;
   font-weight: 700;
+  font-family: inherit;
   border-radius: 999px;
   border: 1px solid var(--line);
   white-space: nowrap;
+  cursor: pointer;
 }
 .wf-chip-masuk {
   background: rgba(2, 132, 199, 0.14);
@@ -6658,6 +6663,11 @@ body.mc-bb-rotated-css .mc-bb-filter-bar {
   background: rgba(239, 68, 68, 0.13);
   border-color: rgba(239, 68, 68, 0.5);
   color: var(--danger);
+}
+.wf-chip-office-off {
+  background: rgba(45, 212, 191, 0.14);
+  border-color: rgba(45, 212, 191, 0.5);
+  color: #2dd4bf;
 }
 .wf-chip-none {
   color: var(--text-muted);
@@ -6705,10 +6715,10 @@ body.mc-bb-rotated-css .mc-bb-filter-bar {
   border: 1px solid transparent;
 }
 
-/* Tombol Aksi Cepat Absensi (Masuk / Telat / Libur) */
+/* Tombol Aksi Cepat Absensi (Masuk / Telat / Libur / Libur Kantor) */
 .wf-action-buttons {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 6px;
   width: 100%;
 }
@@ -6745,6 +6755,11 @@ body.mc-bb-rotated-css .mc-bb-filter-bar {
   background: var(--danger);
   border-color: var(--danger);
   color: #fff;
+}
+.wf-action-office-off {
+  background: #0f766e;
+  border-color: #14b8a6;
+  color: #f0fdfa;
 }
 .wf-table-header-left {
   display: flex;
@@ -6807,6 +6822,10 @@ body.mc-bb-rotated-css .mc-bb-filter-bar {
   border-color: rgba(239, 68, 68, 0.35);
   background: rgba(239, 68, 68, 0.08);
 }
+.wf-quick-collapsed-bar.is-libur_kantor {
+  border-color: rgba(45, 212, 191, 0.42);
+  background: rgba(20, 184, 166, 0.1);
+}
 .wf-quick-collapsed-left {
   display: flex;
   align-items: center;
@@ -6822,6 +6841,7 @@ body.mc-bb-rotated-css .mc-bb-filter-bar {
 .wf-quick-collapsed-bar.is-masuk .wf-quick-collapsed-icon { color: #0284c7; }
 .wf-quick-collapsed-bar.is-terlambat .wf-quick-collapsed-icon { color: #d97706; }
 .wf-quick-collapsed-bar.is-libur .wf-quick-collapsed-icon { color: var(--danger); }
+.wf-quick-collapsed-bar.is-libur_kantor .wf-quick-collapsed-icon { color: #2dd4bf; }
 .wf-quick-collapsed-text {
   font-size: 11.5px;
   font-weight: 700;
@@ -7230,6 +7250,11 @@ body.wf-standalone-mode #wfPane-notes.active {
   background: var(--danger);
   color: #fff;
   box-shadow: 0 4px 14px rgba(239, 68, 68, 0.3);
+}
+.wf-remind-office-off {
+  background: #0f766e;
+  color: #f0fdfa;
+  box-shadow: 0 4px 14px rgba(20, 184, 166, 0.3);
 }
 .wf-remind-close {
   margin-top: 12px;
