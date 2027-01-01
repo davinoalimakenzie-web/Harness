@@ -13,6 +13,8 @@
   var ANGSURAN_KEY = 'calm_workflow_angsuran_plan';
   var WIFI_AUTO_KEY = 'calm_workflow_wifi_auto';
   var WIFI_EDGE_URL = 'https://tpolunkalvyrrwodvdov.supabase.co/functions/v1/wifi-checkin';
+  var PRESENCE_EDGE_URL = 'https://tpolunkalvyrrwodvdov.supabase.co/functions/v1/presence-checkin';
+  var JARVIS_SSIDS = ['LIA MUA 2', 'LIA MUA 3'];
   var LOKASI_AUTO_KEY = 'calm_workflow_lokasi_auto_cek'; // per perangkat: tanggal terakhir dicek
   var TOKO_LAT = -6.8121471; // Intika Gadget, Wergu Kulon
   var TOKO_LNG = 110.8423637;
@@ -1718,6 +1720,9 @@
   var _wifiRegenArmed = false;
   var _wifiTestConfirmTimer = null;
   var _wifiTestArmed = false;
+  var _jarvisToken = '';
+  var _jarvisStatus = 'belum-dimuat'; // belum-dimuat|memuat|siap|gagal
+  var _jarvisSelectedSsid = JARVIS_SSIDS[1];
 
   function genWifiToken() {
     var bytes = new Uint8Array(24);
@@ -1828,6 +1833,30 @@
       }
       return tokenLokal;
     }).catch(function () { _wifiTokenServerJalan = false; return ''; });
+  }
+
+  /* Jarvis Rumah: token presence di baris vault terpisah
+     presence_home_token; panel hanya menyalin URL bertoken di dalam
+     aplikasi sesudah PIN, token tidak pernah lewat chat. */
+  var _jarvisTokenJalan = false;
+  function muatTokenJarvis() {
+    if (_jarvisTokenJalan) return Promise.resolve(_jarvisToken);
+    if (!w.Supa || typeof w.Supa.vaultGet !== 'function') { _jarvisStatus = 'gagal'; return Promise.resolve(''); }
+    _jarvisTokenJalan = true; _jarvisStatus = 'memuat';
+    return w.Supa.vaultGet('presence_home_token').then(function (r) {
+      _jarvisTokenJalan = false;
+      var t = (r && r.ok && r.found && r.isi && typeof r.isi.token === 'string') ? r.isi.token.trim() : '';
+      if (t && t.length >= 16) { _jarvisToken = t; _jarvisStatus = 'siap'; }
+      else { _jarvisStatus = 'gagal'; }
+      if (_wifiModalOpen) renderWifiModal();
+      return _jarvisToken;
+    }).catch(function () { _jarvisTokenJalan = false; _jarvisStatus = 'gagal'; if (_wifiModalOpen) renderWifiModal(); return ''; });
+  }
+  function buildJarvisUrl(ssid, action) {
+    if (!_jarvisToken) return '';
+    var u = PRESENCE_EDGE_URL + '?token=' + encodeURIComponent(_jarvisToken) + '&ssid=' + encodeURIComponent(ssid || JARVIS_SSIDS[0]);
+    if (action) u += '&action=' + encodeURIComponent(action);
+    return u;
   }
 
   function evaluateWifiNowWib() {
@@ -2247,6 +2276,26 @@
         '</div>' +
       '</div>' +
       '<div class="wf-wifi-sec">' +
+        '<div class="wf-wifi-sec-title">Jarvis Rumah (Sambutan Saat Pulang)</div>' +
+        '<p class="wf-wifi-rule">Saat HP tersambung Wi-Fi rumah <b>LIA MUA 2</b> (lantai bawah) atau <b>LIA MUA 3</b> (lantai atas), MacroDroid memanggil webhook ini dan Nava menyambutmu di WhatsApp dengan tawaran kebutuhan. Cooldown 4 jam, jam tenang 22.00–05.00 tercatat tanpa menyapa. Token hanya disalin dari panel ini, jangan kirim lewat chat.</p>' +
+        '<div class="wf-wifi-ssid-tabs">' +
+          JARVIS_SSIDS.map(function (s) {
+            return '<button type="button" class="wf-wifi-ssid-tab ' + (_jarvisSelectedSsid === s ? 'active' : '') + '" data-wf-jarvis-ssid="' + escHtml(s) + '">' + escHtml(s) + '</button>';
+          }).join('') +
+        '</div>' +
+        '<textarea class="wf-wifi-url-box" id="wfJarvisUrlBox" readonly rows="3" aria-label="URL Jarvis Rumah">' + escHtml(_jarvisStatus === 'siap' ? buildJarvisUrl(_jarvisSelectedSsid) : (_jarvisStatus === 'gagal' ? 'Token Jarvis belum terbaca. Tutup-buka panel ini sesudah sinkron.' : 'Memuat token Jarvis dari server...')) + '</textarea>' +
+        '<div class="wf-wifi-actions">' +
+          '<button type="button" class="btn primary wf-wifi-btn-copy" id="wfBtnCopyJarvisUrl">Salin URL Jarvis Pulang</button>' +
+          '<button type="button" class="btn wf-wifi-btn-ping" id="wfBtnCopyJarvisPergi">Salin URL Jarvis Pergi</button>' +
+        '</div>' +
+        '<ol class="wf-wifi-steps">' +
+          '<li>MacroDroid: Tambah Makro, nama <code>Jarvis Pulang</code>.</li>' +
+          '<li><b>Pemicu</b>: Connectivity → Wi-Fi State Change → Connected to Network → pilih <code>LIA MUA 2</code> dan <code>LIA MUA 3</code>.</li>' +
+          '<li><b>Tindakan</b>: HTTP Request → GET → tempel URL Jarvis Pulang hasil salinan di atas, simpan, pastikan makro aktif.</li>' +
+          '<li>Opsional makro <code>Jarvis Pergi</code>: pemicu Disconnected from Network dua SSID itu, tindakan HTTP GET URL Jarvis Pergi.</li>' +
+        '</ol>' +
+      '</div>' +
+      '<div class="wf-wifi-sec">' +
         '<div class="wf-wifi-sec-title">Panduan Singkat Pemasangan</div>' +
         '<div class="wf-wifi-guide-tabs">' +
           '<button type="button" class="wf-wifi-guide-tab ' + (_wifiGuideTab === 'macrodroid' ? 'active' : '') + '" data-wf-wifi-guide="macrodroid">MacroDroid</button>' +
@@ -2369,6 +2418,7 @@
     modal.setAttribute('aria-hidden', 'false');
     renderWifiModal();
     muatTokenWifiServer();
+    muatTokenJarvis();
     if (_wifiEdgeStatus === 'unknown') checkWifiEdgeHealth(false);
     syncLocalServerWifiOpportunistic();
     if (w.PushMgr && typeof w.PushMgr.syncNow === 'function') {
@@ -2573,6 +2623,22 @@
             jalankanAutoAbsenLokasi();
           }
           renderWifiModal();
+          return;
+        }
+        var jarvisSsidBtn = e.target.closest('[data-wf-jarvis-ssid]');
+        if (jarvisSsidBtn) {
+          _jarvisSelectedSsid = jarvisSsidBtn.getAttribute('data-wf-jarvis-ssid') || JARVIS_SSIDS[0];
+          renderWifiModal();
+          return;
+        }
+        if (e.target.closest('#wfBtnCopyJarvisUrl')) {
+          if (_jarvisToken) copyWifiText(buildJarvisUrl(_jarvisSelectedSsid), 'URL Jarvis Pulang ' + _jarvisSelectedSsid + ' disalin!');
+          else { muatTokenJarvis(); if (w.App && w.App.toast) w.App.toast('Token Jarvis sedang dimuat, coba salin lagi sebentar.', 2800); }
+          return;
+        }
+        if (e.target.closest('#wfBtnCopyJarvisPergi')) {
+          if (_jarvisToken) copyWifiText(buildJarvisUrl(_jarvisSelectedSsid, 'disconnected'), 'URL Jarvis Pergi ' + _jarvisSelectedSsid + ' disalin!');
+          else { muatTokenJarvis(); if (w.App && w.App.toast) w.App.toast('Token Jarvis sedang dimuat, coba salin lagi sebentar.', 2800); }
           return;
         }
         if (e.target.closest('#wfBtnPingWifiEdge')) {
