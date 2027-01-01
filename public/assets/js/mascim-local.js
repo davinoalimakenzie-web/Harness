@@ -2298,7 +2298,7 @@
     }
 
     // Pengembalian khusus dari Done Diambil -> Done untuk revisi nota:
-    // wajib validasi PIN Owner (1234) dan alasan revisi yang wajib diisi.
+    // wajib validasi PIN aplikasi owner dan alasan revisi yang wajib diisi.
     var isRevisionRevert = (prevStatus === 'Done Diambil' && status === 'Done');
     var revReason = '';
     if (isRevisionRevert) {
@@ -3079,28 +3079,11 @@
   /* ------------------------------------------------------------
      Cashflow
      ------------------------------------------------------------ */
-  function getLocalOwnerPin() {
-    var pin = '1234';
-    try {
-      var raw = w.localStorage ? w.localStorage.getItem('nava_ronce_data_v2') : null;
-      if (raw) {
-        var d = JSON.parse(raw);
-        if (d && Array.isArray(d.users)) {
-          var o = d.users.filter(function (u) { return u && u.role === 'owner'; })[0];
-          if (o && o.pin) pin = String(o.pin).trim();
-        }
-      }
-    } catch (ePin) {}
-    return pin || '1234';
-  }
-
   function isLocalOwnerAuthorized(obj) {
     obj = obj || {};
-    if (w.AppLock && typeof w.AppLock.isEnabled === 'function' && w.AppLock.isEnabled()) {
-      return !!(obj.owner_ticket && typeof w.AppLock.verifyOwnerTicket === 'function' && w.AppLock.verifyOwnerTicket(obj.owner_ticket));
-    }
-    var pinVal = String(obj.owner_pin != null ? obj.owner_pin : (obj.pin != null ? obj.pin : '')).trim();
-    return !!(pinVal && pinVal === getLocalOwnerPin());
+    return !!(obj.owner_ticket && w.AppLock &&
+      typeof w.AppLock.verifyOwnerTicket === 'function' &&
+      w.AppLock.verifyOwnerTicket(obj.owner_ticket));
   }
 
   function addCashflowEntry(e) {

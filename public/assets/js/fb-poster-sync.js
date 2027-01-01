@@ -76,7 +76,13 @@
       // konfigurasi fbposter_data di server. Penjaga kedua di
       // Supa.vaultPut (pull awal + nyaris kosong).
       if (!hasil || !hasil.ok) return false;
-      return w.Supa.vaultPut(KEY, UI()._doc());
+      var dokumen = JSON.parse(JSON.stringify(UI()._doc() || {}));
+      (dokumen.accounts || []).forEach(function (a) {
+        delete a.cookieStr; delete a.cookie; delete a.pass;
+        delete a.password; delete a.email;
+      });
+      delete dokumen.cookieStr; delete dokumen.pass; delete dokumen.password;
+      return w.Supa.vaultPut(KEY, dokumen);
     }).then(function () {
       sedangKirim = false;
     }).catch(function () { sedangKirim = false; });

@@ -295,17 +295,33 @@
     return 'fb:' + (h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0');
   }
 
-  function hashPin(salt, pin) {
+  var PBKDF2_ITER = 310000;
+  function hashPinLama(salt, pin) {
     var input = String(salt) + '::alima-lock::' + String(pin);
     if (w.crypto && w.crypto.subtle && typeof w.TextEncoder === 'function') {
       var data = new w.TextEncoder().encode(input);
       return w.crypto.subtle.digest('SHA-256', data).then(function (buf) {
         return 's256:' + bytesToHex(new Uint8Array(buf));
-      }).catch(function () {
-        return fallbackHash(input);
-      });
+      }).catch(function () { return fallbackHash(input); });
     }
     return Promise.resolve(fallbackHash(input));
+  }
+  /* Hash PIN baru: PBKDF2-HMAC-SHA256 310.000 iterasi, salt acak.
+     Tanpa crypto.subtle (konteks tidak aman) MENOLAK membuat hash
+     lemah baru — lebih baik gagal jelas daripada PIN mudah ditebak. */
+  function hashPin(salt, pin) {
+    if (!(w.crypto && w.crypto.subtle && typeof w.TextEncoder === 'function')) {
+      return Promise.reject(new Error('crypto-tidak-tersedia'));
+    }
+    return w.crypto.subtle.importKey('raw',
+      new w.TextEncoder().encode('alima-lock::' + String(pin)),
+      'PBKDF2', false, ['deriveBits']).then(function (key) {
+      return w.crypto.subtle.deriveBits(
+        { name: 'PBKDF2', salt: new w.TextEncoder().encode(String(salt)),
+          iterations: PBKDF2_ITER, hash: 'SHA-256' }, key, 256);
+    }).then(function (buf) {
+      return 'pbkdf2:' + PBKDF2_ITER + ':' + bytesToHex(new Uint8Array(buf));
+    });
   }
 
   function constantEqual(a, b) {
@@ -318,8 +334,23 @@
 
   function verifyPin(pin) {
     if (!cfg.pinSalt || !cfg.pinHash) return Promise.resolve(false);
-    return hashPin(cfg.pinSalt, pin).then(function (h) {
-      return constantEqual(h, cfg.pinHash);
+    if (String(cfg.pinHash).indexOf('pbkdf2:') === 0) {
+      return hashPin(cfg.pinSalt, pin).then(function (h) {
+        return constantEqual(h, cfg.pinHash);
+      }).catch(function () { return false; });
+    }
+    /* Hash lama (SHA-256 satu putaran): verifikasi, lalu UPGRADE
+       ke PBKDF2 dengan salt baru dan dorong ke cloud. PIN salah
+       tidak mengubah apa pun. */
+    return hashPinLama(cfg.pinSalt, pin).then(function (h) {
+      if (!constantEqual(h, cfg.pinHash)) return false;
+      var saltBaru = randomSaltHex();
+      return hashPin(saltBaru, pin).then(function (hBaru) {
+        cfg.pinSalt = saltBaru; cfg.pinHash = hBaru;
+        cfg.updatedAt = new Date().toISOString();
+        saveCfgLocal(); pushCfgToCloud();
+        return true;
+      }).catch(function () { return true; });
     });
   }
 
@@ -983,7 +1014,7 @@
         return;
       }
       var newSalt = randomSaltHex();
-      hashPin(newSalt, pin).then(function (newHash) {
+      hashPin(newSalt, pin).catch(function () { setStatus('Perangkat tidak mendukung enkripsi aman', 'danger'); return null; }).then(function (newHash) { if (!newHash) return;
         var wasEnabled = cfg.enabled;
         cfg.enabled = true;
         cfg.pinLength = state.pendingLen;

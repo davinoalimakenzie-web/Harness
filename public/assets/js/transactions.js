@@ -234,21 +234,6 @@
       });
   }
 
-  function getOwnerPin() {
-    var pin = '1234';
-    try {
-      var raw = localStorage.getItem('nava_ronce_data_v2');
-      if (raw) {
-        var d = JSON.parse(raw);
-        if (d && Array.isArray(d.users)) {
-          var o = d.users.find(function (u) { return u.role === 'owner'; });
-          if (o && o.pin) pin = String(o.pin).trim();
-        }
-      }
-    } catch (e) {}
-    return pin;
-  }
-
   function sheetOutBon() {
     bankSheet('Out / Bon Kas Darurat',
       '<p class="nb-hint">Pengeluaran biasa atau bon operasional. ' +
@@ -305,7 +290,7 @@
       '<div style="background:rgba(16,185,129,0.1);border:1px solid rgba(52,211,153,0.34);border-radius:10px;padding:10px 12px;margin-bottom:12px;">' +
         '<span style="font-size:12px;font-weight:700;color:#34d399;display:block;">🔒 Khusus Kas Sedekah · Kunci Owner</span>' +
         '<span style="font-size:11.5px;color:var(--text);display:block;margin-top:2px;">Tambah (<b>In</b>) atau keluar (<b>Out</b>) manual hanya berlaku pada <b>Kas Sedekah</b> dan wajib diverifikasi dengan ' +
-          (useUnifiedLock ? '<b>PIN login / sidik jari</b>.' : '<b>PIN Owner</b> serta <b>Alasan / Keterangan</b>.') + '</span>' +
+          (useUnifiedLock ? '<b>PIN login / sidik jari</b>.' : '<b>PIN aplikasi</b> (aktifkan dulu di Lainnya &gt; Keamanan).') + '</span>' +
       '</div>' +
       '<div class="row-2" id="nbSDHDir" style="margin-bottom:10px;">' +
         '<button type="button" class="chip on" data-sdhdir="in">＋ In Kas Sedekah</button>' +
@@ -319,8 +304,7 @@
       '<input id="nbSDHDate" type="date" value="' + S.todayStr() + '"></label>' +
       (useUnifiedLock
         ? '<p class="hint" style="margin-top:10px;font-size:11.5px;color:#34d399;">Saat menyimpan, layar PIN &amp; sidik jari (Finger on Display) akan muncul otomatis.</p>'
-        : '<label class="field" style="margin-top:10px;"><span class="lbl">🔑 Kunci PIN Owner *</span>' +
-          '<input type="password" id="nbSDHPin" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="Masukkan PIN Owner"></label>') +
+        : '<p class="hint" style="margin-top:10px;font-size:11.5px;color:#f59e0b;">PIN aplikasi belum aktif. Aktifkan dulu di Lainnya &gt; Keamanan — PIN owner lama sudah tidak berlaku.</p>') +
       '<p class="err hidden" id="nbSDHErr" style="margin-top:8px;font-size:12px;"></p>',
       function (body) {
         var dir = 'in';
@@ -368,7 +352,6 @@
               kind: 'manual_sdh'
             };
             if (authPayload.owner_ticket) entry.owner_ticket = authPayload.owner_ticket;
-            if (authPayload.owner_pin) entry.owner_pin = authPayload.owner_pin;
             w.NavaBank.add(entry);
             w.App.closeSheet();
             if (w.App.toast) {
@@ -404,14 +387,7 @@
             return;
           }
 
-          var pin = (pinInp && pinInp.value ? pinInp.value : '').trim();
-          if (!pin) { showSdhErr('PIN Owner wajib diisi'); if (pinInp) pinInp.focus(); return; }
-          if (pin !== getOwnerPin()) {
-            showSdhErr('PIN Owner salah! Akses ditolak.');
-            if (pinInp) { pinInp.value = ''; pinInp.focus(); }
-            return;
-          }
-          commitSdh(desc, amt, { owner_pin: pin });
+          showSdhErr('Aktifkan PIN aplikasi dulu (Lainnya > Keamanan). PIN owner lama sudah tidak berlaku.');
         });
         body.appendChild(btn);
       });
