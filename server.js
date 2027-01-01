@@ -1064,8 +1064,8 @@ const MAPS_TARGET_PLACE = {
   radiusMeters: 500.0,
   fallbackUrl: 'https://www.google.com/maps/place/Intika+Gadget+(Servis+HP)/@-6.8123034,110.8419787,15z/data=!4m6!3m5!1s0x2e70c52dd2ca2039:0x89c4d0ccdb60b36c!8m2!3d-6.8121471!4d110.8423637!16s%2Fg%2F11tjvfbtd3'
 };
-const MAPS_CACHE_TTL_MS = 10 * 60 * 1000;
-const MAPS_FORCE_COOLDOWN_MS = 15 * 1000;
+const MAPS_CACHE_TTL_MS = 60 * 1000;
+const MAPS_FORCE_COOLDOWN_MS = 3 * 1000;
 const MAPS_QUOTA_HELP_URL = 'https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors';
 let mapsStatsCache = null;
 let mapsStatsFetchedAt = 0;
