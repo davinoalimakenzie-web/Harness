@@ -1469,18 +1469,37 @@ button.item .item-sub{ margin-top:3px; }
 .keypad.in .key-del-svg,
 .keypad:not(.out) .key-del-svg{ stroke:#22c55e; }
 
-/* Tombol = (baris 4 kanan, ikon saja, hitung tanpa menyimpan) */
-.keypad .key-eq{
+/* Default tombol OK (merentang 2 baris) untuk kalkulator lain seperti Servis HP */
+.keypad .key-ok{
+  grid-column:4; grid-row:4 / span 2;
+  height:100%; min-height:124px;
+  background:#0ea5e9 !important; color:#ffffff !important;
+  border-radius:0; display:grid; place-items:center;
+}
+.keypad .key-ok:active{ background:#0284c7 !important; }
+.keypad .key-ok:disabled{ opacity:.4; cursor:default; }
+.key-arrow-svg{ width:30px; height:30px; stroke:#ffffff !important; }
+
+/* Kunci posisi baris 4 & 5 khusus numpad Tambah Transaksi (#txKeypad) */
+#txKeypad .key[data-k="1"]{ grid-column:1; grid-row:4; }
+#txKeypad .key[data-k="2"]{ grid-column:2; grid-row:4; }
+#txKeypad .key[data-k="3"]{ grid-column:3; grid-row:4; }
+#txKeypad .key-eq,
+#txKeypad .key[data-k="="]{
   grid-column:4; grid-row:4;
-  height:62px;
+  height:62px; min-height:0;
   background:#0369a1 !important; color:#ffffff !important;
   border-radius:0; display:grid; place-items:center;
 }
-.keypad .key-eq:active{ background:#075985 !important; }
+#txKeypad .key-eq:active,
+#txKeypad .key[data-k="="]:active{ background:#075985 !important; }
 .key-eq-svg{ width:26px; height:26px; stroke:#ffffff !important; }
 
-/* Tombol ENTER (baris 5 kanan, simpan transaksi) */
-.keypad .key-ok{
+#txKeypad .key[data-k="0"]{ grid-column:1; grid-row:5; }
+#txKeypad .key[data-k="000"]{ grid-column:2; grid-row:5; }
+#txKeypad .key[data-k="%"]{ grid-column:3; grid-row:5; }
+#txKeypad .key-ok,
+#txKeypad .key[data-k="ok"]{
   grid-column:4; grid-row:5;
   height:62px; min-height:0;
   background:#0ea5e9 !important; color:#ffffff !important;
@@ -1488,9 +1507,6 @@ button.item .item-sub{ margin-top:3px; }
   font-size:15px; font-weight:800; letter-spacing:.06em;
   line-height:1;
 }
-.keypad .key-ok:active{ background:#0284c7 !important; }
-.keypad .key-ok:disabled{ opacity:.4; cursor:default; }
-.key-arrow-svg{ width:30px; height:30px; stroke:#ffffff !important; }
 
 /* ---------- Baris GAMBAR & Lightbox pada Detail Transaksi ---------- */
 .r-row.r-row-img{
@@ -1648,6 +1664,8 @@ button.item .item-sub{ margin-top:3px; }
   .tx-amount{ font-size:34px; }
   .key{ height:52px; font-size:23px; }
   .key-ok{ min-height:104px; }
+  #txKeypad .key-eq,
+  #txKeypad .key-ok{ height:52px; min-height:0; font-size:14px; }
   .cat-tile{ padding:8px 3px; }
   .cat-tile-ico{ font-size:19px; }
 }
