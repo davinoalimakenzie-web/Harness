@@ -1874,7 +1874,7 @@
     var meta = $('#rekapHeroMeta');
     if (meta) {
       meta.textContent = isPaidFilter
-        ? (filteredTasks.length + ' garapan sudah lunas · Garapan Owner otomatis masuk Cashflow & 10% Kas Wajib Dana Bank')
+        ? (filteredTasks.length + ' garapan sudah lunas · Garapan Owner otomatis masuk Cashflow & 10% Kas Wajib Dana Kas')
         : (filteredTasks.length + ' garapan menunggu pelunasan (Mitra & Owner)');
     }
 

@@ -683,9 +683,9 @@
           '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">' +
             '<div style="display:flex;align-items:center;gap:8px;">' +
               '<button id="dashPrevMonth" class="icon-btn sm" aria-label="Bulan Sebelumnya" style="width:32px;height:32px;font-size:18px;background:#1f2824;border:1px solid #2c3a34;border-radius:8px;color:#e8f0ec;cursor:pointer;">‹</button>' +
-              '<div>' +
+              '<div style="text-align:center;">' +
                 '<strong id="dashMonthLabel" style="font-size:14px;font-weight:750;display:block;line-height:1.2;color:#e8f0ec;">' + esc(monthLabel(ymCurrent)) + '</strong>' +
-                '<strong id="dashMonthNet" class="' + (saldoBulanIni >= 0 ? 'pos' : 'neg') + '" style="font-size:16px;font-weight:800;display:block;line-height:1.2;margin-top:3px;">' + rupiah(saldoBulanIni) + '</strong>' +
+                '<strong id="dashMonthNet" class="' + (saldoBulanIni >= 0 ? 'pos' : 'neg') + '" style="font-size:16px;font-weight:800;display:block;line-height:1.2;margin-top:3px;text-align:center;">' + rupiah(saldoBulanIni) + '</strong>' +
                 '<span style="font-size:9.5px;color:#8fa39a;display:block;">Saldo Cashflow Bulan Ini</span>' +
               '</div>' +
               '<button id="dashNextMonth" class="icon-btn sm" aria-label="Bulan Berikutnya" style="width:32px;height:32px;font-size:18px;background:#1f2824;border:1px solid #2c3a34;border-radius:8px;color:#e8f0ec;cursor:pointer;">›</button>' +
@@ -693,7 +693,7 @@
             '<div style="text-align:right;">' +
               '<span style="font-size:10px;color:#8fa39a;text-transform:uppercase;letter-spacing:.5px;display:block;">Total Saldo Akumulasi</span>' +
               '<strong id="dashTotalAvail" class="' + (saldoAkumulasi >= 0 ? 'pos' : 'neg') + '" style="font-size:16.5px;font-weight:800;display:block;line-height:1.2;">' + rupiah(saldoAkumulasi) + '</strong>' +
-              '<div class="mc-hero-sub" style="margin-top:3px;font-size:11px;">Dana Bank: ' + rupiah(d.saldoBank || 0) + '</div>' +
+              '<div class="mc-hero-sub" style="margin-top:3px;font-size:11px;">Dana Kas: ' + rupiah(d.saldoBank || 0) + '</div>' +
             '</div>' +
           '</div>' +
         '</div>' +
@@ -3615,8 +3615,8 @@
 
       if (o.bankUsed > 0) {
         html += '<div class="mc-money" style="margin-top:6px">' +
-          '<div><span>Dipakai dari Dana Bank</span><b class="neg">' + rupiah(o.bankUsed) + '</b></div>' +
-          '<div><span>Status Dana Bank</span><b class="pos">Lunas</b></div>' +
+          '<div><span>Dipakai dari Dana Kas</span><b class="neg">' + rupiah(o.bankUsed) + '</b></div>' +
+          '<div><span>Status Dana Kas</span><b class="pos">Lunas</b></div>' +
         '</div>';
       }
 
@@ -3722,7 +3722,7 @@
       // Dana Bank
       if (o.bankUsed > 0) {
         var bankSisa = o.bankUsed - o.bankReturned;
-        html += '<div class="mc-money" style="margin-top:6px"><div><span>Dipakai dari Dana Bank</span><b class="neg">' + rupiah(o.bankUsed) + '</b></div>' +
+        html += '<div class="mc-money" style="margin-top:6px"><div><span>Dipakai dari Dana Kas</span><b class="neg">' + rupiah(o.bankUsed) + '</b></div>' +
           '<div><span>Sudah dikembalikan</span><b class="pos">' + rupiah(o.bankReturned) + '</b></div></div>';
       }
 
@@ -3852,7 +3852,7 @@
     var useUnifiedRev = !!(w.AppLock && typeof w.AppLock.isEnabled === 'function' && w.AppLock.isEnabled() && typeof w.AppLock.verifyOwner === 'function');
     sheetOrWarn('Kembalikan ke Done (Revisi Nota)',
       '<div class="mc-pin-dialog">' +
-        '<p class="mc-hint">Status nota akan dikembalikan dari <b>Done Diambil</b> ke <b>Done</b> agar nota bisa direvisi. Pencatatan pelunasan akhir (Cashflow Alima &amp; Dana Bank) akan dibatalkan otomatis sampai nota diselesaikan ulang.</p>' +
+        '<p class="mc-hint">Status nota akan dikembalikan dari <b>Done Diambil</b> ke <b>Done</b> agar nota bisa direvisi. Pencatatan pelunasan akhir (Cashflow Alima &amp; Dana Kas) akan dibatalkan otomatis sampai nota diselesaikan ulang.</p>' +
         '<div>' +
           '<span class="mc-lbl">Pilih cepat alasan (opsional):</span>' +
           '<div class="mc-reason-chips" id="dRevChips">' + chipHtml + '</div>' +
@@ -5799,7 +5799,7 @@
           '<select class="mc-inp" id="cfMethod">' + metodeOpts + '</select></label>' +
       '</div>' +
       splitBoxHtml +
-      '<p class="mc-hint sm" style="margin-top:8px;">Setelah dikonfirmasi, nota menjadi <b>Done Diambil</b> dan Dana Bank nota ini otomatis lunas.</p>',
+      '<p class="mc-hint sm" style="margin-top:8px;">Setelah dikonfirmasi, nota menjadi <b>Done Diambil</b> dan Dana Kas nota ini otomatis lunas.</p>',
       function (body) {
         var metSel = $('#cfMethod');
         var splitBox = $('#cfSplitBox');
@@ -6014,9 +6014,9 @@
       '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">' +
         '<div style="display:flex;align-items:center;gap:8px;">' +
           '<button id="cfPrevMonth" class="icon-btn sm" aria-label="Bulan Sebelumnya" style="width:32px;height:32px;font-size:18px;background:#1f2824;border:1px solid #2c3a34;border-radius:8px;color:#e8f0ec;cursor:pointer;">‹</button>' +
-          '<div>' +
+          '<div style="text-align:center;">' +
             '<strong id="cfMonthLabel" style="font-size:14.5px;font-weight:750;display:block;line-height:1.2;color:#e8f0ec;">' + esc(monthLabel(M.cfYM || ymOf(hariIni()))) + '</strong>' +
-            '<strong id="cfMonthNet" style="font-size:15.5px;font-weight:750;display:block;line-height:1.2;margin-top:3px;color:' + (monthBal >= 0 ? '#30d97a' : '#ff6369') + ';">' + rupiah(monthBal) + '</strong>' +
+            '<strong id="cfMonthNet" style="font-size:15.5px;font-weight:750;display:block;line-height:1.2;margin-top:3px;color:' + (monthBal >= 0 ? '#30d97a' : '#ff6369') + ';text-align:center;">' + rupiah(monthBal) + '</strong>' +
           '</div>' +
           '<button id="cfNextMonth" class="icon-btn sm" aria-label="Bulan Berikutnya" style="width:32px;height:32px;font-size:18px;background:#1f2824;border:1px solid #2c3a34;border-radius:8px;color:#e8f0ec;cursor:pointer;">›</button>' +
         '</div>' +
@@ -6109,7 +6109,7 @@
           '<div class="mc-cf-del-top"><b>' + esc(cfLabel(entry.entryType)) + '</b><b class="' + (entry.moneyIn ? 'pos' : 'neg') + '">' + esc(nomText) + '</b></div>' +
           '<div class="mc-cf-del-meta">' + tgl(entry.entryDate) + (entry.description ? ' · ' + esc(entry.description) : '') + '</div>' +
         '</div>' +
-        '<p class="mc-warn" style="margin:0;">Menghapus transaksi ini akan <b>menghapus permanen</b> entri ini sekaligus <b>mencabut mutasi terkait</b> pada Cashflow Mas Cim, Cashflow Alima, dan Dana Bank.</p>' +
+        '<p class="mc-warn" style="margin:0;">Menghapus transaksi ini akan <b>menghapus permanen</b> entri ini sekaligus <b>mencabut mutasi terkait</b> pada Cashflow Mas Cim, Cashflow Alima, dan Dana Kas.</p>' +
         '<div>' +
           '<span class="mc-lbl">Pilih cepat alasan / keterangan (wajib):</span>' +
           '<div class="mc-reason-chips" id="cfDelChips">' + chipHtml + '</div>' +
@@ -6182,7 +6182,7 @@
         api('DELETE', '/api/mascim/cashflow/' + encodeURIComponent(entry.id), payload).then(function () {
           tutupSheet();
           if (w.TG && w.TG.haptic) w.TG.haptic('success');
-          toast('Transaksi dihapus & mutasi Cashflow Alima / Dana Bank dicabut');
+          toast('Transaksi dihapus & mutasi Cashflow Alima / Dana Kas dicabut');
           if (M.view === 'home') reload();
           else { loadMoney(); reload(); }
         }).catch(function (er) {
@@ -6732,7 +6732,7 @@
         var orderId = (M.current && M.current.id) || M.id;
         sheetOrWarn('Hapus Sparepart',
           '<p class="mc-hint">Hapus sparepart <b>' + esc(nm) + '</b> dari nota ini?<br>' +
-          'Modal part akan dikembalikan ke Dana Bank (1x pencatatan).</p>',
+          'Modal part akan dikembalikan ke Dana Kas (1x pencatatan).</p>',
           function (body) {
             var b = document.createElement('button');
             b.className = 'mc-primary danger';

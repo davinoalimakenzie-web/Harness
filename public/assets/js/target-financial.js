@@ -652,7 +652,7 @@
     return '' +
       '<div class="tf-stack">' +
         '<div class="tf-card">' +
-          '<div class="tf-sec-head tight"><div><h2>Pengaturan Sistem Closed-Loop</h2><p class="tf-sec-sub">Konfigurasi disinkronkan ke cloud tanpa mengubah aturan Dana Bank</p></div></div>' +
+          '<div class="tf-sec-head tight"><div><h2>Pengaturan Sistem Closed-Loop</h2><p class="tf-sec-sub">Konfigurasi disinkronkan ke cloud tanpa mengubah aturan Dana Kas</p></div></div>' +
           '<div class="tf-form-grid">' +
             '<label class="tf-fld"><span>Nama Pemilik (Sapaan)</span><input type="text" id="tfProfName" maxlength="40" value="' + esc(rep.ownerName) + '"></label>' +
             '<label class="tf-fld"><span>Buffer Tahunan Support Bulanan (%)</span><input type="number" id="tfProfReserve" min="0" max="80" value="' + rep.reservePct + '"></label>' +
@@ -669,9 +669,9 @@
         '</div>' +
 
         '<div class="tf-card">' +
-          '<div class="tf-sec-head tight"><div><h2>Integrasi &amp; Keamanan Data</h2><p class="tf-sec-sub">Cashflow Alima &amp; Dana Bank tetap terjaga</p></div></div>' +
+          '<div class="tf-sec-head tight"><div><h2>Integrasi &amp; Keamanan Data</h2><p class="tf-sec-sub">Cashflow Alima &amp; Dana Kas tetap terjaga</p></div></div>' +
           '<p class="tf-note-p">1. Target Financial bersifat baca-saja (read-only): hanya mengambil bahan transaksi dari Cashflow Alima untuk memberi analisis &amp; saran. Satu-satunya jalur catat transaksi ada di Cashflow Alima.</p>' +
-          '<p class="tf-note-p">2. Saldo target menggunakan pembukuan khusus Target Financial sehingga aturan Dana Bank (5% Kas Darurat &amp; 5% Kas Sedekah) dan semua alur Cashflow Alima tetap utuh.</p>' +
+          '<p class="tf-note-p">2. Saldo target menggunakan pembukuan khusus Target Financial sehingga aturan Dana Kas (5% Kas Darurat &amp; 5% Kas Sedekah) dan semua alur Cashflow Alima tetap utuh.</p>' +
           '<p class="tf-note-p">3. Auto-Sweep Kebutuhan Anak &amp; Penutupan Defisit tampil sebagai simulasi tanpa memindahkan saldo riil.</p>' +
           '<div class="tf-split-2" style="margin-top:12px;">' +
             '<button type="button" class="tf-mini-btn" id="tfBtnResetDefault">Reset Aturan Bawaan</button>' +

@@ -9534,6 +9534,7 @@ body.tf-standalone-mode #app {
   font-weight: 750;
   margin-top: 5px;
   line-height: 1.25;
+  text-align: center;
 }
 
 .vb-fund-val.is-accent {
