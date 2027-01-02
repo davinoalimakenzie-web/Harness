@@ -432,6 +432,8 @@
   }
 
   /* ---------- Data teknisi ---------- */
+  function isInternal(t) { return !!(t && t.is_internal); }
+  function teknisiAsli() { return (state.teknisi || []).filter(function (t) { return !isInternal(t); }); }
   function statusTeknisi(t) {
     var sub = t.subscription || {};
     if (t.verifikasi_status === 'menunggu' || sub.status === 'menunggu_verifikasi') {
@@ -593,7 +595,7 @@
   }
   function hitungIssueMaintenance() {
     var total = 0;
-    (state.teknisi || []).forEach(function (t) {
+    teknisiAsli().forEach(function (t) {
       var st = statusTeknisi(t).kode;
       var note = state.maintNotes[t.id];
       var iss = note ? note.issue_status : 'normal';
@@ -645,7 +647,7 @@
   }
   function totalPendingKlaim() {
     var total = 0;
-    (state.teknisi || []).forEach(function (t) {
+    teknisiAsli().forEach(function (t) {
       if (t.klaimPending) total += 1;
     });
     return total;
@@ -1115,9 +1117,11 @@
         state.maintTersedia = maintNotesRes.ok ? true : (maintNotesRes.missing ? false : state.maintTersedia);
 
         state.hariServer = tanggalSaja(r[4]) || hariIniWib();
-        state.teknisi = shops.filter(function (shop) {
-          return !shop.is_internal;
-        }).map(function (shop) {
+        /* Akun internal/uji (mis. Burgundi Cell) TETAP tampil berlabel
+           INTERNAL agar pemilik bisa menguji, tetapi dikeluarkan dari
+           hitungan konter asli, KPI, omzet, klaim, dan tempo di bawah.
+           Promo aman di server: urutan_pelanggan internal tetap null. */
+        state.teknisi = shops.map(function (shop) {
           var klaim = klaimPerToko[shop.id] || [];
           var pending = klaim.filter(function (k) { return k.status === 'pending'; })[0] || null;
           var terakhirKlaim = klaim[0] || null;
@@ -1140,6 +1144,7 @@
             }).slice(0, 10)
           });
         }).sort(function (a, b) {
+          if (isInternal(a) !== isInternal(b)) return isInternal(a) ? 1 : -1;
           var urut = { menunggu: 0, terkunci: 1, trial: 2, aktif: 3 };
           var sa = statusTeknisi(a).kode;
           var sb = statusTeknisi(b).kode;
@@ -1605,7 +1610,7 @@
       var ym = d.getUTCFullYear() + '-' + ('0' + (d.getUTCMonth() + 1)).slice(-2);
       set[ym] = true;
     }
-    (state.teknisi || []).forEach(function (t) {
+    teknisiAsli().forEach(function (t) {
       (t.pembayaranList || []).forEach(function (p) {
         var b = tanggalSaja(p.dibayar_pada).slice(0, 7);
         if (/^\d{4}-\d{2}$/.test(b)) set[b] = true;
@@ -1628,7 +1633,7 @@
     var overdue = [];
     var soon = [];
 
-    state.teknisi.forEach(function (t) {
+    teknisiAsli().forEach(function (t) {
       var bayarList = t.pembayaranList || [];
       if (bayarList.length) {
         bayarList.forEach(function (p) {
@@ -1683,8 +1688,10 @@
     };
   }
   function ringkasan() {
-    var n = { total: state.teknisi.length, menunggu: 0, trial: 0, aktif: 0, terkunci: 0, pending: 0 };
+    var n = { total: 0, internal: 0, menunggu: 0, trial: 0, aktif: 0, terkunci: 0, pending: 0 };
     state.teknisi.forEach(function (t) {
+      if (isInternal(t)) { n.internal++; return; }
+      n.total++;
       var kode = statusTeknisi(t).kode;
       if (n[kode] != null) n[kode]++;
       if (t.klaimPending) n.pending++;
@@ -1694,17 +1701,21 @@
   function tersaring() {
     var q = state.cari.trim().toLowerCase();
     return state.teknisi.filter(function (t) {
+      if (isInternal(t) && state.filter !== 'semua') return false;
       if (state.filter === 'pending' && !t.klaimPending) return false;
       if (state.filter !== 'semua' && state.filter !== 'pending' &&
           statusTeknisi(t).kode !== state.filter) return false;
       if (!q) return true;
-      return [t.nama_teknisi, t.nama_aplikasi, t.whatsapp, t.alamat_kota]
+      return [t.nama_teknisi, t.nama_aplikasi, t.whatsapp, t.alamat_kota, isInternal(t) ? 'internal uji' : '']
         .join(' ').toLowerCase().indexOf(q) >= 0;
     });
   }
   function badgeStatus(t) {
     var s = statusTeknisi(t);
-    return '<span class="dp-status-txt dp-' + s.kelas + '">' + esc(s.label) + '</span>';
+    var internal = isInternal(t)
+      ? '<span class="dp-status-txt" style="background:#3b2f00;color:#ffd54a;border:1px solid #ffd54a">INTERNAL</span> '
+      : '';
+    return internal + '<span class="dp-status-txt dp-' + s.kelas + '">' + esc(s.label) + '</span>';
   }
   function navTabsHtml(ot) {
     var unread = totalUnreadChat();
@@ -1750,8 +1761,10 @@
       ' · Ref ' + esc(ref.code) +
       (ref.rewardedCount > 0 ? ' (+' + ref.bonusDaysTotal + ' hr)' : (ref.invited.length ? ' (' + ref.invited.length + ' diajak)' : '')) +
       '</span>' +
-      (t.klaimPending
-        ? '<span class="dp-alert dp-tabular">Klaim bayar pending ' + esc(rp(t.klaimPending.jumlah)) + '</span>' : '') +
+      (isInternal(t)
+        ? '<span class="dp-meta">Akun uji internal — tidak memakan promo &amp; tidak masuk omzet</span>'
+        : (t.klaimPending
+          ? '<span class="dp-alert dp-tabular">Klaim bayar pending ' + esc(rp(t.klaimPending.jumlah)) + '</span>' : '')) +
       (t.hapus_diminta_pada
         ? '<span class="dp-alert dp-alert-danger">Mengajukan hapus akun</span>' : '') +
       '</button>' +
@@ -1783,7 +1796,7 @@
         '<button type="button" class="btn ghost block dp-danger-btn" data-dp-tolak="' + esc(t.id) +
         '">Tolak &amp; Hapus Pendaftaran</button>';
     }
-    if (t.klaimPending) {
+    if (t.klaimPending && !isInternal(t)) {
       aksi += '<button type="button" class="btn primary block" data-dp-konfirmasi="' +
         esc(t.klaimPending.id) + '">Konfirmasi Bayar ' + esc(rp(t.klaimPending.jumlah)) +
         ' &amp; Tambah 30 Hari</button>';
@@ -1884,7 +1897,7 @@
         ? 'Terverifikasi' + (t.verifikasi_jalur ? ' via ' + t.verifikasi_jalur : '')
         : 'Menunggu OTP (trial jalan)') + '</dd></div>' +
       '<div><dt>Kota</dt><dd>' + esc(t.alamat_kota || '-') + '</dd></div>' +
-      '<div><dt>Urutan promo</dt><dd>' + (t.urutan_pelanggan ? 'Pelanggan ke-' + esc(t.urutan_pelanggan) : 'Belum terverifikasi') + '</dd></div>' +
+      '<div><dt>Urutan promo</dt><dd>' + (isInternal(t) ? 'INTERNAL — tidak memakan promo' : (t.urutan_pelanggan ? 'Pelanggan ke-' + esc(t.urutan_pelanggan) : 'Belum terverifikasi')) + '</dd></div>' +
       '<div><dt>Harga bulanan</dt><dd class="dp-tabular">' + esc(rp(sub.harga_bulanan || 49000)) + '</dd></div>' +
       '<div><dt>Mulai</dt><dd>' + esc(formatTanggal(sub.mulai_pada)) + '</dd></div>' +
       '<div><dt>Jatuh tempo</dt><dd>' + esc(formatTanggal(sub.jatuh_tempo)) + ' · ' + esc(sisaTeks(t)) + '</dd></div>' +
@@ -2502,7 +2515,7 @@
 
     return sqlBanner +
       '<div class="dp-maint-stats">' +
-      '<div class="dp-maint-stat"><b>' + state.teknisi.length + '</b><span>Total akun</span></div>' +
+      '<div class="dp-maint-stat"><b>' + teknisiAsli().length + '</b><span>Total akun asli</span></div>' +
       '<div class="dp-maint-stat"><b class="is-org">' + issueCount + '</b><span>Perlu dicek</span></div>' +
       '<div class="dp-maint-stat"><b class="is-grn">' + totalBonusCair + '</b><span>Bonus ref. cair</span></div>' +
       '</div>' +
@@ -2594,7 +2607,7 @@
     var n = ringkasan();
     var daftar = tersaring();
     var filter = [
-      ['semua', 'Semua ' + n.total],
+      ['semua', 'Semua ' + (n.total + n.internal)],
       ['menunggu', 'Menunggu ' + n.menunggu],
       ['trial', 'Trial ' + n.trial],
       ['aktif', 'Aktif ' + n.aktif],
@@ -2613,7 +2626,7 @@
       '<div><div class="dp-hero-lbl">' + esc(judulOmzet) + '</div>' +
       '<div class="dp-hero-val">' + esc(rp(ot.omzetBulan)) + '</div>' +
       '<div class="dp-hero-sub">' + ot.countBulan + ' pembayaran · ' +
-      n.total + ' konter terdaftar</div></div>' +
+      n.total + ' konter terdaftar' + (n.internal ? ' + ' + n.internal + ' INTERNAL' : '') + '</div></div>' +
       '<div class="dp-hero-controls">' +
       '<select id="dpOmzetBulan" class="dp-month-select" aria-label="Pilih bulan omzet">' + bulanOptsHtml + '</select>' +
       '<button type="button" class="dp-hero-refresh" data-dp-refresh aria-label="Muat ulang data">↻</button>' +
@@ -3248,6 +3261,7 @@
       profilDiingat: profilDiingat,
       SESSION_KEY: SESSION_KEY, DUKUNGAN_KEY: DUKUNGAN_KEY,
       hitungOmzetDanTempo: hitungOmzetDanTempo,
+      ringkasan: ringkasan, tersaring: tersaring, badgeStatus: badgeStatus, isInternal: isInternal,
       linkPengingatWa: linkPengingatWa,
       previewPesanTerakhir: previewPesanTerakhir,
       updateMenuBadge: updateMenuBadge,
