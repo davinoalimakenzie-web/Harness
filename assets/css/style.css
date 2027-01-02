@@ -6047,16 +6047,199 @@ body.mc-bb-rotated-css .mc-bb-filter-bar {
 
 /* Absensi & Payroll Header Card */
 .wf-header-card {
+  position: relative;
   margin: 6px 8px 10px;
-  padding: 10px 12px;
+  padding: 8px 10px;
+  overflow: visible;
 }
 .wf-header-row {
   display: flex;
   flex-direction: row;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   width: 100%;
+  box-sizing: border-box;
+}
+.wf-hdr-icon-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.wf-hdr-icon-btn {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  padding: 0;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg-2, var(--tap));
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.wf-hdr-icon-btn:active {
+  transform: scale(0.95);
+}
+.wf-hdr-icon-btn.is-open {
+  border-color: rgba(56, 189, 248, 0.72);
+  background: rgba(14, 165, 233, 0.18);
+  color: #38bdf8;
+}
+.wf-hdr-alarm-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ef4444;
+  border: 1.5px solid var(--card, #18181b);
+  box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.65);
+  animation: wfAlarmPulse 1.6s infinite;
+}
+.wf-hdr-alarm-dot.hidden {
+  display: none !important;
+}
+@keyframes wfAlarmPulse {
+  0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.65); }
+  70% { box-shadow: 0 0 0 5px rgba(239, 68, 68, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+}
+
+/* Pop-up Kalender Grid 7 Kolom (Gaya Referensi Pengguna) */
+.wf-cal-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 950;
+  width: min(304px, calc(100vw - 24px));
+  background: var(--card, #151921);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 12px;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
+  box-sizing: border-box;
+}
+.wf-cal-popover.hidden {
+  display: none !important;
+}
+.wf-cal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.wf-cal-title {
+  font-size: 14px;
+  font-weight: 750;
+  color: var(--text);
+}
+.wf-cal-nav {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg-2, var(--tap));
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.wf-cal-nav:active {
+  background: rgba(14, 165, 233, 0.2);
+}
+.wf-cal-weekdays,
+.wf-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 3px;
+  text-align: center;
+}
+.wf-cal-weekdays {
+  margin-bottom: 5px;
+}
+.wf-cal-weekdays span {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-2);
+  padding: 2px 0;
+}
+.wf-cal-day {
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.wf-cal-day:active {
+  background: rgba(14, 165, 233, 0.18);
+}
+.wf-cal-day.is-out {
+  color: var(--hint, #64748b);
+  opacity: 0.45;
+  font-weight: 500;
+}
+.wf-cal-day.is-today {
+  border-color: #38bdf8;
+  color: #38bdf8;
+}
+.wf-cal-day.is-selected {
+  background: rgba(14, 165, 233, 0.26);
+  border: 1px dashed #38bdf8;
+  color: #ffffff;
+  font-weight: 750;
+}
+.wf-cal-foot {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  justify-content: center;
+}
+.wf-cal-today-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 650;
+  padding: 4px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.wf-cal-today-btn:active {
+  background: rgba(14, 165, 233, 0.14);
+}
+.wf-cal-today-swatch {
+  width: 24px;
+  height: 14px;
+  border-radius: 3px;
+  border: 1.5px solid #38bdf8;
+  display: inline-block;
+}
+.wf-quick-alarm-standalone {
+  margin: 0 0 8px;
 }
 .wf-hdr-field {
   display: flex;
@@ -12536,7 +12719,10 @@ body.nt-open #versiAlima{ display:none !important; }
 .wf-hdr-btn-wrap {
   flex-direction: row;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .wf-btn-wifi-setup {
   width: auto;
@@ -12544,7 +12730,7 @@ body.nt-open #versiAlima{ display:none !important; }
   font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
-  padding: 8px 10px;
+  padding: 0 11px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -12559,13 +12745,27 @@ body.nt-open #versiAlima{ display:none !important; }
   background: rgba(14, 116, 144, 0.38);
 }
 @media (max-width: 400px) {
+  .wf-header-row {
+    gap: 5px;
+  }
+  .wf-hdr-icon-group,
+  .wf-hdr-btn-wrap {
+    gap: 5px;
+  }
+  .wf-hdr-icon-btn {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+  }
   .wf-btn-send-link {
-    padding: 8px 9px;
+    min-height: 36px;
+    padding: 0 10px;
     font-size: 11.5px;
     gap: 4px;
   }
   .wf-btn-wifi-setup {
-    padding: 8px 8px;
+    min-height: 36px;
+    padding: 0 9px;
     font-size: 11.5px;
     gap: 4px;
   }

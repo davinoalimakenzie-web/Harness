@@ -15,7 +15,7 @@
 <script src="assets/js/base-url.js?v=20261228f"></script>
 <script src="assets/js/ruang-proxy.js?v=20261230e"></script>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<link rel="stylesheet" href="assets/css/style.css?v=20270102d">
+<link rel="stylesheet" href="assets/css/style.css?v=20270102e">
 <style>
 /* Gerbang fail-closed: overlay tampil sinkron sebelum data dirender. */
 body.gate-locked #app { visibility: hidden; }
@@ -473,23 +473,45 @@ body.gate-locked #app { visibility: hidden; }
 
     <!-- PANE 1: ABSENSI & PAYROLL GAJI -->
     <div id="wfPane-absensi" class="wf-pane active">
-      <!-- Periode & Tombol Kirim Link Absensi Header Card -->
+      <!-- Baris Atas Minimalis 1 Baris: Kalender, Jam (Presensi), Wi-Fi, Link Absen -->
       <div class="card wf-header-card">
+        <input type="hidden" id="wfMonthPicker">
         <div class="wf-header-row">
-          <label class="wf-hdr-field grow">
-            <input type="month" id="wfMonthPicker" class="wf-input-month" title="Filter Bulan">
-          </label>
+          <div class="wf-hdr-icon-group">
+            <button type="button" class="wf-hdr-icon-btn" id="wfBtnCalendar" aria-label="Pilih bulan dan tanggal" aria-expanded="false" aria-controls="wfCalPopover" title="Kalender Absensi">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="18" rx="3"></rect>
+                <line x1="16" y1="2" x2="16" y2="6"></line>
+                <line x1="8" y1="2" x2="8" y2="6"></line>
+                <line x1="3" y1="10" x2="21" y2="10"></line>
+                <circle cx="8" cy="14" r="1" fill="currentColor" stroke="none"></circle>
+                <circle cx="12" cy="14" r="1" fill="currentColor" stroke="none"></circle>
+                <circle cx="16" cy="14" r="1" fill="currentColor" stroke="none"></circle>
+                <circle cx="8" cy="18" r="1" fill="currentColor" stroke="none"></circle>
+                <circle cx="12" cy="18" r="1" fill="currentColor" stroke="none"></circle>
+              </svg>
+            </button>
+            <button type="button" class="wf-hdr-icon-btn" id="wfBtnClockToggle" aria-label="Presensi absensi harian" aria-expanded="false" aria-controls="wfQuickActionCard" title="Presensi Absensi Harian">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="9"></circle>
+                <polyline points="12 7 12 12 15.5 14"></polyline>
+              </svg>
+              <span class="wf-hdr-alarm-dot hidden" id="wfClockAlarmDot" aria-hidden="true"></span>
+            </button>
+          </div>
           <div class="wf-hdr-field wf-hdr-btn-wrap">
             <button type="button" class="btn wf-btn-wifi-setup" id="wfBtnWifiSetup" title="Pengaturan Absen Otomatis Wi-Fi Kantor">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M12 18a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm-4.95-2.95 1.41 1.41a5 5 0 0 1 7.08 0l1.41-1.41a7 7 0 0 0-9.9 0zm-2.83-2.83 1.41 1.41a9 9 0 0 1 12.74 0l1.41-1.41a11 11 0 0 0-15.56 0zM1.39 9.39 2.8 10.8a13 13 0 0 1 18.4 0l1.41-1.41a15 15 0 0 0-21.22 0z"/></svg>
               <span>Wi-Fi</span>
             </button>
             <button type="button" class="btn primary wf-btn-send-link" id="wfBtnCopySlip">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92s2.92-1.31 2.92-2.92c0-1.61-1.31-2.92-2.92-2.92z"/></svg>
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92s2.92-1.31 2.92-2.92c0-1.61-1.31-2.92-2.92-2.92z"/></svg>
               <span>Link Absen</span>
             </button>
           </div>
         </div>
+        <!-- Pop-up Kalender Grid Bulanan Interaktif -->
+        <div class="wf-cal-popover hidden" id="wfCalPopover" role="dialog" aria-label="Pilih tanggal kalender"></div>
       </div>
 
       <!-- Ringkasan Metrik Kehadiran -->
@@ -522,17 +544,18 @@ body.gate-locked #app { visibility: hidden; }
           <span class="wf-quick-collapsed-toggle">Buka ▾</span>
         </button>
 
-        <div class="wf-table-header" id="wfQuickActionCard">
+        <div class="wf-quick-alarm-banner wf-quick-alarm-standalone hidden" id="wfQuickAlarmBanner">
+          <span class="wf-quick-alarm-txt">🔔 Alarm Absensi 09:00 WIB</span>
+          <button type="button" class="wf-quick-alarm-stop" id="wfBtnStopAlarm">Matikan Alarm</button>
+        </div>
+
+        <div class="wf-table-header hidden" id="wfQuickActionCard">
           <div class="wf-table-header-top">
             <div class="wf-table-header-left">
               <strong>📅 Presensi Absensi Harian</strong>
               <div class="muted xs" id="wfSelectedDateLabel">Target: <b id="wfActiveDateTxt">Hari ini</b></div>
             </div>
-            <button type="button" class="wf-quick-fold-btn hidden" id="wfBtnFoldQuick" title="Lipat kartu masuk-telat-libur">Lipat ▴</button>
-          </div>
-          <div class="wf-quick-alarm-banner hidden" id="wfQuickAlarmBanner">
-            <span class="wf-quick-alarm-txt">🔔 Alarm Absensi 09:00 WIB</span>
-            <button type="button" class="wf-quick-alarm-stop" id="wfBtnStopAlarm">Matikan Alarm</button>
+            <button type="button" class="wf-quick-fold-btn" id="wfBtnFoldQuick" title="Lipat kartu masuk-telat-libur">Lipat ▴</button>
           </div>
           <div class="wf-quick-actions wf-action-buttons">
             <button type="button" class="btn wf-btn-action wf-action-masuk" id="wfBtnQuickMasuk" title="Catat Masuk Tepat Waktu (09:00)">
@@ -1566,7 +1589,7 @@ body.gate-locked #app { visibility: hidden; }
 <script src="assets/js/voice.js?v=20261126a"></script>
 <script src="assets/js/push.js?v=20261231c"></script>
 <script src="assets/js/notes.js?v=20261218a"></script>
-<script src="assets/js/workflow.js?v=20270102d"></script>
+<script src="assets/js/workflow.js?v=20270102e"></script>
 <script src="assets/js/transactions.js?v=20270102d"></script>
 <script src="assets/js/ronce.js?v=20270102d"></script>
 <script src="assets/js/ronce-sync.js?v=20270102b"></script>
