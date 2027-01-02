@@ -177,15 +177,16 @@
     return Math.max(200, targetUtcMs - wibMs);
   }
 
+  var _calViewYM = '';
+  var _calOpen = false;
+
   function isQuickCardAutoCollapsed() {
-    var wib = nowWIB();
-    if (isDateAttended(wib.dateStr)) return true;
-    if (wib.hours < 9) return true;
-    return false;
+    // Default terlipat: dibuka/ditutup lewat ikon jam di baris atas
+    return true;
   }
 
   function isQuickCardVisible() {
-    return !isQuickCardAutoCollapsed() || quickCardManualExpand;
+    return !!quickCardManualExpand;
   }
 
   function loadMonthData(ym) {
@@ -1020,42 +1021,140 @@
     var bar = $('#wfQuickCollapsedBar');
     var foldBtn = $('#wfBtnFoldQuick');
     var alarmBanner = $('#wfQuickAlarmBanner');
-    var autoCollapsed = isQuickCardAutoCollapsed();
-    var visible = !autoCollapsed || quickCardManualExpand;
+    var clockBtn = $('#wfBtnClockToggle');
+    var clockDot = $('#wfClockAlarmDot');
+    var visible = !!quickCardManualExpand;
 
     if (card) card.classList.toggle('hidden', !visible);
-    if (foldBtn) foldBtn.classList.toggle('hidden', !(autoCollapsed && quickCardManualExpand));
+    if (foldBtn) foldBtn.classList.toggle('hidden', !visible);
     if (alarmBanner) alarmBanner.classList.toggle('hidden', !_alarmActive);
-
+    if (clockBtn) {
+      clockBtn.classList.toggle('is-open', visible);
+      clockBtn.setAttribute('aria-expanded', visible ? 'true' : 'false');
+    }
+    if (clockDot) {
+      clockDot.classList.toggle('hidden', !_alarmActive);
+    }
+    // Bar lipatan panjang disembunyikan karena diganti ikon jam di baris atas
     if (bar) {
-      bar.classList.toggle('hidden', visible);
-      bar.setAttribute('aria-expanded', visible ? 'true' : 'false');
-      bar.classList.remove('is-masuk', 'is-terlambat', 'is-libur', 'is-libur_kantor');
+      bar.classList.add('hidden');
+      bar.setAttribute('aria-expanded', 'false');
+    }
+  }
 
-      var tToday = todayStr();
-      var rec = getDayEntry(tToday);
-      var iconEl = $('#wfQuickCollapsedIcon');
-      var txtEl = $('#wfQuickCollapsedText');
-      if (rec && rec.status && rec.status !== 'none') {
-        bar.classList.add('is-' + rec.status);
-        var wifiTag = (rec.source === 'wifi') ? ' · Wi-Fi' : '';
-        if (rec.status === 'masuk') {
-          if (iconEl) iconEl.textContent = '✓';
-          if (txtEl) txtEl.textContent = 'Sudah Absen Hari Ini: Masuk (' + (rec.time || '09:00') + ')' + wifiTag;
-        } else if (rec.status === 'terlambat') {
-          if (iconEl) iconEl.textContent = '⏱';
-          if (txtEl) txtEl.textContent = 'Sudah Absen Hari Ini: Telat (' + (rec.time || '09:15') + ')' + wifiTag;
-        } else if (rec.status === 'libur') {
-          if (iconEl) iconEl.textContent = '✕';
-          if (txtEl) txtEl.textContent = 'Sudah Absen Hari Ini: Libur Pribadi';
-        } else if (rec.status === 'libur_kantor') {
-          if (iconEl) iconEl.textContent = '🏢';
-          if (txtEl) txtEl.textContent = 'Libur Resmi Kantor Hari Ini (Bebas Penalti)';
-        }
-      } else {
-        if (iconEl) iconEl.textContent = '⏰';
-        if (txtEl) txtEl.textContent = 'Kartu absensi & alarm muncul jam 09:00 WIB';
-      }
+  function shiftYm(ym, delta) {
+    var parts = String(ym || todayStr().slice(0, 7)).split('-');
+    var yr = parseInt(parts[0], 10) || new Date().getFullYear();
+    var mo = (parseInt(parts[1], 10) || 1) - 1 + delta;
+    var d = new Date(yr, mo, 1);
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+  }
+
+  function pad2(n) {
+    return String(n).padStart(2, '0');
+  }
+
+  function selectCalendarDate(dateStr) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr || '')) return;
+    selectedDate = dateStr;
+    var targetYm = dateStr.slice(0, 7);
+    _calViewYM = targetYm;
+    if (targetYm !== curMonth) {
+      loadMonthData(targetYm);
+      var mp = $('#wfMonthPicker');
+      if (mp) mp.value = targetYm;
+      syncFormInputsFromState();
+    }
+    var weeks = getMonthCalendarWeeks(curMonth);
+    var dayNum = parseInt(dateStr.slice(8, 10), 10);
+    var matchWk = weeks.filter(function (wk) { return dayNum >= wk.startDay && dayNum <= wk.endDay; })[0];
+    selectedWeek = matchWk ? matchWk.week : getDefaultWeekForMonth(curMonth);
+    closeCalendarPopover();
+    renderAll();
+    if (TG && typeof TG.haptic === 'function') TG.haptic('select');
+  }
+
+  function renderCalendarPopover() {
+    var pop = $('#wfCalPopover');
+    if (!pop) return;
+    var ym = _calViewYM || curMonth || todayStr().slice(0, 7);
+    var parts = ym.split('-');
+    var yr = parseInt(parts[0], 10) || new Date().getFullYear();
+    var mo = parseInt(parts[1], 10) || 1;
+    var monthNames = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+    var shortMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    var firstDow = new Date(yr, mo - 1, 1).getDay(); // 0=Min
+    var daysInCur = new Date(yr, mo, 0).getDate();
+    var daysInPrev = new Date(yr, mo - 1, 0).getDate();
+    var tStr = todayStr();
+    var selStr = selectedDate || tStr;
+    var cells = [];
+
+    for (var i = firstDow - 1; i >= 0; i--) {
+      var prevDay = daysInPrev - i;
+      var pYm = shiftYm(ym, -1);
+      cells.push({ date: pYm + '-' + pad2(prevDay), day: prevDay, out: true });
+    }
+    for (var d = 1; d <= daysInCur; d++) {
+      cells.push({ date: ym + '-' + pad2(d), day: d, out: false });
+    }
+    var rem = 42 - cells.length;
+    var nYm = shiftYm(ym, 1);
+    for (var nd = 1; nd <= rem; nd++) {
+      cells.push({ date: nYm + '-' + pad2(nd), day: nd, out: true });
+    }
+
+    var tParts = tStr.split('-');
+    var todayLabel = parseInt(tParts[2], 10) + ' ' + shortMonths[parseInt(tParts[1], 10) - 1] + ' ' + tParts[0];
+
+    var gridHtml = cells.map(function (c) {
+      var cls = 'wf-cal-day';
+      if (c.out) cls += ' is-out';
+      if (c.date === tStr) cls += ' is-today';
+      if (c.date === selStr) cls += ' is-selected';
+      return '<button type="button" class="' + cls + '" data-wf-cal-day="' + c.date + '">' + c.day + '</button>';
+    }).join('');
+
+    pop.innerHTML =
+      '<div class="wf-cal-head">' +
+        '<button type="button" class="wf-cal-nav" data-wf-cal-prev="1" aria-label="Bulan sebelumnya">‹</button>' +
+        '<span class="wf-cal-title">' + monthNames[mo - 1] + ' ' + yr + '</span>' +
+        '<button type="button" class="wf-cal-nav" data-wf-cal-next="1" aria-label="Bulan berikutnya">›</button>' +
+      '</div>' +
+      '<div class="wf-cal-weekdays">' +
+        '<span>Min</span><span>Sen</span><span>Sel</span><span>Rab</span><span>Kam</span><span>Jum</span><span>Sab</span>' +
+      '</div>' +
+      '<div class="wf-cal-grid">' + gridHtml + '</div>' +
+      '<div class="wf-cal-foot">' +
+        '<button type="button" class="wf-cal-today-btn" data-wf-cal-today="' + tStr + '">' +
+          '<span class="wf-cal-today-swatch" aria-hidden="true"></span>' +
+          '<span>Hari ini: ' + todayLabel + '</span>' +
+        '</button>' +
+      '</div>';
+  }
+
+  function openCalendarPopover() {
+    var pop = $('#wfCalPopover');
+    var btn = $('#wfBtnCalendar');
+    if (!pop) return;
+    _calViewYM = curMonth || todayStr().slice(0, 7);
+    _calOpen = true;
+    renderCalendarPopover();
+    pop.classList.remove('hidden');
+    if (btn) {
+      btn.classList.add('is-open');
+      btn.setAttribute('aria-expanded', 'true');
+    }
+  }
+
+  function closeCalendarPopover() {
+    var pop = $('#wfCalPopover');
+    var btn = $('#wfBtnCalendar');
+    _calOpen = false;
+    if (pop) pop.classList.add('hidden');
+    if (btn) {
+      btn.classList.remove('is-open');
+      btn.setAttribute('aria-expanded', 'false');
     }
   }
 
@@ -2552,7 +2651,7 @@
     setTimeout(processWifiCheckinUrlParam, 250);
     jadwalkanAutoAbsenLokasi();
 
-    // Bulan input
+    // Bulan input (tersembunyi) + Pop-up Kalender Grid
     var monthInput = $('#wfMonthPicker');
     if (monthInput) {
       monthInput.value = curMonth;
@@ -2565,6 +2664,58 @@
           syncFormInputsFromState();
           TG.haptic('select');
         }
+      });
+    }
+
+    var btnCal = $('#wfBtnCalendar');
+    var calPop = $('#wfCalPopover');
+    if (btnCal && calPop) {
+      btnCal.addEventListener('click', function (e) {
+        e.stopPropagation();
+        if (_calOpen) closeCalendarPopover();
+        else openCalendarPopover();
+        if (TG && typeof TG.haptic === 'function') TG.haptic('select');
+      });
+      calPop.addEventListener('click', function (e) {
+        e.stopPropagation();
+        if (e.target.closest('[data-wf-cal-prev]')) {
+          _calViewYM = shiftYm(_calViewYM || curMonth, -1);
+          renderCalendarPopover();
+          if (TG && typeof TG.haptic === 'function') TG.haptic('select');
+          return;
+        }
+        if (e.target.closest('[data-wf-cal-next]')) {
+          _calViewYM = shiftYm(_calViewYM || curMonth, 1);
+          renderCalendarPopover();
+          if (TG && typeof TG.haptic === 'function') TG.haptic('select');
+          return;
+        }
+        var todayBtn = e.target.closest('[data-wf-cal-today]');
+        if (todayBtn) {
+          selectCalendarDate(todayBtn.getAttribute('data-wf-cal-today'));
+          return;
+        }
+        var dayBtn = e.target.closest('[data-wf-cal-day]');
+        if (dayBtn) {
+          selectCalendarDate(dayBtn.getAttribute('data-wf-cal-day'));
+        }
+      });
+      document.addEventListener('click', function (e) {
+        if (_calOpen && !e.target.closest('#wfCalPopover') && !e.target.closest('#wfBtnCalendar')) {
+          closeCalendarPopover();
+        }
+      });
+      document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape' && _calOpen) closeCalendarPopover();
+      });
+    }
+
+    var btnClockToggle = $('#wfBtnClockToggle');
+    if (btnClockToggle) {
+      btnClockToggle.addEventListener('click', function () {
+        quickCardManualExpand = !quickCardManualExpand;
+        renderQuickCardState();
+        if (TG && typeof TG.haptic === 'function') TG.haptic('select');
       });
     }
 
