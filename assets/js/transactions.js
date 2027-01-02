@@ -20,6 +20,7 @@
   var sub = null;
   var accountId = null;
   var amountStr = '';         // string digit dari keypad
+  var currentReceiptImg = null; // dataUrl thumbnail / URL foto struk
   var editingId = null;
   var idemKey = null;
   var saving = false;
@@ -998,7 +999,8 @@
       type: type, group: group, sub: sub,
       amount: finalAmt, date: el.txDate.value,
       note: (el.note.value || '').trim(),
-      account_id: accountId || (Accounts.first() || { id: 'acc-cash' }).id
+      account_id: accountId || (Accounts.first() || { id: 'acc-cash' }).id,
+      receipt_image: currentReceiptImg || null
     };
     var v = S.validateTx(form);
     if (!v.ok) { showErr(v.msg); TG.haptic('warning'); return; }
@@ -1006,6 +1008,8 @@
     txPool.push(form);
     amountStr = '0';
     el.note.value = '';
+    currentReceiptImg = null;
+    resetScan();
     paintAmount();
     clearErr();
     renderTxPool();
@@ -1138,16 +1142,16 @@
     if (hasOp) {
       el.disp.textContent = formatExpr(amountStr);
       var hint = el.hint;
-      hint.textContent = '= ' + money(v) + ' (tekan > untuk simpan)';
+      hint.textContent = '= ' + money(v) + ' (tekan = hitung, ENTER simpan)';
       hint.classList.remove('warn');
     } else {
       el.disp.textContent = v > 0 ? money(v) : '0';
       var hint = el.hint;
       if (v > 0) {
-        hint.textContent = editingId ? 'Ubah nominal lalu tekan >' : (txPool.length ? 'Ada ' + txPool.length + ' di pool · tekan > untuk simpan semua' : 'Tekan > untuk menyimpan');
+        hint.textContent = editingId ? 'Ubah nominal lalu tekan ENTER' : (txPool.length ? 'Ada ' + txPool.length + ' di pool · tekan ENTER simpan semua' : 'Tekan ENTER untuk menyimpan');
         hint.classList.remove('warn');
       } else {
-        hint.textContent = editingId ? 'Ubah nominal lalu tekan >' : (txPool.length ? 'Ada ' + txPool.length + ' di pool · tekan > simpan semua' : 'Ketik nominal di bawah');
+        hint.textContent = editingId ? 'Ubah nominal lalu tekan ENTER' : (txPool.length ? 'Ada ' + txPool.length + ' di pool · tekan ENTER simpan semua' : 'Ketik nominal di bawah');
         hint.classList.remove('warn');
       }
     }
@@ -1162,6 +1166,15 @@
       } else {
         amountStr = '0';
       }
+    } else if (k === '=') {
+      if (/[+\-*/×÷−%]/.test(amountStr)) {
+        var eqVal = evalCalc(amountStr);
+        amountStr = String(eqVal);
+      }
+      TG.haptic('select');
+      clearErr();
+      paintAmount();
+      return;
     } else if (k === 'ok') {
       if (/[+\-*/×÷−%]/.test(amountStr)) {
         var computed = evalCalc(amountStr);
@@ -1517,6 +1530,7 @@
     editingId = null; saving = false;
     idemKey = S.uid();
     amountStr = '';
+    currentReceiptImg = null;
     var f = Accounts.first();
     accountId = f ? f.id : null;
     el.txDate.value = S.todayStr();
@@ -1573,6 +1587,7 @@
     delete el.txDate.max;
     updateTxDateVisual(t.transaction_date);
     el.note.value = t.note || '';
+    currentReceiptImg = (typeof t.receipt_image === 'string' && t.receipt_image) ? t.receipt_image : null;
     el.pageTitle.textContent = 'Edit Transaksi';
     $$('#txType .seg-btn').forEach(function (b) { b.classList.toggle('active', b.dataset.t === type); });
     renderTxAccounts();
@@ -1619,7 +1634,8 @@
             type: type, group: group, sub: sub,
             amount: curAmt, date: txDateVal,
             note: (el.note.value || '').trim(),
-            account_id: accountId || (Accounts.first() || { id: 'acc-cash' }).id
+            account_id: accountId || (Accounts.first() || { id: 'acc-cash' }).id,
+            receipt_image: currentReceiptImg || null
           };
           var vCur = S.validateTx(curForm);
           if (vCur.ok) {
@@ -1643,7 +1659,8 @@
           amount: Number(tItem.amount),
           date: tItem.date || txDateVal,
           note: tItem.note,
-          account_id: tItem.account_id
+          account_id: tItem.account_id,
+          receipt_image: tItem.receipt_image || null
         }, 'pool-' + batchId + '-' + i);
         if (!rPool || !rPool.ok || rPool.saved === false) {
           saveFailed = true;
@@ -1683,7 +1700,8 @@
       type: type, group: group, sub: sub,
       amount: finalAmt, date: txDateVal,
       note: (el.note.value || '').trim(),
-      account_id: accountId || (Accounts.first() || { id: 'acc-cash' }).id
+      account_id: accountId || (Accounts.first() || { id: 'acc-cash' }).id,
+      receipt_image: currentReceiptImg || null
     };
     var v = S.validateTx(form);
     if (!v.ok) { showErr(v.msg); TG.haptic('warning'); return; }
@@ -1696,13 +1714,15 @@
       res = Tx.update(editingId, {
         type: form.type, group: form.group, sub: form.sub,
         amount: Number(form.amount), date: form.date, note: form.note,
-        account_id: form.account_id
+        account_id: form.account_id,
+        receipt_image: form.receipt_image
       });
     } else {
       res = Tx.create({
         type: form.type, group: form.group, sub: form.sub,
         amount: Number(form.amount), date: form.date, note: form.note,
-        account_id: form.account_id
+        account_id: form.account_id,
+        receipt_image: form.receipt_image
       }, idemKey);
     }
 
@@ -1769,6 +1789,9 @@
         scanning = false;
         if (el.btnScan) el.btnScan.disabled = false;
         scanData = r;
+        if (r && (r.thumbDataUrl || r.dataUrl)) {
+          currentReceiptImg = r.thumbDataUrl || r.dataUrl;
+        }
 
         var bits = [];
         // Nominal
@@ -1809,7 +1832,7 @@
         if (el.scanResult) {
           el.scanResult.classList.remove('hidden');
           el.scanSummary.textContent = bits.length
-            ? 'Terisi otomatis: ' + bits.join(' · ') + '. Periksa lalu tekan ✓ untuk menyimpan.'
+            ? 'Terisi otomatis: ' + bits.join(' · ') + '. Periksa lalu tekan ENTER untuk menyimpan.'
             : 'Struk terbaca tetapi nominal/kategori tidak dikenali. Isi manual.';
         }
         TG.haptic('success');
@@ -1826,18 +1849,62 @@
   /* =========================================================
      DETAIL + HAPUS + UNDO
      ========================================================= */
+  function safeReceiptSrc(raw) {
+    if (typeof raw !== 'string') return null;
+    var s = raw.trim();
+    if (/^data:image\/(jpeg|jpg|png|webp|gif);base64,/i.test(s)) return s;
+    if (/^https?:\/\//i.test(s)) return s;
+    return null;
+  }
+
+  function closeReceiptLightbox() {
+    var box = $('#txReceiptLightbox');
+    if (box) box.classList.add('hidden');
+  }
+
+  function openReceiptLightbox(src) {
+    var safe = safeReceiptSrc(src);
+    if (!safe) return;
+    var box = $('#txReceiptLightbox');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'txReceiptLightbox';
+      box.className = 'tx-receipt-lightbox hidden';
+      box.innerHTML =
+        '<img class="tx-receipt-lightbox-img" alt="Foto struk transaksi">' +
+        '<button type="button" class="tx-receipt-lightbox-close" aria-label="Tutup pratinjau">Tutup</button>';
+      box.addEventListener('click', function (ev) {
+        if (ev.target === box || ev.target.closest('.tx-receipt-lightbox-close')) {
+          closeReceiptLightbox();
+        }
+      });
+      document.body.appendChild(box);
+    }
+    var img = box.querySelector('.tx-receipt-lightbox-img');
+    if (img) img.setAttribute('src', safe);
+    box.classList.remove('hidden');
+    TG.haptic('select');
+  }
+
   function openDetail(id) {
     var t = Tx.get(id);
     if (!t) return;
     var ini = t.type === 'in';
-    var acc = accOf(t);
-    var g = Groups.of(t.type, t.group);
+    var imgSrc = safeReceiptSrc(t.receipt_image);
     var isAuto = (t.type === 'in' && isLockedIncome(t.type, t.group, t.sub)) ||
       (t.idem_key && /^(mascim:|ronce-|rias-)/.test(t.idem_key));
     var sourceName = (t.sub === 'Service HP') ? 'Kalkulator Servis HP'
       : (t.sub === 'Roncelia' || t.sub === 'Ronce') ? 'Kalkulator Ronce'
       : (t.sub === 'Riasan' || t.sub === 'Rias') ? 'Kalkulator Riasan'
       : 'Modul Kalkulator';
+
+    var imgRowHtml = '<div class="r-row r-row-img"><span>Gambar</span>' +
+      (imgSrc
+        ? '<button type="button" class="tx-receipt-thumb-btn" data-img-preview="' + esc(t.id) + '" aria-label="Lihat foto struk">' +
+            '<img class="tx-receipt-thumb" src="' + esc(imgSrc) + '" alt="Foto struk">' +
+          '</button>'
+        : '<span class="tx-receipt-empty">Tidak ada gambar</span>') +
+      '</div>';
 
     el.dBody.innerHTML =
       '<div style="text-align:center;padding:6px 0 14px">' +
@@ -1857,9 +1924,9 @@
         '<div class="r-row"><span>Jenis</span><b>' + (ini ? '+ Pemasukan' : '− Pengeluaran') + '</b></div>' +
         '<div class="r-row"><span>Kategori</span><b>' + esc(t.group) + '</b></div>' +
         (t.sub ? '<div class="r-row"><span>Subkategori</span><b>' + esc(t.sub) + '</b></div>' : '') +
-        '<div class="r-row"><span>Akun</span><b>' + (acc ? esc(acc.icon + ' ' + acc.name) : '—') + '</b></div>' +
         '<div class="r-row"><span>Tanggal</span><b>' + esc(S.dayLabel(t.transaction_date)) + '</b></div>' +
         (t.note ? '<div class="r-row"><span>Catatan</span><b>' + esc(t.note) + '</b></div>' : '') +
+        imgRowHtml +
       '</div>' +
       '<div class="row-2">' +
         (isAuto
@@ -1870,7 +1937,10 @@
     el.dSheet.classList.remove('hidden');
     TG.haptic('select');
   }
-  function closeDetail() { el.dSheet.classList.add('hidden'); }
+  function closeDetail() {
+    closeReceiptLightbox();
+    el.dSheet.classList.add('hidden');
+  }
 
   function askDelete(id) {
     var t = Tx.get(id);
@@ -2254,10 +2324,22 @@
     /* --- Detail --- */
     el.dSheet.addEventListener('click', function (e) {
       if (e.target.closest('[data-dclose]')) { closeDetail(); return; }
+      var pv = e.target.closest('[data-img-preview]');
+      if (pv) {
+        var txItem = Tx.get(pv.dataset.imgPreview);
+        if (txItem && txItem.receipt_image) openReceiptLightbox(txItem.receipt_image);
+        return;
+      }
       var ed = e.target.closest('[data-edit]');
       if (ed) { closeDetail(); openEdit(ed.dataset.edit); return; }
       var dl = e.target.closest('[data-del]');
       if (dl) askDelete(dl.dataset.del);
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') {
+        var lb = $('#txReceiptLightbox');
+        if (lb && !lb.classList.contains('hidden')) closeReceiptLightbox();
+      }
     });
     el.undoBtn.addEventListener('click', doUndo);
 
