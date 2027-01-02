@@ -122,7 +122,7 @@
       });
       w.document.body.appendChild(el);
     }
-    el.textContent = pesan + ' · v' + VERSI_SINKRON;
+    el.textContent = pesan;
   }
   /* Pull gagal dicoba lagi sendiri (5/15/30 detik, lalu berkala 30
      detik yang sudah ada) supaya ruang tidak menetap basi hanya karena
@@ -1251,7 +1251,7 @@
             }
           } catch (eB) {
             status.lastError = 'dana-bank-gagal-digabung: ' + ((eB && eB.message) || eB);
-            tampilLabelBasi('⚠ Dana Bank gagal dimuat dari server (' +
+            tampilLabelBasi('⚠ Dana Kas gagal dimuat dari server (' +
               status.lastError + '). Ketuk untuk coba lagi');
           }
         }
@@ -1601,14 +1601,8 @@
      ------------------------------------------------------------ */
   function tampilPenandaVersi() {
     try {
-      if (!w.document || !w.document.body || w.document.getElementById('versiAlima')) return;
-      var chip = w.document.createElement('div');
-      chip.id = 'versiAlima';
-      chip.textContent = 'v' + VERSI_SINKRON;
-      chip.style.cssText = 'position:fixed;left:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 84px);' +
-        'z-index:9997;background:rgba(0,0,0,.55);color:#ffe9a8;border:1px solid rgba(255,233,168,.35);' +
-        'border-radius:999px;padding:2px 7px;font:700 10px/1.4 system-ui,sans-serif;pointer-events:none';
-      w.document.body.appendChild(chip);
+      var existing = w.document && w.document.getElementById('versiAlima');
+      if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
     } catch (e) {}
   }
   var _initDimulai = false;

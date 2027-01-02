@@ -95,7 +95,7 @@
       bankCard =
         '<button class="acc-card nb-card' + (gb.available > 0 ? ' nb-ok' : '') + '" data-nbank>' +
           '<span class="acc-card-top"><span class="acc-ico">🏦</span>' +
-          '<span class="acc-name">Dana Bank</span></span>' +
+          '<span class="acc-name">Dana Kas</span></span>' +
           '<span class="acc-bal ' + (gb.available > 0 ? 'pos' : gb.available < 0 ? 'neg' : '') + '">' +
             money(gb.available) + '</span>' +
           '<span class="nb-sub" style="font-size:11px;">Darurat: ' + money(gb.daruratAvailable || 0) + ' · Sedekah: ' + money(gb.sdhAvailable || 0) + '</span>' +
@@ -167,7 +167,7 @@
 
   function openBankSheet() {
     if (!w.NavaBank || !w.App || typeof w.App.sheet !== 'function') {
-      if (w.App && w.App.toast) w.App.toast('Dana Bank belum siap. Muat ulang aplikasi.');
+      if (w.App && w.App.toast) w.App.toast('Dana Kas belum siap. Muat ulang aplikasi.');
       return;
     }
     var B = w.NavaBank;
@@ -191,7 +191,7 @@
       '</div>' +
       '<div style="margin-top:14px"><p class="nb-hint"><b>Riwayat</b></p><div id="nbHist"></div></div>';
 
-    bankSheet('Dana Bank', head + acts, function (body) {
+    bankSheet('Dana Kas', head + acts, function (body) {
       // Riwayat
       var hist = body.querySelector('#nbHist');
       var list = B.entries().slice().reverse().slice(0, 12);
@@ -202,7 +202,7 @@
               '<br><span class="muted xs">' + esc(e.date) + '</span></span>' +
               '<b class="' + (masuk ? 'pos' : 'neg') + '">' + (masuk ? '+' : '-') + money(jumlah) + '</b></div>';
           }).join('')
-        : '<p class="nb-hint">Belum ada transaksi Dana Bank.</p>';
+        : '<p class="nb-hint">Belum ada transaksi Dana Kas.</p>';
 
       body.addEventListener('click', function (e) {
         var b = e.target.closest('[data-bk]');
@@ -214,7 +214,7 @@
   }
 
   function sheetInitial(cur) {
-    bankSheet('Atur Saldo Awal Dana Bank',
+    bankSheet('Atur Saldo Awal Dana Kas',
       '<label class="field"><span class="lbl">Saldo awal</span>' +
       '<input type="number" id="nbInit" inputmode="numeric" value="' + (cur || 0) + '"></label>' +
       '<p class="muted xs" style="margin-top:6px">Saldo awal otomatis terbagi 50% Kas Darurat & 50% Kas Sedekah. ' +
@@ -2484,10 +2484,10 @@
         if (!w.NavaBank) return;
         var confirmFn = function () {
           w.NavaBank.reset();
-          if (w.App && w.App.toast) w.App.toast('Dana Bank berhasil di-reset');
+          if (w.App && w.App.toast) w.App.toast('Dana Kas berhasil di-reset');
           render();
         };
-        var msg = 'Apakah Anda yakin ingin mereset seluruh Dana Bank? Semua saldo awal dan riwayat mutasi Kas Darurat & Kas Sedekah akan dikosongkan.';
+        var msg = 'Apakah Anda yakin ingin mereset seluruh Dana Kas? Semua saldo awal dan riwayat mutasi Kas Darurat & Kas Sedekah akan dikosongkan.';
         if (TG && typeof TG.confirm === 'function') {
           TG.confirm(msg, function (ok) { if (ok) confirmFn(); });
         } else if (confirm(msg)) {
@@ -2522,7 +2522,7 @@
           if (w.App && w.App.toast) w.App.toast('Mutasi berhasil dihapus');
           render();
         };
-        var delMsg = 'Hapus mutasi Dana Bank ini?';
+        var delMsg = 'Hapus mutasi Dana Kas ini?';
         if (TG && typeof TG.confirm === 'function') {
           TG.confirm(delMsg, function (ok) { if (ok) doDel(); });
         } else if (confirm(delMsg)) {

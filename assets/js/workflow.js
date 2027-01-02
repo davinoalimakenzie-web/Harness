@@ -1452,7 +1452,7 @@
     }
     if (noteEl) {
       if (isLocked) {
-        noteEl.textContent = '🔒 Terkunci · masuk Gaji Intika & Dana Bank 10%';
+        noteEl.textContent = '🔒 Terkunci · masuk Gaji Intika & Dana Kas 10%';
       } else if (hasManual) {
         noteEl.textContent = 'Manual (kosongkan untuk otomatis) · sistem ' + rupiah(s.totalGajiBersih);
       } else {

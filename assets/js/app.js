@@ -11,8 +11,8 @@
 
   var TITLES = {
     home:    ['Cashflow Alima', 'Ringkasan & riwayat transaksi'],
-    bank:    ['Dana Bank', 'Kas Darurat (5%) & Kas Sedekah (5%)'],
-    kas:     ['Dana Bank', 'Kas Darurat (5%) & Kas Sedekah (5%)'],
+    bank:    ['Dana Kas', 'Kas Darurat (5%) & Kas Sedekah (5%)'],
+    kas:     ['Dana Kas', 'Kas Darurat (5%) & Kas Sedekah (5%)'],
     history: ['Riwayat', 'Semua transaksi tersimpan'],
     recap:   ['Cashflow Alima', 'Ringkasan & riwayat transaksi'],
     more:    ['Lainnya', 'Alat, kategori, akun & data'],
@@ -502,7 +502,7 @@
       var rawBank = w.localStorage.getItem('nava.bank.v1');
       if (rawBank) {
         obj.danaBank = JSON.parse(rawBank);
-        parts.push('Dana Bank');
+        parts.push('Dana Kas');
       }
     } catch (e) {}
     var t = new Date();
@@ -583,7 +583,7 @@
         var detail = [txCount + ' transaksi'];
         if (hasMascim) detail.push('Servis HP');
         if (hasRonce) detail.push('Ronce');
-        if (hasBank) detail.push('Dana Bank');
+        if (hasBank) detail.push('Dana Kas');
 
         TG.confirm('Pulihkan cadangan ini?\n\nIsi: ' + detail.join(' · ') + '\n\nData lokal di perangkat ini akan diganti sesuai isi file.', function (ok) {
           if (!ok) return;
@@ -1193,7 +1193,7 @@
       } catch (e) {}
       metaEl.textContent = lastBk
         ? 'Cadangan file terakhir: ' + lastBk + ' · mencakup semua modul.'
-        : 'File JSON mencakup Cashflow, Dana Bank, Servis HP & Ronce.';
+        : 'File JSON mencakup Cashflow, Dana Kas, Servis HP & Ronce.';
     }
 
     /* Indikator jujur: hijau hanya bila pull sesi ini berhasil dan
