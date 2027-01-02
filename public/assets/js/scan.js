@@ -226,13 +226,32 @@
    * @param {(stage:string, pct:number)=>void} onProgress
    * @returns {Promise<{amount, date, merchant, text, category, dataUrl, ocrOk}>}
    */
+  function makeReceiptThumb(dataUrl, maxW, quality) {
+    maxW = maxW || 720; quality = quality || 0.62;
+    return loadImage(dataUrl)
+      .then(function (img) {
+        var scale = Math.min(1, maxW / img.naturalWidth);
+        var cw = Math.max(1, Math.round(img.naturalWidth * scale));
+        var ch = Math.max(1, Math.round(img.naturalHeight * scale));
+        var cv = document.createElement('canvas');
+        cv.width = cw; cv.height = ch;
+        var ctx = cv.getContext('2d');
+        ctx.drawImage(img, 0, 0, cw, ch);
+        return cv.toDataURL('image/jpeg', quality);
+      })
+      .catch(function () { return dataUrl; });
+  }
+
   function scanReceipt(file, onProgress) {
     var report = function (stage, pct) { if (onProgress) onProgress(stage, pct); };
 
     return compress(file)
       .then(function (c) {
         report('membaca', 0.1);
-        return c;
+        return makeReceiptThumb(c.dataUrl).then(function (thumbDataUrl) {
+          c.thumbDataUrl = thumbDataUrl;
+          return c;
+        });
       })
       .then(function (c) {
         report('mengenali teks', 0.2);
@@ -255,6 +274,7 @@
               category: cat,
               text: text,
               dataUrl: c.dataUrl,
+              thumbDataUrl: c.thumbDataUrl || c.dataUrl,
               ocrOk: true
             };
           })
@@ -263,6 +283,7 @@
             return {
               amount: null, amountFrom: null, date: null, merchant: null,
               category: null, text: '', dataUrl: c.dataUrl,
+              thumbDataUrl: c.thumbDataUrl || c.dataUrl,
               ocrOk: false, ocrError: e.message
             };
           });
@@ -271,6 +292,7 @@
 
   w.Scan = {
     scanReceipt: scanReceipt,
+    makeReceiptThumb: makeReceiptThumb,
     extractTotal: extractTotal,
     extractDate: extractDate,
     extractMerchant: extractMerchant,

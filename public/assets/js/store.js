@@ -416,6 +416,7 @@
         amount: Math.round(Number(t.amount) || 0),
         transaction_date: t.transaction_date || todayStr(),
         note: t.note || '',
+        receipt_image: (typeof t.receipt_image === 'string' && t.receipt_image) ? t.receipt_image : null,
         created_at: t.created_at || new Date().toISOString(),
         updated_at: t.updated_at || null,
         restored_at: t.restored_at || null,
@@ -954,6 +955,7 @@
         amount: Math.round(Number(input.amount)),
         transaction_date: input.date,
         note: String(input.note || '').trim(),
+        receipt_image: (typeof input.receipt_image === 'string' && input.receipt_image) ? input.receipt_image : null,
         created_at: nowIso,
         updated_at: nowIso,
         restored_at: null,
@@ -984,6 +986,9 @@
       t.amount = Math.round(Number(input.amount));
       t.transaction_date = input.date;
       t.note = String(input.note || '').trim();
+      if (input.receipt_image !== undefined) {
+        t.receipt_image = (typeof input.receipt_image === 'string' && input.receipt_image) ? input.receipt_image : null;
+      }
       t.updated_at = new Date().toISOString();
       Tx.queueForPush(t, 'upsert', true);
       try {
